@@ -1,14 +1,11 @@
-//! Types for binary64 bit patterns, stack formatting buffers, and decoded text lookups.
+//! Passive binary64 bit-pattern wrapper shared across language providers.
 
-use super::constants::FLOAT_TEXT_CAPACITY;
-use ryo_relations::table::types::NameText;
-
-/// Stack byte array backing `FloatBuffer`.
-type FloatTextStorage = [u8; FLOAT_TEXT_CAPACITY];
+/// Eight little-endian bytes encoding an IEEE-754 binary64 bit pattern.
+type FloatRawBytes = [u8; 8];
 
 /// Raw 64-bit IEEE-754 binary64 bit pattern decoded by a parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FloatBits(pub(super) u64);
+pub struct FloatBits(pub u64);
 
 impl From<u64> for FloatBits {
     #[inline]
@@ -24,17 +21,9 @@ impl From<FloatBits> for u64 {
     }
 }
 
-/// Outcome of reading a decoded token value or scalar node property from `Elements`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Text<'e> {
-    /// Recorded valid UTF-8 text borrowed from `Elements`.
-    Text(NameText<'e>),
-    /// No value was recorded for this element and property.
-    Unrecorded,
-    /// Bytes were recorded for this entry, but they are not valid UTF-8.
-    NotUtf8,
+impl From<FloatRawBytes> for FloatBits {
+    #[inline]
+    fn from(bytes: FloatRawBytes) -> Self {
+        Self(u64::from_le_bytes(bytes))
+    }
 }
-
-/// Bounded stack buffer for formatting one canonical binary64 spelling without allocation.
-#[derive(Clone, Copy, Debug)]
-pub struct FloatBuffer(pub(super) FloatTextStorage);

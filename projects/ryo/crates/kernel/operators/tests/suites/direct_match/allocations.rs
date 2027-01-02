@@ -44,8 +44,10 @@ fn prepare_warm_executor<'a>(
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut exec = ryo_operators::factory::new(provider, runner, Off);
     let warm_hits = exec
         .execute(
@@ -79,8 +81,10 @@ fn measure_direct_match() {
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut exec = ryo_operators::factory::new(&provider, runner, Off);
     let (flow, query, owner) = composition::build_sample_flow();
     let reach = flow_reachability::factory::new(Off);

@@ -3,6 +3,7 @@
 use application::eval::EvalReplay;
 use domain::dsl::DslReplay;
 use domain::schedule::ScheduleReplay;
+use domain::validation::ValidationReplay;
 use inbound::use_cases::load::LoadReplay;
 use outbound::vm::VmReplay;
 use ryo_replay::{Capture, ReplayError, Suite};
@@ -39,6 +40,11 @@ fn main() -> Result<(), ReplayError> {
         ryo_binding_starlark_runtime::factory::new(
             kit.at_point("ryo_binding_starlark_runtime::domain::dsl::service::DslService.globals"),
         )
+    })?;
+    suite.run_with::<ValidationReplay, _>(&manifest, |kit| {
+        ryo_binding_starlark_runtime::factory::new(kit.at_point(
+            "ryo_binding_starlark_runtime::domain::validation::service::ValidationService.validate",
+        ))
     })?;
     suite.run_with::<VmReplay, _>(&manifest, |kit| {
         ryo_binding_starlark_runtime::factory::new(kit.at_point(

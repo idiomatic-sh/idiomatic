@@ -10,8 +10,8 @@ use super::super::super::schema::FileContext;
 use super::super::harness::fixtures::{
     self as harness, DirectTestError, FixtureNode, QuietKit, TestPreorderWalk,
 };
-use instrumentation::Off;
 use ryo_language::ProviderCapabilities;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
@@ -22,6 +22,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge, SiblingEdges,
     SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
@@ -32,8 +33,7 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
-use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
-use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
+use crate::direct_walk::schema_test as token_collector;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -181,25 +181,16 @@ impl SyntaxTreeServicePort for SemanticEdgeCaseTree<'_> {
         selection: TokenSelection,
         out: &mut SyntaxTokenList,
     ) {
-        TokenCollectorServicePort::collect_span_tokens(
-            &token_collector_factory::new(Off, self),
-            node,
-            selection,
-            out,
-        );
+        token_collector::collect_span_tokens(self, node, selection, out);
     }
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        TokenCollectorServicePort::collect_file_tokens(
-            &token_collector_factory::new(Off, self),
-            selection,
-            out,
-        );
+        token_collector::collect_file_tokens(self, selection, out);
     }
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
@@ -273,7 +264,7 @@ impl SyntaxTreeProviderServicePort for SemanticEdgeCaseProvider {
         ProviderIdentity::from(String::from("direct-match-semantic-edge-provider"))
     }
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
     fn capabilities(&self) -> ProviderCapabilities {
         harness::test_caps()

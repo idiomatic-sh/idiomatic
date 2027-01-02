@@ -9,6 +9,8 @@ use crate::direct_match::concepts::vm_ir::schema::RequiredAdjacentToken;
 use crate::direct_match::schema::{CompiledClause, DirectProgram};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
+    EMPTY_KIND_MASK,
     AbsentNodeMask, FileSemanticSummary, KindMask, MaskAvailability, SemanticSummaryMask,
     TokenKindMasks,
 };
@@ -112,7 +114,7 @@ pub(super) fn extra_token_failed(clause: &CompiledClause, present_tokens: KindMa
 /// Test whether `summary` satisfies `required` semantic summary bits.
 #[inline]
 fn summary_contains_required(summary: SemanticSummaryMask, required: SemanticSummaryMask) -> Flag {
-    if (summary & required) == required {
+    if (summary.0 & required.0) == required.0 {
         Flag::Raised
     } else {
         Flag::Lowered
@@ -124,7 +126,7 @@ fn clause_required_token_kinds(clause: &CompiledClause) -> KindMask {
     let mut out = if clause.req_token_mask_any == Flag::Raised {
         clause.req_token_mask
     } else {
-        KindMask::EMPTY
+        EMPTY_KIND_MASK
     };
     for group in &clause.required_token_kinds {
         out.extend(group.iter().copied());
@@ -308,7 +310,7 @@ impl ScreenWorkerScratch {
         word_idx: WordIndex,
         live: RawBitMask,
     ) -> KindMask {
-        let mut out = KindMask::EMPTY;
+        let mut out = EMPTY_KIND_MASK;
         let base_cid = word_idx.0 << WORD_SHIFT;
         let mut rem = live.0;
         for _ in 0..u64::BITS {
@@ -328,7 +330,7 @@ impl ScreenWorkerScratch {
 
     /// Collect the union of token kinds needed by admitted clauses when `LexicalFileServicePort` lacks bulk masks.
     pub(super) fn collect_lexical_query_kinds(&self, program: &DirectProgram) -> KindMask {
-        let mut out = KindMask::EMPTY;
+        let mut out = EMPTY_KIND_MASK;
         let base = &program.body.base_admit;
         if self.needs_tokens == Flag::Raised && !base.token_tree_screens.is_empty() {
             for (word_idx, &screen_mask) in base.token_screen_bits.iter().enumerate() {
@@ -580,7 +582,7 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
     /// Filter admitted clauses against `self.tree`'s present and adjacent token kind masks.
     pub(super) fn apply_token_tree_screens(&mut self, program: &DirectProgram) -> TokenKindMasks {
         if self.scratch.needs_tokens == Flag::Lowered {
-            return TokenKindMasks::UNSUPPORTED;
+            return UNSUPPORTED_TOKEN_KIND_MASKS;
         }
         let token_masks = self.tree.token_kind_masks();
         let base = &program.body.base_admit;
@@ -612,11 +614,11 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         } else {
             let tree_masks = TreeKindMasks {
                 check_nodes: Flag::Lowered,
-                absent_nodes: KindMask::EMPTY,
+                absent_nodes: EMPTY_KIND_MASK,
                 check_tokens: Flag::Raised,
                 has_token_mask: Flag::Lowered,
-                present_tokens: KindMask::EMPTY,
-                adjacent_tokens: KindMask::EMPTY,
+                present_tokens: EMPTY_KIND_MASK,
+                adjacent_tokens: EMPTY_KIND_MASK,
             };
             for (word_idx, &screen_mask) in base.token_screen_bits.iter().enumerate() {
                 let Some(admit_word) = self.scratch.admitted_bits.get(word_idx) else {

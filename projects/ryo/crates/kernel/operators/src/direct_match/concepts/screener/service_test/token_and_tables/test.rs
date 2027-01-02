@@ -18,6 +18,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    MaskAvailability,
+    EMPTY_KIND_MASK,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     KindMask, NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
@@ -64,8 +66,8 @@ struct TokenStreamTree {
 impl TokenStreamTree {
     fn from_source(src: &[u8], lpar_kind: KindBits, other_kind: KindBits) -> Self {
         let mut tokens = Vec::new();
-        let mut present = KindMask::EMPTY;
-        let mut adjacent = KindMask::EMPTY;
+        let mut present = EMPTY_KIND_MASK;
+        let mut adjacent = EMPTY_KIND_MASK;
         let mut prev_kind = KindBits(u16::MAX);
         for (idx, &byte) in src.iter().enumerate() {
             let kind = if byte == b'(' { lpar_kind } else { other_kind };
@@ -87,7 +89,7 @@ impl TokenStreamTree {
         }
         Self {
             tokens,
-            masks: TokenKindMasks::supported(present, adjacent),
+            masks: TokenKindMasks { availability: MaskAvailability::Supported, present: present, adjacent: adjacent },
             absent_nodes: AbsentNodeMask::Unsupported,
             semantic_summary_calls: Cell::new(0),
         }
@@ -501,7 +503,7 @@ fn absent_root_ast_kind_prunes_node_and_binding_root_clauses_before_semantic_sum
     let screener = factory::new(eval, Off);
     let mut scratch = screener.new_scratch();
 
-    let mut all_ast_absent = KindMask::EMPTY;
+    let mut all_ast_absent = EMPTY_KIND_MASK;
     all_ast_absent.extend([KindBits(1), KindBits(2), KindBits(3), KindBits(10)]);
     let tree_absent = TokenStreamTree::from_source(b"(a)", KindBits(10), KindBits(11))
         .with_absent_nodes(all_ast_absent);
@@ -530,7 +532,7 @@ fn absent_root_ast_kind_prunes_node_and_binding_root_clauses_before_semantic_sum
         "apply_node_tree_screens must kill absent-root binding_root_clauses before semantic_summary()"
     );
 
-    let mut partial_absent = KindMask::EMPTY;
+    let mut partial_absent = EMPTY_KIND_MASK;
     partial_absent.extend([KindBits(1), KindBits(2)]);
     let tree_partial = TokenStreamTree::from_source(b"(a)", KindBits(10), KindBits(11))
         .with_absent_nodes(partial_absent);
@@ -588,7 +590,7 @@ fn absent_node_mask_never_prunes_token_mixed_element_or_file_clauses() {
     let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let screener = factory::new(eval, Off);
     let mut scratch = screener.new_scratch();
-    let mut all_absent = KindMask::EMPTY;
+    let mut all_absent = EMPTY_KIND_MASK;
     all_absent.extend([KindBits(1), KindBits(2), KindBits(3), KindBits(10)]);
     let tree_absent = TokenStreamTree::from_source(b"(a)", KindBits(10), KindBits(11))
         .with_absent_nodes(all_absent);

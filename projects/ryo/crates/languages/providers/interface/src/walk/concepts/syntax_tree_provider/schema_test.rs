@@ -24,6 +24,8 @@ use crate::walk::concepts::tree_consumer::interface::{
 };
 use crate::{ByteSpan, Count, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
 use ryo_relations::description::types::PropertySupport;
+use crate::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use crate::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Minimum target byte size for the large storage-reuse probe (~16 KiB).
 const LARGE_FILE_MIN_BYTES: MinByteTarget = MinByteTarget(16_384_usize);
@@ -163,6 +165,15 @@ impl<'a, T> From<(&'a mut MinimalRootConsumerService, &'a T)> for MinimalRootWal
 }
 
 impl TreeConsumerServicePort for MinimalRootConsumerService {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {

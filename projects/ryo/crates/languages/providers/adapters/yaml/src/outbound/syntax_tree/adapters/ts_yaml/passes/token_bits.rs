@@ -6,7 +6,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, FieldChild, KindMask, TokenSelection};
 use ryo_language::{ByteSpan, Flag, Offset};
 use ryo_parser_yaml::{CommentSpan, LexToken, TokenPresence, TokenState};
 
@@ -195,7 +195,7 @@ impl KindMaskBuilder {
 /// Build the exact file-level lexical `KindMask` in O(1) directly from `TokenPresence`.
 pub(in super::super) fn token_kind_mask(present: TokenPresence) -> KindMask {
     let mut builder = KindMaskBuilder {
-        mask: KindMask::EMPTY,
+        mask: EMPTY_KIND_MASK,
     };
     builder.record(present, LexToken::DocStart, Kind::Token(Token::DocStart));
     builder.record(present, LexToken::DocEnd, Kind::Token(Token::DocEnd));

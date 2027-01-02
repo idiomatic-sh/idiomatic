@@ -9,7 +9,7 @@ pub fn new<I>(instruments: I) -> impl SyntaxTreeProviderServicePort + Clone + Se
 where
     I: Instruments,
 {
-    let decoder = ryo_language::author::concepts::decoded::factory::new(instruments.clone());
+    let decoder = crate::domain::decoded::factory::new(instruments.clone());
     let fields = crate::domain::fields::factory::new(instruments.clone());
     let syntax = crate::domain::syntax::factory::new(instruments.clone(), fields);
     let tree = crate::outbound::syntax_tree::adapters::oxc_tree::factory::new(

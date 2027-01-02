@@ -307,7 +307,7 @@ pub(super) struct ExBindings<S> {
 }
 
 /// Input bundle for constructing an `ExTreeReader` via `From`.
-pub(super) struct ExTreeInput<'ast, 'a, I, F> {
+pub(super) struct ExTreeInput<'ast, 'a, I, B> {
     /// Borrowed flat preorder AST nodes for this file (guaranteed non-empty and validated).
     pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Borrowed 1-to-1 operator tags aligned with `nodes`.
@@ -326,8 +326,8 @@ pub(super) struct ExTreeInput<'ast, 'a, I, F> {
     pub(super) bom_len: BomWidth,
     /// Exclusive measurement instruments.
     pub(super) instruments: &'a I,
-    /// Shared lexical scope service constructor closure.
-    pub(super) make_scope: &'a F,
+    /// Shared lexical scope service opening per-file sessions.
+    pub(super) scopes: &'a B,
     /// Borrowed worker-local comments buffer populated lazily on demand.
     pub(super) comments: &'ast mut Vec<RawComment>,
 }

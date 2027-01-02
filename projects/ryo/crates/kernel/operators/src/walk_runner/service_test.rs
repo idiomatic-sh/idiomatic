@@ -12,6 +12,8 @@ use crate::direct_match::concepts::matcher::factory as matcher_factory;
 use crate::direct_match::concepts::screener::factory as screener_factory;
 use crate::direct_match::concepts::token_roots::factory as token_roots_factory;
 use crate::direct_match::schema::FileContext;
+use crate::flat_tree_validator::factory as flat_tree_validator_factory;
+use crate::lexical_scope::factory as lexical_scope_factory;
 use instrumentation::Off;
 use ryo_language::Flag;
 use ryo_language::author::types::ByteSlice;
@@ -68,6 +70,8 @@ fn walk_runner_screens_empty_program_without_demands() {
         matcher_factory::new(Off),
         decision_dag_factory::new(Off),
         eval,
+        lexical_scope_factory::new(Off),
+        flat_tree_validator_factory::new(Off),
         Off,
     );
     check(&runner);

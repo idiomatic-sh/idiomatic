@@ -1,13 +1,17 @@
 //! Host-language binding port, passive request types, schema behavior, and error vocabulary.
 
-/// Binding error vocabulary.
+/// Closed error vocabulary returned by host-language binding loaders.
 pub mod errors;
-/// Host-language binding service port.
+/// Host-language query binding service port.
 pub mod interface;
-/// Non-trivial trait behavior for binding value types.
+/// Formatting, conversions, and stack-safe lifecycle implementations for binding types.
 pub mod schema;
-/// Passive data types exchanged across `BindingServicePort`.
+/// Passive request, script, parameter, and output types.
 pub mod types;
 
+#[cfg(test)]
+mod errors_test;
+#[cfg(test)]
+mod interface_test;
 #[cfg(test)]
 mod schema_test;

@@ -6,6 +6,8 @@ Ryo’s YAML 1.2 provider reads YAML documents and streams with a pure-Rust YAML
 
 ```rust
 use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
@@ -57,6 +59,15 @@ impl TreeWalkServicePort for NoopLexicalWalk {
 }
 
 impl TreeConsumerServicePort for CountingConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>

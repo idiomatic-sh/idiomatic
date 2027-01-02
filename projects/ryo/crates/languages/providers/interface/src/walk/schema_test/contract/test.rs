@@ -1,6 +1,7 @@
 //! Self-tests for the shared `SyntaxTreeProviderServicePort` contract harness.
 
 use crate::author::types::ByteSlice;
+use crate::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -11,7 +12,7 @@ use crate::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, TokenSignificance, WalkDecision,
+    TokenSelection, TokenSignificance, UNSUPPORTED_TOKEN_KIND_MASKS, WalkDecision,
 };
 use crate::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -20,8 +21,7 @@ use crate::walk::concepts::syntax_tree_provider::schema_test::{
     self as contract, ProviderContractSpec,
 };
 use crate::walk::concepts::syntax_tree_provider::types::{ProviderIdentity, TreeSessionContext};
-use crate::walk::concepts::token_collector;
-use crate::walk::concepts::token_collector::interface::TokenCollectorServicePort as _;
+use crate::walk::fixtures::token_collector;
 use crate::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -31,7 +31,6 @@ use crate::{
     RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
     SyntaxPropertyMask,
 };
-use instrumentation::Off;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct TestNode(usize);
@@ -227,11 +226,11 @@ impl<'t> SyntaxTreeServicePort for LineTree<'t> {
         selection: TokenSelection,
         out: &mut SyntaxTokenList,
     ) {
-        token_collector::factory::new(Off, self).collect_span_tokens(node, selection, out);
+        token_collector::collect_span_tokens(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        token_collector::factory::new(Off, self).collect_file_tokens(selection, out);
+        token_collector::collect_file_tokens(self, selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -239,7 +238,7 @@ impl<'t> SyntaxTreeServicePort for LineTree<'t> {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -282,7 +281,7 @@ impl SyntaxTreeProviderServicePort for LineProvider {
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("root"));
         vocab
     }
@@ -581,7 +580,7 @@ impl<'t> SyntaxTreeServicePort for FaultyTree<'t> {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {

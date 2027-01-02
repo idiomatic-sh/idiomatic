@@ -156,7 +156,7 @@ impl<'ast> ExScopePass<'ast> {
             return;
         };
         let first = node.0.saturating_add(1_u32);
-        let end = u32::from(flat.subtree_end());
+        let end = u32::from(flat.subtree_end);
         if first < end {
             self.work.push(ExWorkStep::Children {
                 next: ExNode(first),
@@ -211,7 +211,7 @@ impl<'ast> ExScopePass<'ast> {
         if let NodeSlot::Present(left) = schemas::child_by_field(self.nodes, clause, Field::Left)
             && let Some(&lflat) = self.nodes.get(schemas::u32_to_usize(left.0))
         {
-            if lflat.kind() == NodeKind::BinaryOperator
+            if lflat.kind == NodeKind::BinaryOperator
                 && schemas::node_op(self.operators, left) == Operator::When
             {
                 if let NodeSlot::Present(guard) =
@@ -286,13 +286,13 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0)) else {
             return;
         };
-        if fflat.subtree_end() < aflat.subtree_end() {
-            let second = ExNode(u32::from(fflat.subtree_end()));
+        if fflat.subtree_end < aflat.subtree_end {
+            let second = ExNode(u32::from(fflat.subtree_end));
             if let Some(&sflat) = self.nodes.get(schemas::u32_to_usize(second.0))
-                && sflat.kind() == NodeKind::Keywords
+                && sflat.kind == NodeKind::Keywords
             {
                 let first_pair = second.0.saturating_add(1_u32);
-                let kw_end = u32::from(sflat.subtree_end());
+                let kw_end = u32::from(sflat.subtree_end);
                 if first_pair < kw_end {
                     self.work.push(ExWorkStep::DirectiveAsScan {
                         call: node,
@@ -321,7 +321,7 @@ impl<'ast> ExScopePass<'ast> {
             self.finish_directive_as_scan(call, first, found);
             return;
         };
-        if pflat.kind() == NodeKind::Pair
+        if pflat.kind == NodeKind::Pair
             && let NodeSlot::Present(key_node) =
                 schemas::child_by_field(self.nodes, next_pair, Field::Key)
             && schemas::node_text(self.nodes, key_node, self.source)
@@ -331,11 +331,11 @@ impl<'ast> ExScopePass<'ast> {
             && let NodeSlot::Present(val_node) =
                 schemas::child_by_field(self.nodes, next_pair, Field::Value)
             && let Some(&vflat) = self.nodes.get(schemas::u32_to_usize(val_node.0))
-            && vflat.kind() == NodeKind::Alias
+            && vflat.kind == NodeKind::Alias
         {
             found = ExAliasOverride::Alias(val_node);
         }
-        let next_sibling = u32::from(pflat.subtree_end());
+        let next_sibling = u32::from(pflat.subtree_end);
         if next_sibling < end.0 {
             self.work.push(ExWorkStep::DirectiveAsScan {
                 call,
@@ -371,7 +371,7 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0)) else {
             return;
         };
-        if fflat.kind() == NodeKind::Alias {
+        if fflat.kind == NodeKind::Alias {
             let raw = schemas::flat_text(fflat, self.source);
             let short = raw.rsplit('.').next().unwrap_or(raw).trim();
             let span = schemas::flat_span(fflat);
@@ -384,11 +384,11 @@ impl<'ast> ExScopePass<'ast> {
             );
             return;
         }
-        if fflat.kind() == NodeKind::Dot
+        if fflat.kind == NodeKind::Dot
             && let NodeSlot::Present(right) =
                 schemas::child_by_field(self.nodes, first, Field::Right)
             && let Some(&rflat) = self.nodes.get(schemas::u32_to_usize(right.0))
-            && rflat.kind() == NodeKind::Tuple
+            && rflat.kind == NodeKind::Tuple
         {
             self.push_children(right, SiblingDispatch::DirectiveAliasTuple { call });
         }
@@ -421,7 +421,7 @@ impl<'ast> ExScopePass<'ast> {
         match dispatch {
             SiblingDispatch::Visit => self.work.push(ExWorkStep::Visit(child)),
             SiblingDispatch::Dot => {
-                if !(cflat.kind() == NodeKind::Identifier && cflat.field() == Field::Right) {
+                if !(cflat.kind == NodeKind::Identifier && cflat.field == Field::Right) {
                     self.work.push(ExWorkStep::Visit(child));
                 }
             }
@@ -434,7 +434,7 @@ impl<'ast> ExScopePass<'ast> {
                 category,
             }),
             SiblingDispatch::AnonFn => {
-                if cflat.kind() == NodeKind::StabClause {
+                if cflat.kind == NodeKind::StabClause {
                     self.push_pattern_stab_clause(child, ExBindingCategory::Parameter);
                 } else {
                     self.work.push(ExWorkStep::Visit(child));
@@ -442,9 +442,9 @@ impl<'ast> ExScopePass<'ast> {
             }
             SiblingDispatch::HoistModuleDefs => self.hoist_one_module_stmt(child, cflat),
             SiblingDispatch::FnDef => {
-                if cflat.kind() == NodeKind::Arguments {
+                if cflat.kind == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::FnFirstArg);
-                } else if cflat.kind() == NodeKind::DoBlock {
+                } else if cflat.kind == NodeKind::DoBlock {
                     self.push_children(child, SiblingDispatch::Visit);
                 } else {
                     // Non-argument, non-do-block child.
@@ -452,9 +452,9 @@ impl<'ast> ExScopePass<'ast> {
             }
             SiblingDispatch::FnFirstArg => self.step_fn_first_arg(child, cflat),
             SiblingDispatch::ClauseForm(form_kind) => {
-                if cflat.kind() == NodeKind::Arguments {
+                if cflat.kind == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::Visit);
-                } else if cflat.kind() == NodeKind::DoBlock {
+                } else if cflat.kind == NodeKind::DoBlock {
                     self.push_children(child, SiblingDispatch::ClauseDoBlock(form_kind));
                 } else {
                     // Non-argument, non-do-block child.
@@ -464,16 +464,16 @@ impl<'ast> ExScopePass<'ast> {
                 self.step_clause_do_child(child, cflat, form_kind);
             }
             SiblingDispatch::SubClauseBlock => {
-                if cflat.kind() == NodeKind::StabClause {
+                if cflat.kind == NodeKind::StabClause {
                     self.push_pattern_stab_clause(child, ExBindingCategory::Variable);
                 } else {
                     self.work.push(ExWorkStep::Visit(child));
                 }
             }
             SiblingDispatch::BranchForm => {
-                if cflat.kind() == NodeKind::Arguments {
+                if cflat.kind == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::Visit);
-                } else if cflat.kind() == NodeKind::DoBlock {
+                } else if cflat.kind == NodeKind::DoBlock {
                     self.work.push(ExWorkStep::ExitScope);
                     self.push_children(child, SiblingDispatch::BranchDoBlock);
                     self.work.push(ExWorkStep::EnterScope(child));
@@ -482,7 +482,7 @@ impl<'ast> ExScopePass<'ast> {
                 }
             }
             SiblingDispatch::BranchDoBlock => {
-                if cflat.kind() == NodeKind::ElseBlock {
+                if cflat.kind == NodeKind::ElseBlock {
                     self.work.push(ExWorkStep::ExitScope);
                     self.push_children(child, SiblingDispatch::Visit);
                     self.work.push(ExWorkStep::EnterScope(child));
@@ -491,9 +491,9 @@ impl<'ast> ExScopePass<'ast> {
                 }
             }
             SiblingDispatch::GeneratorForm => {
-                if cflat.kind() == NodeKind::Arguments {
+                if cflat.kind == NodeKind::Arguments {
                     self.push_children(child, SiblingDispatch::GeneratorArgs);
-                } else if cflat.kind() == NodeKind::DoBlock {
+                } else if cflat.kind == NodeKind::DoBlock {
                     self.push_children(child, SiblingDispatch::GeneratorDoBlock);
                 } else {
                     // Non-argument, non-do-block child.
@@ -501,14 +501,14 @@ impl<'ast> ExScopePass<'ast> {
             }
             SiblingDispatch::GeneratorArgs => self.step_generator_arg(child, cflat),
             SiblingDispatch::GeneratorDoBlock => {
-                if cflat.kind() == NodeKind::ElseBlock {
+                if cflat.kind == NodeKind::ElseBlock {
                     self.push_children(child, SiblingDispatch::SubClauseBlock);
                 } else {
                     self.work.push(ExWorkStep::Visit(child));
                 }
             }
             SiblingDispatch::DirectiveAliasTuple { call } => {
-                if cflat.kind() == NodeKind::Alias {
+                if cflat.kind == NodeKind::Alias {
                     let raw = schemas::flat_text(cflat, self.source);
                     let short = raw.rsplit('.').next().unwrap_or(raw).trim();
                     let span = schemas::flat_span(cflat);
@@ -526,7 +526,7 @@ impl<'ast> ExScopePass<'ast> {
 
     /// Hoist one top-level `def*` statement inside a module `DoBlock` into `EX_MOD_NS`.
     fn hoist_one_module_stmt(&mut self, stmt: ExNode, sflat: FlatNode<NodeKind, Field>) {
-        if sflat.kind() != NodeKind::Call {
+        if sflat.kind != NodeKind::Call {
             return;
         }
         let NodeSlot::Present(target) = schemas::child_by_field(self.nodes, stmt, Field::Target)
@@ -536,7 +536,7 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&tflat) = self.nodes.get(schemas::u32_to_usize(target.0)) else {
             return;
         };
-        if tflat.kind() != NodeKind::Identifier
+        if tflat.kind != NodeKind::Identifier
             || !matches!(
                 schemas::flat_text(tflat, self.source),
                 KW_DEF | KW_DEFP | KW_DEFMACRO | KW_DEFMACROP | KW_DEFGUARD | KW_DEFGUARDP
@@ -554,7 +554,7 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&fflat) = self.nodes.get(schemas::u32_to_usize(first.0)) else {
             return;
         };
-        let head = if fflat.kind() == NodeKind::BinaryOperator {
+        let head = if fflat.kind == NodeKind::BinaryOperator {
             match schemas::child_by_field(self.nodes, first, Field::Left) {
                 NodeSlot::Present(left) => left,
                 NodeSlot::Absent => first,
@@ -565,15 +565,15 @@ impl<'ast> ExScopePass<'ast> {
         let Some(&hflat) = self.nodes.get(schemas::u32_to_usize(head.0)) else {
             return;
         };
-        let name_node = if hflat.kind() == NodeKind::Identifier {
+        let name_node = if hflat.kind == NodeKind::Identifier {
             NodeSlot::Present(head)
-        } else if hflat.kind() == NodeKind::Call {
+        } else if hflat.kind == NodeKind::Call {
             match schemas::child_by_field(self.nodes, head, Field::Target) {
                 NodeSlot::Present(callee)
                     if self
                         .nodes
                         .get(schemas::u32_to_usize(callee.0))
-                        .is_some_and(|cflat| cflat.kind() == NodeKind::Identifier) =>
+                        .is_some_and(|cflat| cflat.kind == NodeKind::Identifier) =>
                 {
                     NodeSlot::Present(callee)
                 }
@@ -597,7 +597,7 @@ impl<'ast> ExScopePass<'ast> {
 
     /// Process the first argument (head + optional `when` guard) of a `def*` call.
     fn step_fn_first_arg(&mut self, arg: ExNode, arg_flat: FlatNode<NodeKind, Field>) {
-        let (head, guard_slot) = if arg_flat.kind() == NodeKind::BinaryOperator
+        let (head, guard_slot) = if arg_flat.kind == NodeKind::BinaryOperator
             && schemas::node_op(self.operators, arg) == Operator::When
         {
             let left = match schemas::child_by_field(self.nodes, arg, Field::Left) {
@@ -612,7 +612,7 @@ impl<'ast> ExScopePass<'ast> {
             self.work.push(ExWorkStep::Visit(guard));
         }
         if let Some(&hflat) = self.nodes.get(schemas::u32_to_usize(head.0))
-            && hflat.kind() == NodeKind::Call
+            && hflat.kind == NodeKind::Call
             && let NodeSlot::Present(params) =
                 schemas::child_by_kind(self.nodes, head, NodeKind::Arguments)
         {
@@ -631,7 +631,7 @@ impl<'ast> ExScopePass<'ast> {
         cflat: FlatNode<NodeKind, Field>,
         form_kind: ClauseFormKind,
     ) {
-        if cflat.kind() == NodeKind::StabClause {
+        if cflat.kind == NodeKind::StabClause {
             match form_kind {
                 ClauseFormKind::Cond => self.push_cond_stab_clause(child),
                 ClauseFormKind::Pattern => {
@@ -639,7 +639,7 @@ impl<'ast> ExScopePass<'ast> {
                 }
             }
         } else if matches!(
-            cflat.kind(),
+            cflat.kind,
             NodeKind::ElseBlock
                 | NodeKind::RescueBlock
                 | NodeKind::CatchBlock
@@ -653,7 +653,7 @@ impl<'ast> ExScopePass<'ast> {
 
     /// Process one clause inside `with`/`for` `Arguments`, evaluating RHS before binding LHS.
     fn step_generator_arg(&mut self, clause: ExNode, cflat: FlatNode<NodeKind, Field>) {
-        if cflat.kind() == NodeKind::BinaryOperator
+        if cflat.kind == NodeKind::BinaryOperator
             && schemas::node_op(self.operators, clause) == Operator::LeftArrow
         {
             if let NodeSlot::Present(lhs) = schemas::child_by_field(self.nodes, clause, Field::Left)

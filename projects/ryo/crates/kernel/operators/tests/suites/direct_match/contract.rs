@@ -39,8 +39,10 @@ fn direct_match_executes_node_and_token_clauses_end_to_end() {
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut exec = ryo_operators::factory::new(&provider, runner, Off);
 
     let hits = exec

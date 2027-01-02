@@ -3,10 +3,10 @@
 use crate::syntax::{Field, NodeKind};
 use ryo_parser::tree::errors::{InvariantError, ParseError, SiblingPosition};
 use ryo_parser::tree::schema::{
-    GENTLE_GROWTH_DIVISOR, GENTLE_GROWTH_THRESHOLD, NodeIndex, SourceOffset,
+    GENTLE_GROWTH_DIVISOR, GENTLE_GROWTH_THRESHOLD, NODE_INDEX_ROOT, NodeIndex, SourceOffset,
 };
 use ryo_parser::tree::types::{
-    BufferCapacity, BuilderCapacity, FlatNode, FlatNodeParts, FlatTree, ParserSource, SiblingLink,
+    BufferCapacity, BuilderCapacity, FlatNode, FlatNodeParts, FlatTree, SiblingLink,
     SourceSpan,
 };
 
@@ -113,16 +113,11 @@ impl GoFlatBuffer {
         match prev_link {
             SiblingLink::None => Ok(SiblingPosition::Only),
             SiblingLink::Node(prev_index) => {
-                let prev_pos = prev_index.to_count().map(usize::from)?;
+                let prev_pos = usize::try_from(u32::from(prev_index))
+                    .map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
                 if let Some(prev_slot) = self.nodes.get_mut(prev_pos) {
-                    let prev = *prev_slot;
-                    *prev_slot = FlatNode::from(FlatNodeParts {
-                        kind: prev.kind(),
-                        field: prev.field(),
-                        span: prev.span(),
-                        subtree_end: prev.subtree_end(),
-                        sibling_position: append_following_sibling(prev.sibling_position()),
-                    });
+                    prev_slot.sibling_position =
+                        append_following_sibling(prev_slot.sibling_position);
                 }
                 Ok(SiblingPosition::Last)
             }
@@ -138,7 +133,7 @@ impl GoFlatBuffer {
         start: SourceOffset,
     ) -> Result<GoOpenHandle, ParseError> {
         let index = NodeIndex::try_from(self.nodes.len())?;
-        let next = index.checked_next()?;
+        let next = NodeIndex::try_from(u32::from(index).saturating_add(1_u32))?;
         let sibling_position = self.link_next_child(index)?;
         if self.nodes.len() == self.nodes.capacity()
             && self.nodes.capacity() >= GENTLE_GROWTH_THRESHOLD
@@ -148,7 +143,7 @@ impl GoFlatBuffer {
         self.nodes.push(FlatNode::from(FlatNodeParts {
             kind,
             field,
-            span: SourceSpan::range(start, start),
+            span: SourceSpan { start, end: start },
             subtree_end: next,
             sibling_position,
         }));
@@ -168,7 +163,7 @@ impl GoFlatBuffer {
         span: SourceSpan,
     ) -> Result<NodeIndex, ParseError> {
         let index = NodeIndex::try_from(self.nodes.len())?;
-        let next = index.checked_next()?;
+        let next = NodeIndex::try_from(u32::from(index).saturating_add(1_u32))?;
         let sibling_position = self.link_next_child(index)?;
         if self.nodes.len() == self.nodes.capacity()
             && self.nodes.capacity() >= GENTLE_GROWTH_THRESHOLD
@@ -194,7 +189,7 @@ impl GoFlatBuffer {
     ) -> Result<NodeIndex, ParseError> {
         let Some(top) = self.frames.pop() else {
             return Err(ParseError::UnbalancedBuilderFrame {
-                expected: u32::from(NodeIndex::ROOT),
+                expected: u32::from(NODE_INDEX_ROOT),
                 actual: u32::from(handle.index),
             });
         };
@@ -206,7 +201,8 @@ impl GoFlatBuffer {
             });
         }
         let subtree_end = NodeIndex::try_from(self.nodes.len())?;
-        let pos = handle.index.to_count().map(usize::from)?;
+        let pos = usize::try_from(u32::from(handle.index))
+            .map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let len = self.nodes.len();
         let slot = self.nodes.get_mut(pos).ok_or(ParseError::InvalidTree(
             InvariantError::NodeOutOfBounds {
@@ -214,35 +210,36 @@ impl GoFlatBuffer {
                 len,
             },
         ))?;
-        let cur = *slot;
-        *slot = FlatNode::from(FlatNodeParts {
-            kind: cur.kind(),
-            field: cur.field(),
-            span: SourceSpan::range(cur.start(), end),
-            subtree_end,
-            sibling_position: cur.sibling_position(),
-        });
+        slot.end = end;
+        slot.subtree_end = subtree_end;
         Ok(handle.index)
     }
 
-    /// Validate all structural and UTF-8 span invariants against `source`.
+    /// Validate O(1) root and frame closure invariants before lending the tree.
     #[inline]
-    pub(crate) fn validate_finished(&self, source: ParserSource<'_>) -> Result<(), ParseError> {
+    pub(crate) fn validate_finished(&self) -> Result<(), ParseError> {
         if !self.frames.is_empty() {
             return Err(ParseError::UnclosedBuilderFrames {
                 remaining: self.frames.len(),
             });
         }
-        if self.nodes.is_empty() {
+        let Some(&root) = self.nodes.first() else {
             return Err(ParseError::EmptyTree);
+        };
+        let total = NodeIndex::try_from(self.nodes.len())?;
+        if root.subtree_end != total {
+            return Err(ParseError::InvalidTree(
+                InvariantError::RootSubtreeMismatch {
+                    expected_end: u32::from(total),
+                    actual_end: u32::from(root.subtree_end),
+                },
+            ));
         }
-        let tree = FlatTree::from(self.nodes.as_slice());
-        let validated = tree.validate(source)?;
-        debug_assert_eq!(
-            validated.as_slice().len(),
-            self.nodes.len(),
-            "validated Go flat tree preserves node count"
-        );
+        if root.sibling_position != SiblingPosition::Only {
+            return Err(ParseError::InvalidTree(InvariantError::RootHasSiblings {
+                position: root.sibling_position,
+            }));
+        }
         Ok(())
     }
 

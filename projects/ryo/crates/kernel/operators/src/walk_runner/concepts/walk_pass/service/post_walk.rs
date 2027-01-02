@@ -18,7 +18,8 @@ use crate::direct_match::schema::{CompiledClause, DirectProgram, FileScreenFlags
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FileSemanticSummary, KindMask, SEMANTIC_SUMMARY_EMPTY,
+    EMPTY_KIND_MASK,
+    FileSemanticSummary, SEMANTIC_SUMMARY_EMPTY,
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use std::mem;
@@ -130,7 +131,7 @@ pub(super) fn prepare_pass_setup(
     }
     let spatial = if active_lines.is_empty() {
         SpatialMask {
-            mask: KindMask::EMPTY,
+            mask: EMPTY_KIND_MASK,
             active: Flag::Lowered,
         }
     } else {
@@ -178,7 +179,8 @@ pub(super) fn binding_group_active(
     if summary_bit != SEMANTIC_SUMMARY_EMPTY
         && matches!(
             active.last_semantic_summary,
-            FileSemanticSummary::Supported(summary) if (summary & summary_bit) != summary_bit
+            FileSemanticSummary::Supported(summary)
+                if (summary.0 & summary_bit.0) != summary_bit.0
         )
     {
         return Flag::Lowered;
@@ -276,7 +278,7 @@ pub(super) fn prepare_lexical_direct_entries(
         let TokenRootPresence::Token(tr) = &clause.token_root else {
             continue;
         };
-        let mut kind_mask = KindMask::EMPTY;
+        let mut kind_mask = EMPTY_KIND_MASK;
         let any_kind = if tr.kinds.is_empty() {
             Flag::Raised
         } else {

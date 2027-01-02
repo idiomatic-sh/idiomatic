@@ -13,7 +13,7 @@ use crate::schema::{
 use crate::syntax::{LexFlag, WhitespacePresence};
 use crate::tokens::Mask;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::schema::{SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::ParserSource;
 
 /// Borrowed lexical output buffers filled by [`HsLexOut::lex`].
@@ -41,7 +41,7 @@ impl HsLexOut<'_> {
             self.comment_spans.shrink_to(COMMENTS_RETAIN_CAP);
         }
 
-        let mut bom_len = SourceOffset::ZERO;
+        let mut bom_len = SOURCE_OFFSET_ZERO;
         let mut cur = HsLexCursor {
             source: HsSourceSlice(text),
             bytes: HsSourceBytes(text.as_bytes()),

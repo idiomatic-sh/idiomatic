@@ -20,7 +20,7 @@ use crate::direct_match::concepts::compiler_trie::types::{
 use crate::direct_match::concepts::program_ir::schema::CompiledShape;
 use crate::direct_match::concepts::vm_ir::schema::{AxisExec, TrieId};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, EMPTY_KIND_MASK};
 use ryo_language::{Count, FieldCode, Flag};
 use ryo_plan::pattern_plan::types::{EdgePath, Navigation};
 use ryo_relations::description::types::{FieldMultiplicity, MultiValuedFields};
@@ -516,7 +516,7 @@ pub(super) fn partition_field_split<'a>(
 ) -> FieldSplitPlan<'a> {
     let mut work = FieldPartitionWork {
         direct_raw: Vec::new(),
-        occupied_kinds: KindMask::EMPTY,
+        occupied_kinds: EMPTY_KIND_MASK,
         through_narrow: Vec::new(),
         any_kind_entries: Vec::new(),
         through_present: Vec::new(),

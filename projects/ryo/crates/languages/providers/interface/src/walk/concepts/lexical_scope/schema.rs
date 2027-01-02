@@ -3,6 +3,7 @@
 use crate::Flag;
 use crate::walk::concepts::syntax_stream::schema::{BindingAccess, BindingState};
 use crate::walk::concepts::syntax_tree::schema::SemanticEdge;
+use core::borrow::Borrow;
 use ryo_relations::table::types::{ByteSpan, NameText};
 
 /// Dense lexical scope ordinal (`0` is always the file/module root scope).
@@ -20,6 +21,13 @@ pub struct NamespaceId(pub u8);
 /// Owned lexical identifier spelling stored inside scope lookup maps.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LexicalSymbolName(pub Box<str>);
+
+impl Borrow<str> for LexicalSymbolName {
+    #[inline]
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Lexical nesting depth (`0` for file/module root).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -74,7 +82,7 @@ pub enum BuiltinStatus {
     Builtin,
 }
 
-/// Declaration specification passed to [`super::interface::LexicalScopeServicePort::declare`].
+/// Declaration specification passed to [`super::interface::ScopeSessionServicePort::declare`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclSpec<'a> {
     /// Namespace in which this binding lives.
@@ -91,7 +99,7 @@ pub struct DeclSpec<'a> {
     pub placement: DeclPlacement,
 }
 
-/// Reference specification passed to [`super::interface::LexicalScopeServicePort::record_ref`].
+/// Reference specification passed to [`super::interface::ScopeSessionServicePort::record_ref`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RefSpec<'a> {
     /// Namespace in which to resolve this reference.

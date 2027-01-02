@@ -3,6 +3,8 @@
 use super::{KindSchema, RepairedSourceSchema};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::connection::factory as connection_factory;
+use crate::domain::connection::interface::ConnectionServicePort as _;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, Repaired};
@@ -11,7 +13,6 @@ use crate::fixtures::contract::QuietKit;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::Count;
 use ryo_language::author::types::ByteSlice;
-use ryo_language::connection::interface::ConnectionServicePort as _;
 
 /// What a schema test row verifies.
 #[derive(Clone, Copy)]
@@ -85,7 +86,7 @@ fn subject(given: Input) -> Value {
         Scenario::KindMap(raw) => Outcome::Mapped(Kind::from(KindSchema(raw))),
         Scenario::RepairedLength => {
             let raw = [b'f', b'n', b' ', 0xFF, b'(', b')'];
-            let valid = ryo_language::factory::new(QuietKit)
+            let valid = connection_factory::new(QuietKit)
                 .validate_source(ByteSlice::from(raw.as_slice()));
             let repaired = Repaired::from(RepairedSourceSchema {
                 source: &valid,

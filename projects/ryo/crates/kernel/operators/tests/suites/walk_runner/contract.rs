@@ -33,8 +33,10 @@ fn walk_runner_screens_matching_and_non_matching_sources() {
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut scratch = runner.new_scratch();
 
     assert_eq!(

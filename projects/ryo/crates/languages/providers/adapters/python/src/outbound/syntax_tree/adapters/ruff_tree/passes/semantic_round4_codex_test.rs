@@ -30,6 +30,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{ByteSpan, FieldCode, NameText, SyntaxAcceptance, SyntaxProperty};
 use std::thread::{self, Builder};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 struct DictKeyPropCollector {
     property: SyntaxProperty,
@@ -45,6 +47,15 @@ impl<'a, T> From<(&'a mut DictKeyPropCollector, &'a T)> for DictKeyPropWalk<'a, 
 }
 
 impl TreeConsumerServicePort for DictKeyPropCollector {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -346,6 +357,15 @@ impl<'a, T> From<(&'a mut FullLifecycleConsumer, &'a T)> for FullLifecycleWalk<'
 }
 
 impl TreeConsumerServicePort for FullLifecycleConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>

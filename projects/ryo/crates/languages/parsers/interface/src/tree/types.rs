@@ -1,7 +1,7 @@
 //! Pure data definitions and transparent conversions for compact flat preorder trees.
 
 use super::errors::SiblingPosition;
-use super::schema::{NodeIndex, SourceOffset};
+use super::schema::{NO_NODE, NodeIndex, SourceOffset};
 
 /// Half-open UTF-8 byte span `[start, end)` inside a parsed source buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -12,16 +12,6 @@ pub struct SourceSpan {
     pub end: SourceOffset,
 }
 
-/// Whether a direct sibling exists on one side of a node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum SiblingPresence {
-    /// No direct sibling exists on this side.
-    Absent,
-    /// At least one direct sibling exists on this side.
-    Present,
-}
-
 /// Explicit checked link to a direct child or next sibling node without bare `Option`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SiblingLink {
@@ -29,6 +19,33 @@ pub enum SiblingLink {
     None,
     /// Link points to a valid flat preorder node index.
     Node(NodeIndex),
+}
+
+impl From<NodeIndex> for SiblingLink {
+    #[inline]
+    fn from(index: NodeIndex) -> Self {
+        Self::Node(index)
+    }
+}
+
+impl From<SiblingLink> for u32 {
+    #[inline]
+    fn from(link: SiblingLink) -> Self {
+        match link {
+            SiblingLink::None => NO_NODE,
+            SiblingLink::Node(index) => u32::from(index),
+        }
+    }
+}
+
+impl From<u32> for SiblingLink {
+    #[inline]
+    fn from(raw: u32) -> Self {
+        match NodeIndex::try_from(raw) {
+            Ok(index) => Self::Node(index),
+            Err(_) => Self::None,
+        }
+    }
 }
 
 /// Whether a flat node owns direct child productions.
@@ -124,12 +141,12 @@ impl From<BufferCapacity> for usize {
     }
 }
 
-/// Pre-reservation capacities for constructing a [`FlatTreeBuilder`].
+/// Passive pair of node and open-frame capacity caps passed to flat preorder buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuilderCapacity {
-    /// Initial capacity reserved for emitted flat nodes.
+    /// Target or maximum retained flat-node buffer capacity in elements.
     pub nodes: BufferCapacity,
-    /// Initial capacity reserved for open branch frames.
+    /// Target or maximum retained open-frame stack capacity in elements.
     pub frames: BufferCapacity,
 }
 
@@ -152,32 +169,53 @@ pub struct FlatNodeParts<K, F> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FlatNode<K, F> {
     /// Inclusive UTF-8 start byte offset in source text.
-    pub(super) start: SourceOffset,
+    pub start: SourceOffset,
     /// Exclusive UTF-8 end byte offset in source text.
-    pub(super) end: SourceOffset,
+    pub end: SourceOffset,
     /// Exclusive preorder index marking the end of this node's subtree.
-    pub(super) subtree_end: NodeIndex,
+    pub subtree_end: NodeIndex,
     /// Language-specific AST production kind.
-    pub(super) kind: K,
+    pub kind: K,
     /// Incoming structural field from the enclosing parent production.
-    pub(super) field: F,
+    pub field: F,
     /// Precomputed direct-sibling boundary classification enabling O(1) `next_sibling`.
-    pub(super) sibling_position: SiblingPosition,
+    pub sibling_position: SiblingPosition,
+}
+
+impl<K, F> From<FlatNodeParts<K, F>> for FlatNode<K, F>
+where
+    K: Copy,
+    F: Copy,
+{
+    #[inline]
+    fn from(parts: FlatNodeParts<K, F>) -> Self {
+        Self {
+            start: parts.span.start,
+            end: parts.span.end,
+            subtree_end: parts.subtree_end,
+            kind: parts.kind,
+            field: parts.field,
+            sibling_position: parts.sibling_position,
+        }
+    }
 }
 
 /// Borrowed read-only view over a contiguous flat preorder node array.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FlatTree<'a, K, F> {
     /// Contiguous flat preorder node slice.
-    pub(super) nodes: &'a [FlatNode<K, F>],
+    pub nodes: &'a [FlatNode<K, F>],
 }
 
-/// Borrowed flat preorder tree proven to satisfy every structural and UTF-8 span invariant
-/// against its source text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ValidatedFlatTree<'a, K, F> {
-    /// Validated flat preorder node view.
-    pub(super) tree: FlatTree<'a, K, F>,
+impl<'a, K, F> From<&'a [FlatNode<K, F>]> for FlatTree<'a, K, F>
+where
+    K: Copy,
+    F: Copy,
+{
+    #[inline]
+    fn from(nodes: &'a [FlatNode<K, F>]) -> Self {
+        Self { nodes }
+    }
 }
 
 /// Output returned by [`crate::parser::interface::ParserSessionServicePort::parse`].
@@ -187,31 +225,4 @@ pub struct ParsedTree<'a, K, F, E> {
     pub tree: FlatTree<'a, K, F>,
     /// Language-specific side-table or auxiliary parse metadata.
     pub extra: E,
-}
-
-/// Opaque LIFO handle returned by opening a branch node and consumed when closing it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OpenNodeHandle {
-    /// Preorder index of the opened branch node.
-    pub(super) index: NodeIndex,
-}
-
-/// Active open parent frame tracked inside [`FlatTreeBuilder`].
-#[derive(Clone, Copy, Debug)]
-pub(super) struct BuilderOpenFrame {
-    /// Preorder index of the open parent node.
-    pub(super) index: NodeIndex,
-    /// Preorder index of the most recently pushed direct child of this parent.
-    pub(super) last_child: SiblingLink,
-}
-
-/// Reusable O(1)-stack flat preorder tree buffer with O(1) incremental sibling linking and bounded capacity reset.
-#[derive(Debug)]
-pub struct FlatTreeBuilder<K, F> {
-    /// Contiguous flat preorder node buffer.
-    pub(super) nodes: Vec<FlatNode<K, F>>,
-    /// Explicit stack of open branch frames awaiting `close_node`.
-    pub(super) frames: Vec<BuilderOpenFrame>,
-    /// Most recent top-level node pushed outside any open frame.
-    pub(super) last_root: SiblingLink,
 }

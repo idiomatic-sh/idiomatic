@@ -1,6 +1,6 @@
-//! Stateless flat-preorder parser service port and bounded storage metrics contract.
+//! Stateless `&self` parser port contracts, session binding context, and shared contract verification suite.
 
 pub mod interface;
-
-#[cfg(test)]
-mod interface_test;
+#[cfg(any(test, feature = "testing"))]
+pub mod interface_test;
+pub mod types;

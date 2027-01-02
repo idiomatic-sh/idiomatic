@@ -337,7 +337,7 @@ impl<'a> JsonCursor<'a> {
                 let start_off: SourceOffset = SourceOffset::try_from(start.0)?;
                 let end_off: SourceOffset = SourceOffset::try_from(end.0)?;
                 return Ok(JsonScannedString {
-                    span: SourceSpan::range(start_off, end_off),
+                    span: SourceSpan { start: start_off, end: end_off },
                     escaped,
                 });
             }
@@ -423,7 +423,7 @@ impl<'a> JsonCursor<'a> {
         let start_off = SourceOffset::try_from(start.0)?;
         let end_off = SourceOffset::try_from(idx.0)?;
         Ok(JsonScannedScalar {
-            span: SourceSpan::range(start_off, end_off),
+            span: SourceSpan { start: start_off, end: end_off },
             kind: NodeKind::Number,
         })
     }
@@ -456,7 +456,7 @@ impl<'a> JsonCursor<'a> {
         let start_off = SourceOffset::try_from(start.0)?;
         let end_off = SourceOffset::try_from(end.0)?;
         Ok(JsonScannedScalar {
-            span: SourceSpan::range(start_off, end_off),
+            span: SourceSpan { start: start_off, end: end_off },
             kind,
         })
     }

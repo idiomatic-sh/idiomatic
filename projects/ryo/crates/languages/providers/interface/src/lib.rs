@@ -18,5 +18,4 @@ pub use ryo_relations::table::types::{ByteSpan, Count, NameText, Offset, Positio
 
 pub mod author;
 pub mod connection;
-pub mod factory;
 pub mod walk;

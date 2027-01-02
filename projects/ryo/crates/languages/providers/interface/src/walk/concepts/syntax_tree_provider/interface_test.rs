@@ -3,6 +3,7 @@
 use super::interface::{SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort};
 use super::types::{ProviderIdentity, TreeSessionContext};
 use crate::author::types::ByteSlice;
+use crate::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -11,13 +12,12 @@ use crate::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use crate::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
+    AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, EMPTY_KIND_MASK, FieldChild,
+    FileSemanticSummary, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
     ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
-    TokenKindMasks, TokenSelection, TokenSignificance, WalkDecision,
+    TokenKindMasks, TokenSelection, TokenSignificance, UNSUPPORTED_TOKEN_KIND_MASKS, WalkDecision,
 };
-use crate::walk::concepts::token_collector;
-use crate::walk::concepts::token_collector::interface::TokenCollectorServicePort as _;
+use crate::walk::fixtures::token_collector;
 use crate::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -27,9 +27,10 @@ use crate::{
     RawNameNormalization, StringDecodedSource, SyntaxAcceptance, SyntaxProperty,
     SyntaxPropertyMask,
 };
-use instrumentation::Off;
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
+use crate::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use crate::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct TestNode(usize);
@@ -232,11 +233,11 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
         selection: TokenSelection,
         out: &mut SyntaxTokenList,
     ) {
-        token_collector::factory::new(Off, self).collect_span_tokens(node, selection, out);
+        token_collector::collect_span_tokens(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        token_collector::factory::new(Off, self).collect_file_tokens(selection, out);
+        token_collector::collect_file_tokens(self, selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -244,7 +245,7 @@ impl<'t> SyntaxTreeServicePort for SampleTree<'t> {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -283,7 +284,7 @@ impl SyntaxTreeProviderServicePort for SampleProvider {
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -400,6 +401,15 @@ impl<L: LexicalFileServicePort> TreeWalkServicePort for RecordingLexicalWalk<'_,
 }
 
 impl TreeConsumerServicePort for RecordingConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -520,8 +530,8 @@ fn bound_provider_lends_lazy_read_only_tree_across_files() {
 
 #[test]
 fn kind_mask_insert_contains_and_subset() {
-    let mut narrow = KindMask::EMPTY;
-    let mut wide = KindMask::EMPTY;
+    let mut narrow = EMPTY_KIND_MASK;
+    let mut wide = EMPTY_KIND_MASK;
     narrow.extend([KindBits(7)]);
     wide.extend([KindBits(7), KindBits(513)]);
     assert_eq!(narrow[KindBits(7)], Flag::Raised);
@@ -552,7 +562,7 @@ fn kind_mask_insert_contains_and_subset() {
         !narrow
             .as_ref()
             .iter()
-            .zip(KindMask::EMPTY.as_ref())
+            .zip(EMPTY_KIND_MASK.as_ref())
             .any(|(&lhs, &rhs)| (lhs & rhs) != 0)
     );
 }
@@ -670,7 +680,7 @@ fn semantic_edge_and_node_lookup_contract() {
     tree.file_tokens(TokenSelection::All, &mut file_toks);
     assert_eq!(span_toks, file_toks);
     assert_eq!(tree.absent_node_mask(), AbsentNodeMask::Unsupported);
-    assert_eq!(tree.token_kind_masks(), TokenKindMasks::UNSUPPORTED);
+    assert_eq!(tree.token_kind_masks(), UNSUPPORTED_TOKEN_KIND_MASKS);
     assert_eq!(
         tree.has_semantic_edge(TestNode(1), SemanticEdge::Declaration),
         Flag::Lowered
@@ -714,7 +724,7 @@ impl LexicalFileServicePort for SampleLexicalFile {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {
@@ -763,7 +773,7 @@ fn lexical_file_service_port_runs_via_consumer_lexical_walk() {
         lexical.token_fact(lexical.token, SyntaxProperty::NumericRadix),
         Err(WalkError::Unsupported)
     );
-    assert_eq!(lexical.token_kind_masks(), TokenKindMasks::UNSUPPORTED);
+    assert_eq!(lexical.token_kind_masks(), UNSUPPORTED_TOKEN_KIND_MASKS);
 
     let mut consumer = RecordingConsumer::default();
     let mut walk = <RecordingConsumer as TreeConsumerServicePort>::LexicalWalk::from((

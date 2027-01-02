@@ -216,7 +216,7 @@ impl CommentSpan {
     #[must_use = "returns the comment byte span"]
     #[inline]
     pub const fn span(self) -> SourceSpan {
-        SourceSpan::range(self.start, self.end)
+        SourceSpan { start: self.start, end: self.end }
     }
 }
 

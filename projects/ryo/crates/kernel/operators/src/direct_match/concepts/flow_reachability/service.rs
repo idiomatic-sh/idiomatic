@@ -11,7 +11,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     FileFlow, FlowBlock, FlowEdge, FlowEnd, FlowKind,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, EMPTY_KIND_MASK};
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{BoundInstructionSelector, BoundPathQuery, OccurrenceTest};
 use std::collections::{BTreeMap, BTreeSet};
@@ -267,7 +267,7 @@ where
         parent_kind: KindBits,
         child_kind: KindBits,
     ) -> Result<BeforeRegionScan, WalkError> {
-        let mut target_mask = KindMask::EMPTY;
+        let mut target_mask = EMPTY_KIND_MASK;
         target_mask.extend(target_kinds.iter().copied());
         let mut scanner = BeforeScanner::empty();
         let mut pending = vec![entry];

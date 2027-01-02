@@ -13,6 +13,8 @@ use crate::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use crate::{ByteSpan, Count, Flag, KindBits};
+use crate::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use crate::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Raw bytes mixed into the FNV-1a fact digest.
 type DigestBytes = [u8];
@@ -494,6 +496,15 @@ impl<'a, T> From<(&'a mut SkipRootConsumerService, &'a T)> for SkipRootWalkServi
 }
 
 impl TreeConsumerServicePort for SkipRootConsumerService {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -607,6 +618,15 @@ impl<'a, T> From<(&'a mut InterestSkipConsumerService, &'a T)> for InterestSkipW
 }
 
 impl TreeConsumerServicePort for InterestSkipConsumerService {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {

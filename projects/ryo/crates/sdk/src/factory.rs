@@ -23,7 +23,7 @@ use ryo_operators::direct_match::concepts::{
     decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
 use ryo_operators::direct_match::interface::DirectMatchServicePort;
-use ryo_operators::walk_runner;
+use ryo_operators::{flat_tree_validator, lexical_scope, walk_runner};
 use ryo_plan::select::concepts::lower as select_lower;
 use ryo_plan::select::factory as select_factory;
 
@@ -49,6 +49,8 @@ where
         matcher::factory::new(instruments.clone()),
         decision_dag::factory::new(instruments.clone()),
         eval(),
+        lexical_scope::factory::new(instruments.clone()),
+        flat_tree_validator::factory::new(instruments.clone()),
         instruments.clone(),
     );
     ryo_operators::factory::new(provider, runner, instruments)

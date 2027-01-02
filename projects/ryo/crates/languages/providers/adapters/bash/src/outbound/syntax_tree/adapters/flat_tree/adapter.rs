@@ -6,7 +6,7 @@ use super::passes::parser_frames::ParseFrame;
 use super::passes::{bindings, expr_key, facts, flatten, parser, tokens};
 use super::schemas;
 use super::types::{
-    BashBindings, BashNode, CommentScratch, CommentSpan, FlatBashNode, FlatParseView, FlatToken,
+    BashBindings, BashNode, CommentScratch, CommentSpan, FlatBashNode, FlatToken,
     FlatTreeInput, FlatTreeStorage, OwnedText, ParseFailure, SourceText,
 };
 use crate::domain::labels::types::Field;
@@ -14,12 +14,13 @@ use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::{Settings, Version};
 use core::cell::{OnceCell, RefCell};
-use core::marker::PhantomData;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::{
+    LexicalScopeServicePort, ScopeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
@@ -29,7 +30,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    TokenSelection, UNSUPPORTED_TOKEN_KIND_MASKS, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
@@ -81,75 +82,51 @@ impl From<TreePoint> for PointName {
 }
 
 /// Internal view-binding contract mapping `FlatTreeSessionService` to its borrowed `SyntaxTreeServicePort`.
-trait SyntaxTreeViewServicePort<'a> {
+pub(super) trait SyntaxTreeViewServicePort<'a, I, B>
+where
+    B: LexicalScopeServicePort,
+{
     /// Borrowed read-only syntax-tree view for one parsed Bash file.
-    type View<'ast>: SyntaxTreeServicePort
+    type View<'ast>: SyntaxTreeServicePort + From<FlatTreeInput<'ast, I, B>>
     where
-        'a: 'ast;
-
-    /// Construct a borrowed read-only syntax-tree view over one validated flat Bash tree.
-    fn view<'ast>(&self, parsed: FlatParseView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast;
+        'a: 'ast,
+        I: 'ast,
+        B: 'ast;
 }
 
 /// Pure-Rust flat-preorder Bash syntax-tree adapter (zero C FFI, O(1) stack).
-pub(super) struct SyntaxTreeFlatTreeAdapter<I, G, F, S> {
+#[derive(Clone)]
+pub(super) struct SyntaxTreeFlatTreeAdapter<I, G> {
     /// Configured Bash language settings.
     settings: Settings,
     /// Exclusive measurement kit injected at link time.
     instruments: I,
     /// Field-code encoder injected by the provider.
     nodes: G,
-    /// Shared zero-sized factory producing per-file `LexicalScopeServicePort` instances.
-    scope_factory: F,
-    /// Marker tying the concrete `LexicalScopeServicePort` type.
-    scope_marker: PhantomData<fn() -> S>,
 }
 
-impl<I: Clone, G: Clone, F: Clone, S> Clone for SyntaxTreeFlatTreeAdapter<I, G, F, S> {
-    fn clone(&self) -> Self {
-        Self {
-            settings: self.settings,
-            instruments: self.instruments.clone(),
-            nodes: self.nodes.clone(),
-            scope_factory: self.scope_factory.clone(),
-            scope_marker: PhantomData,
-        }
-    }
-}
-
-impl<I, G, F, S> SyntaxTreeFlatTreeAdapter<I, G, F, S>
+impl<I, G> SyntaxTreeFlatTreeAdapter<I, G>
 where
     I: Instruments,
 {
-    /// Bind the adapter to Bash settings, instruments, field-code service, and scope factory.
-    pub(super) const fn new(
-        settings: Settings,
-        instruments: I,
-        nodes: G,
-        scope_factory: F,
-    ) -> Self {
+    /// Bind the adapter to Bash settings, instruments, and field-code service.
+    pub(super) const fn new(settings: Settings, instruments: I, nodes: G) -> Self {
         Self {
             settings,
             instruments,
             nodes,
-            scope_factory,
-            scope_marker: PhantomData,
         }
     }
 }
 
-impl<I, G, F, S> SyntaxTreeOutboundPort for SyntaxTreeFlatTreeAdapter<I, G, F, S>
+impl<I, G> SyntaxTreeOutboundPort for SyntaxTreeFlatTreeAdapter<I, G>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
     type Storage = FlatTreeStorage<ParseFrame>;
     type Session<'a, C: TreeConsumerServicePort + 'a>
-        = FlatTreeSessionService<'a, I, G, F, S, C>
+        = FlatTreeSessionService<'a, I, G, C>
     where
         Self: 'a;
 
@@ -177,24 +154,24 @@ where
 }
 
 /// Bound per-worker session lending one borrowed `FlatTreeReader` per Bash file.
-pub(super) struct FlatTreeSessionService<'a, I, G, F, S, C> {
+pub(super) struct FlatTreeSessionService<'a, I, G, C> {
     /// Owning adapter with settings and instruments.
-    adapter: &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
+    adapter: &'a SyntaxTreeFlatTreeAdapter<I, G>,
     /// Downstream engine consumer.
     consumer: &'a mut C,
     /// Worker-local reusable pure-Rust parser and flat-AST storage.
     storage: &'a mut FlatTreeStorage<ParseFrame>,
 }
 
-impl<'a, I, G, F, S, C>
+impl<'a, I, G, C>
     From<(
-        &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
+        &'a SyntaxTreeFlatTreeAdapter<I, G>,
         TreeSessionContext<'a, C, FlatTreeStorage<ParseFrame>>,
-    )> for FlatTreeSessionService<'a, I, G, F, S, C>
+    )> for FlatTreeSessionService<'a, I, G, C>
 {
     fn from(
         (adapter, state): (
-            &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
+            &'a SyntaxTreeFlatTreeAdapter<I, G>,
             TreeSessionContext<'a, C, FlatTreeStorage<ParseFrame>>,
         ),
     ) -> Self {
@@ -203,38 +180,6 @@ impl<'a, I, G, F, S, C>
             consumer: state.consumer,
             storage: state.storage,
         }
-    }
-}
-
-impl<'a, I, G, F, S, C> SyntaxTreeViewServicePort<'a> for FlatTreeSessionService<'a, I, G, F, S, C>
-where
-    I: Instruments,
-    G: NodeServicePort + Send + Sync + 'static,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-{
-    type View<'ast>
-        = FlatTreeReader<'ast, I, F, S>
-    where
-        'a: 'ast;
-
-    #[inline]
-    fn view<'ast>(&self, parsed: FlatParseView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
-        Self::View::from(FlatTreeInput {
-            nodes: parsed.nodes,
-            tokens: parsed.tokens,
-            comment_spans: parsed.comment_spans,
-            token_kinds: parsed.token_kinds,
-            source: parsed.source,
-            source_len: parsed.source_len,
-            instruments: &self.adapter.instruments,
-            scope_factory: &self.adapter.scope_factory,
-            comments: parsed.comments,
-            scope_marker: PhantomData,
-        })
     }
 }
 
@@ -252,12 +197,11 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for FlatPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<I, F, S, V> PreorderWalkServicePort
-    for FlatPreorderWalkService<'_, FlatTreeReader<'_, I, F, S>, V>
+impl<I, B, V> PreorderWalkServicePort
+    for FlatPreorderWalkService<'_, FlatTreeReader<'_, I, B>, V>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
     V: PreorderVisitorServicePort<BashNode>,
 {
     fn run(self) -> Result<(), WalkError> {
@@ -330,9 +274,9 @@ where
 }
 
 /// Read-only pure language-fact view over one validated flat preorder Bash AST slice.
-pub(super) struct FlatTreeReader<'ast, I, F, S>
+pub(super) struct FlatTreeReader<'ast, I, B>
 where
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
     /// Validated flat preorder Bash AST nodes.
     nodes: &'ast [FlatBashNode],
@@ -348,23 +292,23 @@ where
     source_len: Offset,
     /// Exclusive measurement kit.
     instruments: &'ast I,
-    /// Shared lexical scope service factory closure.
-    scope_factory: &'ast F,
+    /// Shared lexical scope service opening per-file sessions.
+    scopes: &'ast B,
     /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
     comments_scratch: RefCell<CommentScratch<'ast>>,
     /// Lazily materialized comments frozen from worker storage in byte order.
     comments: OnceCell<&'ast [RawComment]>,
     /// Lazily built Bash scope and variable/function binding table with O(1) anchors.
-    bindings: OnceCell<BashBindings<S>>,
+    bindings: OnceCell<BashBindings<B::Session>>,
     /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
     expr_key_scratch: RefCell<OwnedText>,
 }
 
-impl<'ast, I, F, S> From<FlatTreeInput<'ast, I, F, S>> for FlatTreeReader<'ast, I, F, S>
+impl<'ast, I, B> From<FlatTreeInput<'ast, I, B>> for FlatTreeReader<'ast, I, B>
 where
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
-    fn from(input: FlatTreeInput<'ast, I, F, S>) -> Self {
+    fn from(input: FlatTreeInput<'ast, I, B>) -> Self {
         Self {
             nodes: input.nodes,
             tokens: input.tokens,
@@ -373,7 +317,7 @@ where
             source: input.source,
             source_len: input.source_len,
             instruments: input.instruments,
-            scope_factory: input.scope_factory,
+            scopes: input.scopes,
             comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
@@ -382,14 +326,13 @@ where
     }
 }
 
-impl<I, F, S> FlatTreeReader<'_, I, F, S>
+impl<I, B> FlatTreeReader<'_, I, B>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
     /// Lazily initialize the Bash lexical scope service and O(1) anchor map for this file.
-    fn ensure_bindings(&self) -> &BashBindings<S> {
+    fn ensure_bindings(&self) -> &BashBindings<B::Session> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(TreePoint::Bindings.into(), || {
                 let root_span = ByteSpan {
@@ -397,7 +340,7 @@ where
                     end: self.source_len,
                 };
                 let mut table = BashBindings {
-                    scope: (self.scope_factory)(self.instruments.clone(), root_span),
+                    scope: self.scopes.open(root_span),
                     anchors: FxHashMap::with_capacity_and_hasher(0_usize, FxBuildHasher),
                 };
                 let actions =
@@ -411,11 +354,10 @@ where
     }
 }
 
-impl<I, F, S> SyntaxTreeServicePort for FlatTreeReader<'_, I, F, S>
+impl<I, B> SyntaxTreeServicePort for FlatTreeReader<'_, I, B>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
     type Node = BashNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
@@ -584,7 +526,7 @@ where
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     #[inline]
@@ -671,13 +613,12 @@ where
     }
 }
 
-impl<I, G, F, S, C> SyntaxTreeSessionServicePort for FlatTreeSessionService<'_, I, G, F, S, C>
+impl<'a, I, G, C> SyntaxTreeSessionServicePort for FlatTreeSessionService<'a, I, G, C>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
     C: TreeConsumerServicePort,
+    Self: SyntaxTreeViewServicePort<'a, I, C::Scopes>,
 {
     fn open_tree(
         &mut self,
@@ -734,16 +675,21 @@ where
         }
 
         let mut local_storage = core::mem::replace(&mut *self.storage, schemas::new_storage());
+        let scopes = self.consumer.lexical_scopes();
         let walk_result = {
-            let view = self.view(FlatParseView {
-                nodes: &local_storage.nodes,
-                tokens: &local_storage.tokens,
-                comment_spans: &local_storage.comment_spans,
-                token_kinds,
-                source: SourceText(text),
-                source_len,
-                comments: &mut local_storage.comments,
-            });
+            let view = <Self as SyntaxTreeViewServicePort<'_, I, C::Scopes>>::View::from(
+                FlatTreeInput {
+                    nodes: &local_storage.nodes,
+                    tokens: &local_storage.tokens,
+                    comment_spans: &local_storage.comment_spans,
+                    token_kinds,
+                    source: SourceText(text),
+                    source_len,
+                    instruments: &self.adapter.instruments,
+                    scopes: &scopes,
+                    comments: &mut local_storage.comments,
+                },
+            );
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
         *self.storage = local_storage;

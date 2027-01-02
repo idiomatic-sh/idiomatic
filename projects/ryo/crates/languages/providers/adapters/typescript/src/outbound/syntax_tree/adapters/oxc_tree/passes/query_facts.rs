@@ -730,8 +730,8 @@ pub(in super::super) const fn edge_query_with_ancestors(
 pub(in super::super) fn resolve_semantic_summary(scoping: ScopingRef<'_>) -> SemanticSummaryMask {
     match scoping {
         ScopingRef::Present(scopes) => semantics::compute_semantic_summary(scopes),
-        ScopingRef::Absent => {
-            SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW | SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN
-        }
+        ScopingRef::Absent => SemanticSummaryMask(
+            SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0 | SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0,
+        ),
     }
 }

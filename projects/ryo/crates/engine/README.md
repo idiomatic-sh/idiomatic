@@ -19,6 +19,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
     SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
+    UNSUPPORTED_TOKEN_KIND_MASKS,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -92,7 +93,7 @@ impl SyntaxTreeServicePort for EmptyTree {
     fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn file_tokens(&self, _: TokenSelection, _: &mut SyntaxTokenList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask { AbsentNodeMask::Unsupported }
-    fn token_kind_masks(&self) -> TokenKindMasks { TokenKindMasks::UNSUPPORTED }
+    fn token_kind_masks(&self) -> TokenKindMasks { UNSUPPORTED_TOKEN_KIND_MASKS }
     fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn semantic_edge_with_ancestors(&self, _: Self::Node, _: SemanticEdge, _: &mut NodeList<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag { Flag::Lowered }
@@ -159,7 +160,7 @@ impl<'a> LanguageSetServicePort for EmptyLanguageSet<'a> {
     fn open_primary(&self) -> Result<impl DirectMatchServicePort + use<'a>, WalkError> {
         let eval = || evaluator::factory::new(flow_reachability::factory::new(Off), Off);
         let pass = walk_runner::concepts::walk_pass::factory::new(screener::factory::new(eval(), Off), token_roots::factory::new(Off), Off);
-        let runner = walk_runner::factory::new(pass, matcher::factory::new(Off), decision_dag::factory::new(Off), eval(), Off);
+        let runner = walk_runner::factory::new(pass, matcher::factory::new(Off), decision_dag::factory::new(Off), eval(), ryo_operators::lexical_scope::factory::new(Off), ryo_operators::flat_tree_validator::factory::new(Off), Off);
         Ok(ryo_operators::factory::new(self.0, runner, Off))
     }
     fn open_workers(&self) -> impl LanguageWorkersServicePort + use<'a> {

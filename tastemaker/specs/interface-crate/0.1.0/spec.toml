@@ -1,0 +1,403 @@
+description = "A closed pure interface crate spec: publishes only traits, passive data types, schemas, errors, constants, module declarations, and contract tests/fakes — structurally forbidding `service.rs`, `factory.rs`, `view.rs`, `adapter.rs`, `use_case.rs`, and `benches/**`."
+why = "Interface crates (`*/interface`) define the dependency-inversion boundary shared by consumers and adapters. Locking them down as pure interface shapes prevents business logic, stateful helpers, factories, views, and benchmarks from accumulating in contract crates."
+
+specs = [
+  { spec = "idiomatic.arch/rust-crate@0.2.10", include = ["."], params = { case-layout = "flat_domain_unit" }, description = "Zero-mirror Cargo manifest, README, lib root, UI tests, and test layout." },
+]
+
+templates = [
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
+  { alias = "concept-module", template = "idiomatic.arch/concept-module@0.1.3", file = "src/{concept:dir}.rs", count = { min = 0 }, description = "Declares the pure contract modules of one concept." },
+  { alias = "interface", template = "idiomatic.arch/service-interface@0.1.1", file = "src/{concept}/interface.rs", count = { min = 0 }, description = "Trait contracts and the handles they expose." },
+  { alias = "interface-test", template = "role", file = "src/{concept}/interface_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's interface role." }, description = "Proof of the concept's interface role." },
+  { alias = "types", template = "role", file = "src/{concept}/types.rs", count = { min = 0 }, params = { purpose = "Passive data definitions and standard value conversions." }, description = "Passive data definitions and standard value conversions." },
+  { alias = "types-test", template = "role", file = "src/{concept}/types_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's types role." }, description = "Proof of the concept's types role." },
+  { alias = "schema", template = "role", file = "src/{concept}/schema.rs", count = { min = 0 }, params = { purpose = "Data contract schemas and wire shapes." }, description = "Data contract schemas and wire shapes." },
+  { alias = "schema-test", template = "role", file = "src/{concept}/schema_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's schema role." }, description = "Proof of the concept's schema role." },
+  { alias = "errors", template = "role", file = "src/{concept}/errors.rs", count = { min = 0 }, params = { purpose = "Typed failure enum for this concept." }, description = "Typed failure enum for this concept." },
+  { alias = "errors-test", template = "role", file = "src/{concept}/errors_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's errors role." }, description = "Proof of the concept's errors role." },
+  { alias = "constants", template = "role", file = "src/{concept}/constants.rs", count = { min = 0 }, params = { purpose = "Named constants for this concept." }, description = "Named constants for this concept." },
+  { alias = "constants-test", template = "role", file = "src/{concept}/constants_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's constants role." }, description = "Proof of the concept's constants role." },
+  { alias = "concept-fixtures-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/fixtures.rs", count = { min = 0 }, description = "Declares contract checkers and test fakes for this concept." },
+  { alias = "concept-fixtures-file", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/fixtures/{*file}.rs", count = { min = 0 }, description = "Contract checker or test fake under a concept's fixtures directory." },
+  { alias = "root-fixtures-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/fixtures.rs", count = { min = 0, max = 1 }, description = "Declares crate-level contract checkers and test fakes." },
+  { alias = "root-fixtures-file", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/fixtures/{*file}.rs", count = { min = 0 }, description = "Crate-level contract checker or test fake." },
+  { alias = "schema-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/schema_test/{group:dir}.rs", count = { min = 0 }, description = "Grouped schema test module." },
+  { alias = "schema-nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/schema_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "Nested grouped schema test module." },
+  { alias = "schema-group-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/schema_test/{*group}/test.rs", count = { min = 0 }, description = "Grouped schema test cases." },
+  { alias = "schema-group-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/schema_test/{*group}/fixtures.rs", count = { min = 0 }, description = "Grouped schema test fixtures." },
+  { alias = "types-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/types_test/{group:dir}.rs", count = { min = 0 }, description = "Grouped types test module." },
+  { alias = "types-nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/types_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "Nested grouped types test module." },
+  { alias = "types-group-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/types_test/{*group}/test.rs", count = { min = 0 }, description = "Grouped types test cases." },
+  { alias = "types-group-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/types_test/{*group}/fixtures.rs", count = { min = 0 }, description = "Grouped types test fixtures." },
+  { alias = "interface-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/interface_test/{group:dir}.rs", count = { min = 0 }, description = "Grouped interface test module." },
+  { alias = "interface-nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/interface_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "Nested grouped interface test module." },
+  { alias = "interface-group-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/interface_test/{*group}/test.rs", count = { min = 0 }, description = "Grouped interface test cases." },
+  { alias = "interface-group-fixtures", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/interface_test/{*group}/fixtures.rs", count = { min = 0 }, description = "Grouped interface test fixtures." },
+  { alias = "concepts-module", template = "idiomatic.arch/concepts-module@0.1.1", file = "src/{concept}/concepts.rs", count = { min = 0 }, description = "Declares nested interface sub-concepts under `concepts/`." },
+  { alias = "subconcept-module", template = "idiomatic.arch/subconcept-module@0.1.3", file = "src/{concept}/concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Declares the pure contract modules of one nested sub-concept." },
+  { alias = "sub-interface", template = "idiomatic.arch/service-interface@0.1.1", file = "src/{concept}/concepts/{subconcept}/interface.rs", params = { concept = "{subconcept}" }, count = { min = 0 }, description = "Trait contracts and handles of a nested sub-concept." },
+  { alias = "sub-interface-test", template = "role", file = "src/{concept}/concepts/{subconcept}/interface_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's interface role." }, description = "Proof of the sub-concept's interface role." },
+  { alias = "sub-types", template = "role", file = "src/{concept}/concepts/{subconcept}/types.rs", count = { min = 0 }, params = { purpose = "Passive data definitions for a nested sub-concept." }, description = "Passive data definitions for a nested sub-concept." },
+  { alias = "sub-types-test", template = "role", file = "src/{concept}/concepts/{subconcept}/types_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's types role." }, description = "Proof of the sub-concept's types role." },
+  { alias = "sub-schema", template = "role", file = "src/{concept}/concepts/{subconcept}/schema.rs", count = { min = 0 }, params = { purpose = "Data contract schemas for a nested sub-concept." }, description = "Data contract schemas for a nested sub-concept." },
+  { alias = "sub-schema-test", template = "role", file = "src/{concept}/concepts/{subconcept}/schema_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's schema role." }, description = "Proof of the sub-concept's schema role." },
+  { alias = "sub-errors", template = "role", file = "src/{concept}/concepts/{subconcept}/errors.rs", count = { min = 0 }, params = { purpose = "Typed failure enum for a nested sub-concept." }, description = "Typed failure enum for a nested sub-concept." },
+  { alias = "sub-errors-test", template = "role", file = "src/{concept}/concepts/{subconcept}/errors_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's errors role." }, description = "Proof of the sub-concept's errors role." },
+  { alias = "sub-constants", template = "role", file = "src/{concept}/concepts/{subconcept}/constants.rs", count = { min = 0 }, params = { purpose = "Named constants for a nested sub-concept." }, description = "Named constants for a nested sub-concept." },
+  { alias = "sub-constants-test", template = "role", file = "src/{concept}/concepts/{subconcept}/constants_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's constants role." }, description = "Proof of the sub-concept's constants role." },
+  { alias = "sub-fixtures-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "src/{concept}/concepts/{subconcept}/fixtures.rs", count = { min = 0 }, description = "Declares contract checkers and test fakes for a nested sub-concept." },
+  { alias = "sub-fixtures-file", template = "idiomatic.arch/local-test-support@0.1.0", file = "src/{concept}/concepts/{subconcept}/fixtures/{*file}.rs", count = { min = 0 }, description = "Contract checker or test fake under a nested sub-concept's fixtures directory." },
+]
+
+rules = [
+  { rule = "interface-layout", include = ["**"], description = "Forbid `benches/**`, `factory.rs`, `service.rs`, `view.rs`, `adapter.rs`, `use_case.rs`, and unmatched concept modules." },
+  { rule = "no-logic-items", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"], description = "Forbid all inherent `impl` blocks, all `impl` blocks in `interface.rs`/`constants.rs`, all non-standard business-logic trait `impl`s, and all free or nested `fn` items across every production file in an interface crate." },
+  { rule = "root-declares", include = ["src/lib.rs"], description = "Interface crate root holds only module declarations, curated imports, and attributes." },
+  { rule = "role-definition", include = ["src/*/interface.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/concepts/*/interface.rs", "src/*/concepts/*/types.rs", "src/*/concepts/*/schema.rs", "src/*/concepts/*/errors.rs", "src/*/concepts/*/constants.rs"], description = "Each pure declaration role defines its advertised Rust kind." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },
+  { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface leaves implementation to its implementers." },
+  { rule = "idiomatic.arch/types-shape@0.1.1", include = ["src/*/types.rs", "src/*/concepts/*/types.rs"], description = "A types.rs holds data definitions and standard trait impls only, with no inherent impl blocks and no free functions." },
+  { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/*/schema.rs", "src/*/concepts/*/schema.rs"], description = "A schema.rs defines at least one type (`struct`, `enum`, or `type` alias) and holds no free functions, inherent impl blocks, or smuggled algorithms." },
+  { rule = "idiomatic.arch/no-adapter-dependencies@0.1.2", include = ["Cargo.toml"], params = { adapter-packages = [] }, description = "An interface crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
+  { rule = "idiomatic.arch/no-process-globals@0.2.1", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"], description = "Production interface source declares no `static` items and invokes no `thread_local!` macros." },
+  { rule = "idiomatic.arch/io-at-boundary@0.4.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"], description = "Production interface code performs no external I/O and never reads the host clock." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"], description = "Production interface code is independent of test fixtures." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files in an interface crate are reachable from a crate target." },
+  { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], params = { kind = "concept", exposed = [] }, description = "Name the contract after its concept. Only associated data or marker traits may omit the ServicePort suffix." },
+  { rule = "idiomatic.arch/crate-public-surface@0.1.8", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"], params = { role = "interface" }, description = "Expose only pure concept contract modules and curated host vocabulary re-exports." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }, { placed-by = "concepts-module" }, { placed-by = "subconcept-module" }, { placed-by = "concept-fixtures-module" }, { placed-by = "root-fixtures-module" }, { placed-by = "sub-fixtures-module" }, { placed-by = "schema-group-module" }, { placed-by = "schema-nested-group-module" }, { placed-by = "types-group-module" }, { placed-by = "types-nested-group-module" }, { placed-by = "interface-group-module" }, { placed-by = "interface-nested-group-module" }], params = { case-table = "refused" }, description = "Module declaration files contain declarations only." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/interface-crate", include = ["alpha"] },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["alpha"]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+'''
+files.'alpha/Cargo.toml' = '''
+[package]
+name = "demo-alpha"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lints]
+workspace = true
+'''
+files.'alpha/README.md' = '''
+# demo-alpha
+
+Pure interface contract for widget counting so adapters can implement it independently.
+
+## Usage example
+
+```rust
+use demo_alpha::widget::{interface::WidgetServicePort, types::Widget};
+
+struct Stub;
+impl WidgetServicePort for Stub {
+    fn count(&self, widget: &Widget) -> usize {
+        widget.count
+    }
+}
+assert_eq!(Stub.count(&Widget { count: 3 }), 3);
+```
+'''
+files.'alpha/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub mod widget;
+'''
+files.'alpha/src/widget.rs' = '''
+pub mod constants;
+pub mod errors;
+pub mod interface;
+pub mod schema;
+pub mod types;
+#[cfg(test)]
+pub(crate) mod fixtures;
+#[cfg(test)]
+mod types_test;
+'''
+files.'alpha/src/widget/constants.rs' = '''
+//! Widget limits.
+pub const MAX_WIDGETS: usize = 64;
+'''
+files.'alpha/src/widget/errors.rs' = '''
+//! Widget failures.
+#[derive(Debug, thiserror::Error)]
+pub enum WidgetError {
+    #[error("widget count exceeded")]
+    TooMany,
+}
+'''
+files.'alpha/src/widget/interface.rs' = '''
+//! Widget contract.
+use super::errors::WidgetError;
+use super::types::Widget;
+
+pub trait WidgetServicePort {
+    fn count(&self, widget: &Widget) -> Result<usize, WidgetError>;
+}
+'''
+files.'alpha/src/widget/schema.rs' = '''
+//! Widget wire shape.
+pub struct WidgetLimit {
+    pub max: usize,
+}
+'''
+files.'alpha/src/widget/types.rs' = '''
+//! Widget passive data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Widget {
+    pub count: usize,
+}
+'''
+files.'alpha/src/widget/types_test.rs' = '''
+//! Widget data proof.
+use super::types::Widget;
+
+#[test]
+fn constructs_widget() {
+    assert_eq!(Widget { count: 3 }.count, 3);
+}
+'''
+files.'alpha/src/widget/fixtures.rs' = '''
+pub(crate) mod contract;
+pub(crate) mod fake;
+'''
+files.'alpha/src/widget/fixtures/contract.rs' = '''
+//! Shared widget contract check.
+use super::super::interface::WidgetServicePort;
+use super::super::types::Widget;
+
+pub(crate) fn check(service: &impl WidgetServicePort) {
+    assert_eq!(service.count(&Widget { count: 3 }).ok(), Some(3));
+}
+'''
+files.'alpha/src/widget/fixtures/fake.rs' = '''
+//! Widget test fake.
+use super::super::errors::WidgetError;
+use super::super::interface::WidgetServicePort;
+use super::super::types::Widget;
+
+pub(crate) struct WidgetFake;
+
+impl WidgetServicePort for WidgetFake {
+    fn count(&self, widget: &Widget) -> Result<usize, WidgetError> {
+        Ok(widget.count)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'pure-interface-crate-passes'
+scenario = 'A pure interface crate with traits, types, schema, errors, constants, and contract tests/fakes passes.'
+
+[[scenarios]]
+id = 'service-file-rejected'
+scenario = 'Adding src/widget/service.rs to an interface crate fails closed layout.'
+given.files.'alpha/src/widget/service.rs' = '''
+pub(super) struct WidgetService;
+'''
+then.only = ['idiomatic.arch/interface-crate#closed']
+then.findings = [
+  { rule = 'idiomatic.arch/interface-crate#closed', path = 'alpha/src/widget/service.rs' },
+]
+
+[[scenarios]]
+id = 'factory-files-rejected'
+scenario = 'Adding src/factory.rs or src/widget/factory.rs to an interface crate fails loudly.'
+given.files.'alpha/src/factory.rs' = '''
+pub fn new() {}
+'''
+given.files.'alpha/src/widget/factory.rs' = '''
+pub(crate) fn new() {}
+'''
+then.only = ['idiomatic.arch/interface-crate/interface-layout', 'idiomatic.arch/interface-crate#closed']
+then.findings = [
+  { rule = 'idiomatic.arch/interface-crate/interface-layout', path = 'alpha/src/factory.rs' },
+  { rule = 'idiomatic.arch/interface-crate/interface-layout', path = 'alpha/src/widget/factory.rs' },
+  { rule = 'idiomatic.arch/interface-crate#closed', path = 'alpha/src/widget/factory.rs' },
+]
+
+[[scenarios]]
+id = 'view-adapter-and-use-case-rejected'
+scenario = 'Adding view.rs, adapter.rs, or use_case.rs to an interface crate fails closed layout.'
+given.files.'alpha/src/widget/view.rs' = 'impl Widget {}'
+given.files.'alpha/src/widget/adapter.rs' = 'pub struct WidgetAdapter;'
+given.files.'alpha/src/widget/use_case.rs' = 'pub struct WidgetUseCaseImpl;'
+then.only = ['idiomatic.arch/interface-crate#closed']
+then.findings = [
+  { rule = 'idiomatic.arch/interface-crate#closed', path = 'alpha/src/widget/view.rs' },
+  { rule = 'idiomatic.arch/interface-crate#closed', path = 'alpha/src/widget/adapter.rs' },
+  { rule = 'idiomatic.arch/interface-crate#closed', path = 'alpha/src/widget/use_case.rs' },
+]
+
+[[scenarios]]
+id = 'benches-directory-rejected'
+scenario = 'Adding benches/performance.rs to an interface crate fails loudly.'
+given.files.'alpha/benches/performance.rs' = '''
+fn main() {}
+'''
+then.only = ['idiomatic.arch/interface-crate/interface-layout']
+then.findings = [
+  { rule = 'idiomatic.arch/interface-crate/interface-layout', path = 'alpha/benches/performance.rs' },
+]
+
+[[scenarios]]
+id = 'default-trait-method-and-inherent-impl-rejected'
+scenario = 'Default trait methods in interface.rs and inherent impls in types.rs fail loudly.'
+given.files.'alpha/src/widget/interface.rs' = '''
+use super::errors::WidgetError;
+use super::types::Widget;
+
+pub trait WidgetServicePort {
+    fn count(&self, widget: &Widget) -> Result<usize, WidgetError> {
+        Ok(widget.count)
+    }
+}
+'''
+given.files.'alpha/src/widget/types.rs' = '''
+pub struct Widget {
+    pub count: usize,
+}
+impl Widget {
+    pub fn value(&self) -> usize { self.count }
+}
+'''
+then.only = ['idiomatic.arch/no-default-trait-methods', 'idiomatic.arch/types-shape']
+then.findings = [
+  { rule = 'idiomatic.arch/no-default-trait-methods', path = 'alpha/src/widget/interface.rs', line = 5 },
+  { rule = 'idiomatic.arch/types-shape', path = 'alpha/src/widget/types.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'inherent-impl-and-free-fn-in-interface-errors-constants-rejected'
+scenario = 'Inherent impl blocks in interface.rs, errors.rs, or constants.rs and free functions in errors.rs or constants.rs fail loudly.'
+given.files.'alpha/src/widget/interface.rs' = '''
+use super::errors::WidgetError;
+use super::types::Widget;
+
+pub trait WidgetServicePort {
+    fn count(&self, widget: &Widget) -> Result<usize, WidgetError>;
+}
+
+pub struct Handle;
+impl Handle {
+    pub fn run(&self) {}
+}
+'''
+given.files.'alpha/src/widget/errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub enum WidgetError {
+    #[error("widget count exceeded")]
+    TooMany,
+}
+impl WidgetError {
+    pub fn code(&self) -> u8 { 1 }
+}
+pub fn too_many() -> WidgetError { WidgetError::TooMany }
+'''
+given.files.'alpha/src/widget/constants.rs' = '''
+pub const MAX_WIDGETS: usize = 64;
+pub struct Limit;
+impl Limit {
+    pub const fn max() -> usize { MAX_WIDGETS }
+}
+pub const fn default_limit() -> usize { MAX_WIDGETS }
+'''
+then.only = ['idiomatic.arch/interface-crate/no-logic-items']
+then.findings = [
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/interface.rs', line = 9 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/interface.rs', line = 10 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/errors.rs', line = 6 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/errors.rs', line = 7 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/errors.rs', line = 9 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/constants.rs', line = 3 },
+  { path = 'alpha/src/widget/constants.rs', rule = 'idiomatic.arch/interface-crate/no-logic-items', line = 4 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/constants.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'business-logic-trait-impl-in-interface-and-errors-rejected'
+scenario = 'Implementing a business-logic service port trait on a concrete type in interface.rs or errors.rs fails loudly.'
+given.files.'alpha/src/widget/interface.rs' = '''
+use super::errors::WidgetError;
+use super::types::Widget;
+
+pub trait WidgetServicePort {
+    fn count(&self, widget: &Widget) -> Result<usize, WidgetError>;
+}
+
+pub struct DefaultWidgetService;
+impl WidgetServicePort for DefaultWidgetService {
+    fn count(&self, widget: &Widget) -> Result<usize, WidgetError> {
+        Ok(widget.count)
+    }
+}
+'''
+given.files.'alpha/src/widget/errors.rs' = '''
+use super::interface::WidgetServicePort;
+use super::types::Widget;
+
+#[derive(Debug, thiserror::Error)]
+pub enum WidgetError {
+    #[error("widget count exceeded")]
+    TooMany,
+}
+
+pub struct FallbackWidgetService;
+impl WidgetServicePort for FallbackWidgetService {
+    fn count(&self, widget: &Widget) -> Result<usize, WidgetError> {
+        Ok(widget.count)
+    }
+}
+'''
+then.only = ['idiomatic.arch/interface-crate/no-logic-items']
+then.findings = [
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/interface.rs', line = 9 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/interface.rs', line = 10 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/errors.rs', line = 11 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/errors.rs', line = 12 },
+]
+
+[[scenarios]]
+id = 'trait-with-default-body-in-errors-and-constants-rejected'
+scenario = 'Declaring a trait with a default method body in errors.rs or constants.rs fails loudly.'
+given.files.'alpha/src/widget/errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub enum WidgetError {
+    #[error("widget count exceeded")]
+    TooMany,
+}
+pub trait HiddenLogic {
+    fn run(&self) -> usize { 7 }
+}
+'''
+given.files.'alpha/src/widget/constants.rs' = '''
+pub const MAX_WIDGETS: usize = 64;
+pub trait ConstLogic {
+    fn compute() -> usize { MAX_WIDGETS }
+}
+'''
+then.only = ['idiomatic.arch/interface-crate/no-logic-items']
+then.findings = [
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/errors.rs', line = 7 },
+  { rule = 'idiomatic.arch/interface-crate/no-logic-items', path = 'alpha/src/widget/constants.rs', line = 3 },
+]

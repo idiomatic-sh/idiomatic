@@ -1,12 +1,20 @@
 //! Shared read-only syntax-tree fixture, policy stub, and pack builders for external tests and replays.
 
-use instrumentation::Off;
 use ryo_language::FlowOperator;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_scope::interface::{
+    LexicalScopeServicePort, ScopeSessionServicePort as _,
+};
+use ryo_language::walk::concepts::lexical_scope::schema::{
+    BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, NamespaceId, RefSpec, ScopeCount, ScopeId,
+    SymbolResolution,
+};
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    FileFlow, FlowBlock, FlowEnd, FlowKind, FlowRegion, FlowSite, RawComment, SyntaxValue,
+    BindingAccess, FileFlow, FlowBlock, FlowEnd, FlowKind, FlowRegion, FlowSite, RawComment,
+    SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
@@ -15,15 +23,13 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, TokenSignificance, WalkDecision,
+    TokenSelection, TokenSignificance, UNSUPPORTED_TOKEN_KIND_MASKS, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
-use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
-use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -35,6 +41,11 @@ use ryo_language::{
     ByteSpan, Count, FieldCode, Flag, GrammarClosure, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
+use ryo_parser::flat_tree_validator::interface_test;
+use ryo_parser::tree::errors::SiblingPosition;
+use ryo_parser::tree::schema::{NodeIndex, SOURCE_OFFSET_ZERO, SourceOffset};
+use ryo_parser::tree::types::{FlatNode, FlatNodeParts, FlatTree, ParserSource, SourceSpan};
 use ryo_plan::pattern_plan::types::{
     BoundInstructionSelector, BoundPathQuery, CaptureMode, EmissionPolicy, LineSpatialFilter,
     MatchClause, MatchElement, MatchExtent, MatchPlan, OccurrenceTest, StructuralMatch,
@@ -288,20 +299,11 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
         selection: TokenSelection,
         out: &mut SyntaxTokenList,
     ) {
-        TokenCollectorServicePort::collect_span_tokens(
-            &token_collector_factory::new(Off, self),
-            node,
-            selection,
-            out,
-        );
+        collect_fixture_span_tokens(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        TokenCollectorServicePort::collect_file_tokens(
-            &token_collector_factory::new(Off, self),
-            selection,
-            out,
-        );
+        collect_fixture_span_tokens(self, self.root(), selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -309,7 +311,7 @@ impl<'t> SyntaxTreeServicePort for FixtureTree<'t> {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
@@ -405,7 +407,7 @@ impl SyntaxTreeProviderServicePort for FixtureProvider {
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -579,5 +581,153 @@ pub(crate) fn build_ident_tokens_provider(
         }],
         tokens,
         parses: Cell::new(0),
+    }
+}
+
+/// Collect tokens under `node` matching `selection` in preorder for `FixtureTree`.
+fn collect_fixture_span_tokens(
+    tree: &FixtureTree<'_>,
+    root: FixtureNodeId,
+    selection: TokenSelection,
+    out: &mut SyntaxTokenList,
+) {
+    out.0.clear();
+    let mut stack = vec![root];
+    let mut children = NodeList(Vec::new());
+    let mut local = SyntaxTokenList(Vec::new());
+    while let Some(node) = stack.pop() {
+        local.0.clear();
+        tree.tokens(node, selection, &mut local);
+        for &tok in &local.0 {
+            let keep = match selection {
+                TokenSelection::All => true,
+                TokenSelection::SignificantOnly => {
+                    tok.significance == TokenSignificance::Significant
+                }
+                TokenSelection::Only(ref mask) => mask[tok.kind] == Flag::Raised,
+            };
+            if keep {
+                out.0.push(tok);
+            }
+        }
+        children.0.clear();
+        tree.children(node, &mut children);
+        for child in children.0.iter().rev().copied() {
+            stack.push(child);
+        }
+    }
+}
+
+/// Exercise `LexicalScopeServicePort` across declaration, nesting, reference, and return a steady-state query closure.
+pub(crate) fn prepare_lexical_scope_query<S>(service: &S) -> impl Fn() -> Flag
+where
+    S: LexicalScopeServicePort,
+{
+    let span = |start: u32, end: u32| ByteSpan {
+        start: Offset::from(start),
+        end: Offset::from(end),
+    };
+    let mut table = service.open(span(0, 100));
+    let DeclOutcome::Primary(sym_id) = table.declare(DeclSpec {
+        namespace: NamespaceId(0),
+        name: NameText::from("count"),
+        kind: NameText::from("variable"),
+        decl_span: span(4, 9),
+        node_span: span(0, 14),
+        placement: DeclPlacement::CurrentScope,
+    }) else {
+        panic!("expected primary binding");
+    };
+    assert_eq!(table.push_scope(span(15, 90)), ScopeId(1));
+    assert_eq!(
+        table.record_ref(RefSpec {
+            namespace: NamespaceId(0),
+            name: NameText::from("count"),
+            span: span(20, 25),
+            access: BindingAccess::Read,
+            builtin: BuiltinStatus::User,
+        }),
+        SymbolResolution::Symbol(sym_id)
+    );
+    assert_eq!(table.scope_count(), ScopeCount(2));
+    move || {
+        if table.query(span(20, 25), SyntaxProperty::BindingReads)
+            == SyntaxValue::Number(1_i64.into())
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+}
+
+/// Exercise `FlatTreeValidatorServicePort` contract checks and return a steady-state zero-alloc validation closure
+/// over a 10-node, depth-4 nested flat preorder tree.
+pub(crate) fn prepare_flat_tree_validation<V>(service: V) -> impl Fn() -> Flag
+where
+    V: FlatTreeValidatorServicePort,
+{
+    interface_test::verify_flat_tree_validator_contract(&service);
+    let idx = |raw: u32| match NodeIndex::try_from(raw) {
+        Ok(index) => index,
+        Err(err) => panic!("invalid fixture node index {raw}: {err}"),
+    };
+    let node = |start: u32, end: u32, subtree_end: u32, sibling_position: SiblingPosition| {
+        FlatNode::from(FlatNodeParts {
+            kind: 0_u8,
+            field: 0_u8,
+            span: SourceSpan {
+                start: SourceOffset::from(start),
+                end: SourceOffset::from(end),
+            },
+            subtree_end: idx(subtree_end),
+            sibling_position,
+        })
+    };
+    // 10-node, depth-4 tree over 16-byte UTF-8 source "0123456789abcdef":
+    // 0 [0..16) -> 1 [0..8) (First) -> 2 [0..4) (First) -> 3 [0..2) (First), 4 [2..4) (Last)
+    //                                -> 5 [4..8) (Last)
+    //           -> 6 [8..16) (Last) -> 7 [8..12) (Only) -> 8 [8..10) (First), 9 [10..12) (Last)
+    let nodes = [
+        node(0, 16, 10, SiblingPosition::Only),
+        node(0, 8, 6, SiblingPosition::First),
+        node(0, 4, 5, SiblingPosition::First),
+        node(0, 2, 4, SiblingPosition::First),
+        node(2, 4, 5, SiblingPosition::Last),
+        node(4, 8, 6, SiblingPosition::Last),
+        node(8, 16, 10, SiblingPosition::Last),
+        node(8, 12, 10, SiblingPosition::Only),
+        node(8, 10, 9, SiblingPosition::First),
+        node(10, 12, 10, SiblingPosition::Last),
+    ];
+    let spans = [
+        SourceSpan {
+            start: SOURCE_OFFSET_ZERO,
+            end: SourceOffset::from(4_u32),
+        },
+        SourceSpan {
+            start: SourceOffset::from(4_u32),
+            end: SourceOffset::from(8_u32),
+        },
+        SourceSpan {
+            start: SourceOffset::from(8_u32),
+            end: SourceOffset::from(12_u32),
+        },
+        SourceSpan {
+            start: SourceOffset::from(12_u32),
+            end: SourceOffset::from(16_u32),
+        },
+    ];
+    move || {
+        let source = ParserSource::from("0123456789abcdef");
+        let tree_ok = service
+            .validate_flat_tree(FlatTree::from(nodes.as_slice()), source)
+            .is_ok();
+        let spans_ok = service.validate_monotonic_spans(source, spans).is_ok();
+        if tree_ok && spans_ok {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
     }
 }

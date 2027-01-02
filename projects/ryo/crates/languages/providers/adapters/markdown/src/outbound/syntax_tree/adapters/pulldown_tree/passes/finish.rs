@@ -7,7 +7,7 @@ use super::super::types::{
 use super::arena::{self, ArenaBuilder};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, EMPTY_KIND_MASK};
 use ryo_language::{FieldCode, Flag};
 use strum::IntoEnumIterator as _;
 
@@ -72,11 +72,11 @@ pub(super) fn finish_document(mut builder: ArenaBuilder<'_>) -> KindMask {
         }
     }
 
-    let mut present_nodes = KindMask::EMPTY;
+    let mut present_nodes = EMPTY_KIND_MASK;
     for rec in &builder.storage.nodes {
         present_nodes.extend([syntax_types::kind_bits(Kind::Node(rec.kind))]);
     }
-    let mut absent_nodes = KindMask::EMPTY;
+    let mut absent_nodes = EMPTY_KIND_MASK;
     for kind in Node::iter() {
         let bits = syntax_types::kind_bits(Kind::Node(kind));
         if present_nodes[bits] == Flag::Lowered {

@@ -33,6 +33,8 @@ use crate::{
 };
 use ryo_relations::description::types::PropertySupport;
 use std::thread::Builder;
+use crate::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use crate::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Dedicated 2 MiB thread stack budget enforcing iterative `O(1)`-stack parsing and traversal.
 const DEEP_NESTING_STACK_BYTES: usize = 2_usize * 1024_usize * 1024_usize;
@@ -72,6 +74,15 @@ impl<'a, T> From<(&'a mut FullWalkConsumerService, &'a T)> for FullWalkService<'
 }
 
 impl TreeConsumerServicePort for FullWalkConsumerService {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -362,6 +373,15 @@ impl<'a, 'id, T> From<(&'a mut CapabilityCheckConsumerService<'id>, &'a T)>
 }
 
 impl<'id> TreeConsumerServicePort for CapabilityCheckConsumerService<'id> {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -617,6 +637,15 @@ impl<'a, T> From<(&'a mut DeepNestingConsumerService, &'a T)> for DeepNestingWal
 }
 
 impl TreeConsumerServicePort for DeepNestingConsumerService {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         assert!(span.end >= span.start, "syntax diagnostic span inverted");

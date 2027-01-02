@@ -1,7 +1,7 @@
 //! Round 6 regression proofs for R6.06 (128 KiB stack O(1)-stack parsing), R6.20 (checked validation),
 //! R6.21 (typed structural `ExpressionKey`), and R6.22 (YAML 1.2 multiline quoted scalar line folding).
 
-use super::super::adapter::SyntaxTreeTsYamlAdapter;
+use super::super::factory as ts_yaml_factory;
 use super::super::schemas;
 use super::super::types::{SourceText, SpanError, TsYamlStorage};
 use crate::domain::fields::types::Field;
@@ -23,9 +23,11 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, FieldCode, NameText, SyntaxAcceptance, SyntaxProperty};
-use ryo_parser::tree::errors::{InvariantError, SiblingPosition};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
+use ryo_parser::tree::errors::SiblingPosition;
 use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
-use ryo_parser::tree::types::{FlatNode, FlatNodeParts, FlatTree, ParserSource, SourceSpan};
+use ryo_parser::tree::types::{FlatNode, FlatNodeParts, ParserSource, SourceSpan};
 use ryo_parser_yaml::{Field as ParserField, NodeKind};
 use std::thread::Builder;
 
@@ -44,6 +46,15 @@ impl<'a, T> From<(&'a mut FullWalkConsumer, &'a T)> for FullWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for FullWalkConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {
         self.diag_count += 1_usize;
@@ -124,7 +135,7 @@ fn run_on_128k_stack(name: &'static str, work: impl FnOnce() + Send + 'static) {
 #[test]
 fn r6_06_deep_flow_and_block_nesting_parse_on_128_kib_stack() {
     run_on_128k_stack("yaml-128k-depth-250-and-1000", || {
-        let adapter = SyntaxTreeTsYamlAdapter::new(QuietKit);
+        let adapter = ts_yaml_factory::new(QuietKit);
         let mut storage = adapter.storage();
 
         for depth in [250_usize, 1_000_usize] {
@@ -227,7 +238,7 @@ fn r6_20_checked_validation_rejects_corrupted_arenas() {
     let invalid_node = FlatNode::from(FlatNodeParts {
         kind: NodeKind::StringScalar,
         field: ParserField::None,
-        span: SourceSpan::range(SourceOffset::from(1_u32), SourceOffset::from(2_u32)),
+        span: SourceSpan { start: SourceOffset::from(1_u32), end: SourceOffset::from(2_u32) },
         subtree_end: NodeIndex::try_from(1_u32).expect("idx"),
         sibling_position: SiblingPosition::Only,
     });
@@ -239,47 +250,21 @@ fn r6_20_checked_validation_rejects_corrupted_arenas() {
         schemas::flat_text(invalid_node, SourceText("")),
         Err(SpanError::OutOfBounds)
     );
-
-    let empty_nodes: [FlatNode<NodeKind, ParserField>; 0] = [];
-    assert_eq!(
-        FlatTree::from(empty_nodes.as_slice())
-            .validate(ParserSource::from(""))
-            .map(|_| ()),
-        Err(InvariantError::EmptyTree)
-    );
-    let bad_root = [FlatNode::from(FlatNodeParts {
-        kind: NodeKind::Stream,
-        field: ParserField::None,
-        span: SourceSpan::range(SourceOffset::ZERO, SourceOffset::from(1_u32)),
-        subtree_end: NodeIndex::try_from(2_u32).expect("idx"),
-        sibling_position: SiblingPosition::Only,
-    })];
-    assert_eq!(
-        FlatTree::from(bad_root.as_slice())
-            .validate(ParserSource::from("a"))
-            .map(|_| ()),
-        Err(InvariantError::RootSubtreeMismatch {
-            expected_end: 1_u32,
-            actual_end: 2_u32,
-        })
-    );
 }
 
 #[test]
 fn r6_20_directives_have_exact_non_zero_source_spans() {
     let yaml = "%YAML 1.2\n%TAG !e! tag:example.com,2000:app/\n%CUSTOM p1 p2\n---\na: 1\n";
     let mut storage = schemas::new_storage();
-    {
-        let _parsed = storage
-            .parser
-            .parse(ParserSource::from(yaml))
-            .expect("parse directives");
-    }
+    let _parsed = storage
+        .parser
+        .parse(ParserSource::from(yaml))
+        .expect("parse directives");
 
     let mut dir_slices = Vec::new();
-    for &flat in storage.parser.tree().as_slice() {
+    for &flat in storage.parser.tree().nodes {
         if matches!(
-            flat.kind(),
+            flat.kind,
             NodeKind::YamlVersion
                 | NodeKind::TagHandle
                 | NodeKind::TagPrefix
@@ -288,10 +273,10 @@ fn r6_20_directives_have_exact_non_zero_source_spans() {
         ) {
             let text = schemas::flat_text(flat, SourceText(yaml)).expect("exact directive slice");
             assert!(
-                flat.end() > flat.start(),
+                flat.end > flat.start,
                 "directive child span must be non-zero"
             );
-            dir_slices.push((flat.kind(), text.0));
+            dir_slices.push((flat.kind, text.0));
         }
     }
     assert_eq!(
@@ -323,6 +308,15 @@ impl<'a, T> From<(&'a mut ExprKeyCollector, &'a T)> for ExprKeyWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for ExprKeyCollector {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -373,7 +367,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for ExprKeyWalk<'_, T> {
 }
 
 fn root_expr_key(yaml: &str) -> String {
-    let adapter = SyntaxTreeTsYamlAdapter::new(QuietKit);
+    let adapter = ts_yaml_factory::new(QuietKit);
     let mut storage = adapter.storage();
     let mut collector = ExprKeyCollector::default();
     let status = open_with(&adapter, &mut collector, &mut storage, "expr.yaml", yaml);
@@ -453,6 +447,15 @@ impl<'a, T> From<(&'a mut QuotedFoldConsumer, &'a T)> for QuotedFoldWalk<'a, T> 
 }
 
 impl TreeConsumerServicePort for QuotedFoldConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -519,7 +522,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for QuotedFoldWalk<'_, T> {
 
 #[test]
 fn r6_22_multiline_single_and_double_quoted_scalars_fold_per_yaml_1_2() {
-    let adapter = SyntaxTreeTsYamlAdapter::new(QuietKit);
+    let adapter = ts_yaml_factory::new(QuietKit);
     let mut storage = adapter.storage();
 
     let cases: [(&str, &str, i64); 17] = [
@@ -571,7 +574,7 @@ fn r6_22_multiline_single_and_double_quoted_scalars_fold_per_yaml_1_2() {
 
 #[test]
 fn r6_22_multiline_quoted_keys_and_spec_examples_fold_consistently() {
-    let adapter = SyntaxTreeTsYamlAdapter::new(QuietKit);
+    let adapter = ts_yaml_factory::new(QuietKit);
     let mut storage = adapter.storage();
 
     let root_double = "\" 1st non-empty\n\n 2nd non-empty \n\t3rd non-empty \"\n";

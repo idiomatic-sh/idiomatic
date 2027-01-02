@@ -412,16 +412,6 @@ pub(super) struct RaBindings<'ast, S> {
     pub index: RaBindingIndex<'ast>,
 }
 
-/// Per-file parsed syntax view arguments passed to `SyntaxTreeViewServicePort::view`.
-pub(super) struct PreparedView<'ast> {
-    /// Borrowed immutable root green node view.
-    pub root: GreenView<'ast>,
-    /// Borrowed repaired UTF-8 source text aligned with token byte offsets.
-    pub source: LexemeText<'ast>,
-    /// Byte length of the leading UTF-8 BOM excluded from lexer offsets.
-    pub bom: Offset,
-}
-
 /// Inputs bundled to construct a borrowed `SyntaxTreeRaTreeService`.
 pub(super) struct RaTreeInput<'ast, I, F, B> {
     /// Borrowed immutable root green node view.
@@ -434,6 +424,6 @@ pub(super) struct RaTreeInput<'ast, I, F, B> {
     pub fields: &'ast F,
     /// Exclusive measurement kit.
     pub instruments: &'ast I,
-    /// Shared lexical scope service factory.
-    pub scope_factory: &'ast B,
+    /// Shared lexical scope service injected by the caller.
+    pub scopes: &'ast B,
 }

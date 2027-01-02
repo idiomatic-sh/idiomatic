@@ -18,7 +18,6 @@ use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
@@ -35,6 +34,11 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
 use std::thread::Builder as ThreadBuilder;
 use strum::IntoEnumIterator as _;
+use ryo_language::walk::concepts::lexical_scope::interface_test::{
+    NoopLexicalScopeService, ScopedTestConsumer,
+};
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
+use ryo_operators::lexical_scope::factory as lexical_scope_factory;
 
 macro_rules! impl_tree_consumer {
     ($consumer:ty, $walk:ident) => {
@@ -44,6 +48,15 @@ macro_rules! impl_tree_consumer {
             }
         }
         impl TreeConsumerServicePort for $consumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
             fn finish_unreported(&mut self) {}
             fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
             type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -145,7 +158,14 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
+    let mut scoped = ScopedTestConsumer::from((consumer, lexical_scope_factory::new(QuietKit)));
+    let mut session = P::Session::from((
+        adapter,
+        TreeSessionContext {
+            consumer: &mut scoped,
+            storage,
+        },
+    ));
     session.open_tree(file, source)
 }
 
@@ -158,7 +178,6 @@ fn run_semantic_edges() -> Result<Value, Failure> {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
     let mut consumer = EdgeConsumer::default();
@@ -194,7 +213,6 @@ fn run_whitespace_presence_mask() -> Result<Value, Failure> {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
     let mut tight = WsPresenceConsumer(Flag::Raised);
@@ -225,7 +243,10 @@ fn run_whitespace_presence_mask() -> Result<Value, Failure> {
 }
 
 fn run_capabilities_raw_name_norm() -> Result<Value, Failure> {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     assert_eq!(
         provider.capabilities().static_name_raw_bytes,
         RawNameNormalization::VerbatimOrBackslashEscaped
@@ -255,7 +276,6 @@ fn run_stack_safe_deep_nesting() -> Result<Value, Failure> {
                 Settings::latest(),
                 QuietKit,
                 node_factory::new(QuietKit),
-                lexical_scope_factory::new,
             );
             let mut storage = adapter.storage();
             let mut consumer = NoopConsumer(0_usize);
@@ -469,7 +489,6 @@ fn run_deferred_heredocs() -> Result<Value, Failure> {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
 
@@ -678,7 +697,6 @@ fn run_capabilities_exhaustive_consistency() -> Result<Value, Failure> {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
     let mut consumer = CapabilityAuditConsumer {
@@ -762,7 +780,6 @@ fn succeeds() {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     crate::outbound::syntax_tree::fixtures::contract::check(&adapter);
     cases::run(CASES, Word::Succeeds, subject);

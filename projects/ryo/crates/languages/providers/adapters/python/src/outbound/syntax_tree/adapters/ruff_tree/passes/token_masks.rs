@@ -9,7 +9,7 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::{Token as RuffToken, TokenKind};
 use ruff_text_size::Ranged as _;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, EMPTY_KIND_MASK};
 use ryo_language::{KindBits, Offset};
 use strum::EnumCount as _;
 
@@ -674,11 +674,11 @@ pub(in super::super) fn build_token_kind_masks(
 ) -> PyTokenKindMasks {
     let () = PYTHON_KIND_WORDS_FIT;
     if matches!(manifest_error, ManifestDiagnostic::Invalid(_)) {
-        let mut present = KindMask::EMPTY;
+        let mut present = EMPTY_KIND_MASK;
         present.extend([ERROR_BITS]);
         return PyTokenKindMasks {
             present,
-            adjacent: KindMask::EMPTY,
+            adjacent: EMPTY_KIND_MASK,
             absent_nodes: mark_absent_nodes(KW_NONE),
         };
     }

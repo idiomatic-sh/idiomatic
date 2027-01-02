@@ -11,7 +11,7 @@ use super::super::types::{
     TokenBuffer, UnpackedTokenMeta,
 };
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_tree::schema::{TokenKindMasks, TokenSignificance};
+use ryo_language::walk::concepts::syntax_tree::schema::{TokenSignificance, UNSUPPORTED_TOKEN_KIND_MASKS};
 use ryo_language::{ByteSpan, Flag};
 
 /// Sentinel `NodeIdx` denoting no node.
@@ -179,7 +179,7 @@ pub(in super::super) const fn empty_arena() -> HtmlArena {
             spans: Vec::new(),
             meta: Vec::new(),
         },
-        token_masks: TokenKindMasks::UNSUPPORTED,
+        token_masks: UNSUPPORTED_TOKEN_KIND_MASKS,
     }
 }
 
@@ -199,7 +199,7 @@ pub(in super::super) fn clear_and_trim_arena(arena: &mut HtmlArena) {
         arena.diagnostics.shrink_to(RETAIN_DIAG_CAP);
     }
     clear_tokens(&mut arena.tokens);
-    arena.token_masks = TokenKindMasks::UNSUPPORTED;
+    arena.token_masks = UNSUPPORTED_TOKEN_KIND_MASKS;
 }
 
 /// Append a node to `arena` and return its dense index.

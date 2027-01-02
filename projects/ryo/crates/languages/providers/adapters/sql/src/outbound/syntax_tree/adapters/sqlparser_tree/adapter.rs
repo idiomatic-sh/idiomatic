@@ -13,21 +13,22 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, SqlFileRecognition};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::{OnceCell, RefCell};
-use core::marker::PhantomData;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::{
+    LexicalScopeServicePort, ScopeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
-    ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
-    TokenKindMasks, TokenSelection,
+    KindMask, MaskAvailability, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator,
+    OperatorTag, ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken,
+    SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
@@ -43,57 +44,32 @@ use ryo_language::{
 const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
 
 /// Local tree-reader selection wired by the adapter factory.
-pub(super) trait TreeSession<I, F, S> {
+pub(super) trait TreeSession<I, B> {
     /// Borrowed read-only syntax tree implementation for one parsed SQL file.
-    type Tree<'a>: SyntaxTreeServicePort + From<SqlTreeInput<'a, I, F>>
+    type Tree<'a>: SyntaxTreeServicePort + From<SqlTreeInput<'a, I, B>>
     where
         Self: 'a,
         I: 'a,
-        F: 'a,
-        S: 'a;
+        B: 'a;
 }
 
 /// SQL syntax-tree outbound adapter backed by `sqlparser`.
-#[derive(Debug)]
-pub(super) struct SyntaxTreeSqlparserTreeAdapter<I, F, S> {
+#[derive(Clone, Debug)]
+pub(super) struct SyntaxTreeSqlparserTreeAdapter<I> {
     /// Exclusive measurement kit supplied by the composition root.
     instruments: I,
-    /// Shared zero-sized factory producing per-file `LexicalScopeServicePort` instances.
-    scope_factory: F,
-    /// Concrete per-file `LexicalScopeServicePort` type marker.
-    scope_type: PhantomData<fn() -> S>,
 }
 
-impl<I, F, S> Clone for SyntaxTreeSqlparserTreeAdapter<I, F, S>
-where
-    I: Clone,
-    F: Clone,
-{
-    fn clone(&self) -> Self {
-        Self {
-            instruments: self.instruments.clone(),
-            scope_factory: self.scope_factory.clone(),
-            scope_type: PhantomData,
-        }
+impl<I: Instruments> SyntaxTreeSqlparserTreeAdapter<I> {
+    /// Bind worker instruments once at adapter construction.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: Instruments, F, S> SyntaxTreeSqlparserTreeAdapter<I, F, S> {
-    /// Bind worker instruments and lexical scope factory once at adapter construction.
-    pub(super) const fn new(instruments: I, scope_factory: F) -> Self {
-        Self {
-            instruments,
-            scope_factory,
-            scope_type: PhantomData,
-        }
-    }
-}
-
-impl<I, F, S> SyntaxTreeOutboundPort for SyntaxTreeSqlparserTreeAdapter<I, F, S>
+impl<I> SyntaxTreeOutboundPort for SyntaxTreeSqlparserTreeAdapter<I>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
     type Storage = SqlStorage;
 
@@ -114,30 +90,30 @@ where
     }
 
     type Session<'a, C: TreeConsumerServicePort + 'a>
-        = SqlSessionService<'a, I, F, S, C>
+        = SqlSessionService<'a, I, C>
     where
         Self: 'a;
 }
 
 /// Per-file session borrowing the adapter, engine consumer, and reusable storage.
-pub(super) struct SqlSessionService<'a, I, F, S, C> {
-    /// Owning adapter carrying instruments and scope factory.
-    adapter: &'a SyntaxTreeSqlparserTreeAdapter<I, F, S>,
+pub(super) struct SqlSessionService<'a, I, C> {
+    /// Owning adapter carrying instruments.
+    adapter: &'a SyntaxTreeSqlparserTreeAdapter<I>,
     /// Downstream engine consumer walking the borrowed live tree.
     consumer: &'a mut C,
     /// Reusable worker-local scratch storage.
     storage: &'a mut SqlStorage,
 }
 
-impl<'a, I, F, S, C>
+impl<'a, I, C>
     From<(
-        &'a SyntaxTreeSqlparserTreeAdapter<I, F, S>,
+        &'a SyntaxTreeSqlparserTreeAdapter<I>,
         TreeSessionContext<'a, C, SqlStorage>,
-    )> for SqlSessionService<'a, I, F, S, C>
+    )> for SqlSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
-            &'a SyntaxTreeSqlparserTreeAdapter<I, F, S>,
+            &'a SyntaxTreeSqlparserTreeAdapter<I>,
             TreeSessionContext<'a, C, SqlStorage>,
         ),
     ) -> Self {
@@ -149,13 +125,11 @@ impl<'a, I, F, S, C>
     }
 }
 
-impl<I, F, S, C> SyntaxTreeSessionServicePort for SqlSessionService<'_, I, F, S, C>
+impl<I, C> SyntaxTreeSessionServicePort for SqlSessionService<'_, I, C>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
     C: TreeConsumerServicePort,
-    Self: TreeSession<I, F, S>,
+    Self: TreeSession<I, C::Scopes>,
 {
     fn open_tree(
         &mut self,
@@ -203,7 +177,8 @@ where
             }
         };
 
-        let view = <Self as TreeSession<I, F, S>>::Tree::from(SqlTreeInput {
+        let scopes = self.consumer.lexical_scopes();
+        let view = <Self as TreeSession<I, C::Scopes>>::Tree::from(SqlTreeInput {
             nodes: &self.storage.nodes,
             lexemes: &self.storage.lexemes,
             decoded_text: SqlSlice(self.storage.decoded_text.0.as_str()),
@@ -214,7 +189,7 @@ where
             adjacent_tokens: masks.adjacent_tokens,
             absent_nodes: masks.absent_nodes,
             instruments: &self.adapter.instruments,
-            scope_factory: &self.adapter.scope_factory,
+            scopes: &scopes,
         });
         C::Walk::from((&mut *self.consumer, &view)).run()?;
         Ok(SyntaxAcceptance::Accepted)
@@ -235,12 +210,11 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for SqlPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<I, F, S, V> PreorderWalkServicePort
-    for SqlPreorderWalkService<'_, SqlTreeService<'_, I, F, S>, V>
+impl<I, B, V> PreorderWalkServicePort
+    for SqlPreorderWalkService<'_, SqlTreeService<'_, I, B>, V>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    B: LexicalScopeServicePort,
     V: PreorderVisitorServicePort<SqlNode>,
 {
     fn run(self) -> Result<(), WalkError> {
@@ -331,7 +305,7 @@ where
 }
 
 /// Read-only `SyntaxTreeServicePort` view over one parsed SQL script.
-pub(super) struct SqlTreeService<'a, I, F, S> {
+pub(super) struct SqlTreeService<'a, I, B: LexicalScopeServicePort> {
     /// Borrowed flat AST node records.
     pub(super) nodes: &'a [SqlNodeRecord],
     /// Borrowed sorted lexical token table.
@@ -354,18 +328,18 @@ pub(super) struct SqlTreeService<'a, I, F, S> {
     absent_nodes: KindMask,
     /// Worker instrumentation kit.
     pub(super) instruments: &'a I,
-    /// Shared lexical scope service factory.
-    pub(super) scope_factory: &'a F,
+    /// Shared lexical scope service opening per-file sessions.
+    pub(super) scopes: &'a B,
     /// Lazily materialized SQL raw comments in byte order.
     comments: OnceCell<Box<[RawComment]>>,
     /// Lazily materialized pure SQL lexical scope service and O(1) declaration anchors.
-    bindings: OnceCell<SqlBindings<S>>,
+    bindings: OnceCell<SqlBindings<B::Session>>,
     /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
     expr_key_scratch: RefCell<ShapeBuffer>,
 }
 
-impl<'a, I, F, S> From<SqlTreeInput<'a, I, F>> for SqlTreeService<'a, I, F, S> {
-    fn from(input: SqlTreeInput<'a, I, F>) -> Self {
+impl<'a, I, B: LexicalScopeServicePort> From<SqlTreeInput<'a, I, B>> for SqlTreeService<'a, I, B> {
+    fn from(input: SqlTreeInput<'a, I, B>) -> Self {
         Self {
             nodes: input.nodes,
             lexemes: input.lexemes,
@@ -378,7 +352,7 @@ impl<'a, I, F, S> From<SqlTreeInput<'a, I, F>> for SqlTreeService<'a, I, F, S> {
             adjacent_tokens: input.adjacent_tokens,
             absent_nodes: input.absent_nodes,
             instruments: input.instruments,
-            scope_factory: input.scope_factory,
+            scopes: input.scopes,
             comments: OnceCell::new(),
             bindings: OnceCell::new(),
             expr_key_scratch: RefCell::new(ShapeBuffer(String::new())),
@@ -386,11 +360,10 @@ impl<'a, I, F, S> From<SqlTreeInput<'a, I, F>> for SqlTreeService<'a, I, F, S> {
     }
 }
 
-impl<I, F, S> SqlTreeService<'_, I, F, S>
+impl<I, B> SqlTreeService<'_, I, B>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    B: LexicalScopeServicePort,
 {
     /// Take the reusable expression-key scratch buffer out of interior-mutable storage.
     #[inline]
@@ -413,7 +386,7 @@ where
     }
 
     /// Lazily resolve the shared SQL lexical scope service and O(1) anchor map once per file.
-    fn ensure_bindings(&self) -> &SqlBindings<S> {
+    fn ensure_bindings(&self) -> &SqlBindings<B::Session> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(SqlPoint::Scope.into(), || {
                 let root_span = self.nodes.first().map_or(
@@ -424,7 +397,7 @@ where
                     |rec| rec.span,
                 );
                 let mut bindings = SqlBindings {
-                    scope: (self.scope_factory)(self.instruments.clone(), root_span),
+                    scope: self.scopes.open(root_span),
                     anchors: FxHashMap::with_hasher(FxBuildHasher),
                 };
                 for action in scope::collect_scope_actions(self.nodes, self.decoded_text) {
@@ -436,11 +409,10 @@ where
     }
 }
 
-impl<I, F, S> SyntaxTreeServicePort for SqlTreeService<'_, I, F, S>
+impl<I, B> SyntaxTreeServicePort for SqlTreeService<'_, I, B>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    B: LexicalScopeServicePort,
 {
     type Node = SqlNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
@@ -695,7 +667,11 @@ where
 
     #[inline]
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::supported(self.token_kinds, self.adjacent_tokens)
+        TokenKindMasks {
+            availability: MaskAvailability::Supported,
+            present: self.token_kinds,
+            adjacent: self.adjacent_tokens,
+        }
     }
 
     #[inline]

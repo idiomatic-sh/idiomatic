@@ -12,14 +12,14 @@ use super::super::types::{
 };
 use super::scratch::OxcTreeStorage;
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::decoded::interface::DecodedServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use oxc_allocator::Address;
 use ryo_language::ProviderCapabilities;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
-use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer, Text};
-use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -46,10 +46,12 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{
-    ByteSpan, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName, Position,
-    PropertyId, SyntaxAcceptance, SyntaxProperty,
+    ByteSpan, Flag, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
+    SyntaxAcceptance, SyntaxProperty,
 };
 use std::sync::{Arc, Mutex};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Shared case input type for `oxc_tree` adapter test tables.
 type Input = fn() -> Result<&'static str, WalkError>;
@@ -65,23 +67,6 @@ pub(in super::super) struct UnitDecoder;
 impl DecodedServicePort for UnitDecoder {
     fn exact_digits(&self, _written: NameText<'_>, _bits: FloatBits) -> Flag {
         Flag::Raised
-    }
-
-    fn binary64_text<'b>(&self, _bits: FloatBits, _buffer: &'b mut FloatBuffer) -> NameText<'b> {
-        NameText::from("0")
-    }
-
-    fn decoded_at<'e>(&self, _elements: &'e Elements, _position: Position) -> Text<'e> {
-        Text::Unrecorded
-    }
-
-    fn property_at<'e>(
-        &self,
-        _elements: &'e Elements,
-        _position: Position,
-        _property: PropertyId,
-    ) -> Text<'e> {
-        Text::Unrecorded
     }
 }
 
@@ -222,7 +207,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for OxcAdapterProv
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("program"));
         vocab
     }
@@ -395,6 +380,15 @@ impl<'a, T> From<(&'a mut BindingAuditConsumer, &'a T)> for BindingAuditWalk<'a,
 }
 
 impl TreeConsumerServicePort for BindingAuditConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -462,7 +456,7 @@ fn assert_ts_summary_bits(summary: SemanticSummaryMask) {
         SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
         SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN,
     ] {
-        assert_eq!(summary & bit, bit, "expected bit {bit:?}");
+        assert_eq!(summary.0 & bit.0, bit.0, "expected bit {bit:?}");
     }
 }
 

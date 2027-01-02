@@ -11,7 +11,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::Count;
 use ryo_language::Flag;
 use ryo_language::NameText;
-use ryo_language::author::concepts::decoded::constants::WRITTEN_DIGITS_BYTES;
+use crate::domain::decoded::constants::WRITTEN_DIGITS_BYTES;
 use ryo_language::author::types::SourcePath;
 
 /// Closed syntax-element kind enum (nodes, tokens, extras, and regex pattern nodes).

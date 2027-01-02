@@ -10,7 +10,9 @@ use super::super::types::{
 use super::{dismantle, lower_driver};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK, KindMask, TokenSignificance,
+};
 use ryo_language::{ByteSpan, Flag, Offset};
 use sqlparser::ast::Statement;
 use sqlparser::dialect::GenericDialect;
@@ -49,7 +51,7 @@ pub(in super::super) fn reset_storage(storage: &mut SqlStorage) {
 
 /// Invert `present_nodes` over all SQL AST `Node` kinds to form the exact absent-node bitset.
 fn absent_node_mask(present_nodes: KindMask) -> KindMask {
-    let mut absent = KindMask::EMPTY;
+    let mut absent = EMPTY_KIND_MASK;
     for kind in Node::iter() {
         let bits = syntax_types::kind_bits(Kind::Node(kind));
         if present_nodes[bits] == Flag::Lowered {
@@ -85,8 +87,8 @@ pub(in super::super) fn parse_script(
         }
     };
 
-    let mut present_tokens = KindMask::EMPTY;
-    let mut adjacent_tokens = KindMask::EMPTY;
+    let mut present_tokens = EMPTY_KIND_MASK;
+    let mut adjacent_tokens = EMPTY_KIND_MASK;
     let mut prev_sig = PrevSigKind::Absent;
     storage.lexemes.reserve(raw_tokens.len());
     for item in &raw_tokens {

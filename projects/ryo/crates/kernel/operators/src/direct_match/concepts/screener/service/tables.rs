@@ -19,6 +19,8 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use crate::direct_match::schema::DirectProgram;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
+    EMPTY_KIND_MASK,
     AbsentNodeMask, FileSemanticSummary, KindMask, MaskAvailability, SEMANTIC_SUMMARY_EMPTY,
     TokenKindMasks, TokenSelection,
 };
@@ -321,11 +323,11 @@ impl ScreenWorkerScratch {
         self.active_tok_spans.shrink_to(TABLE_RETAIN_FLOOR);
         self.has_exact_tok_spans = Flag::Lowered;
         self.last_semantic_summary = FileSemanticSummary::Unsupported;
-        let empty_source_no_tokens = source.0.is_empty() && token_masks.present == KindMask::EMPTY;
+        let empty_source_no_tokens = source.0.is_empty() && token_masks.present == EMPTY_KIND_MASK;
         let mut flat_scope = TokenScopeMode::OnlyMasked;
-        let mut flat_mask = KindMask::EMPTY;
+        let mut flat_mask = EMPTY_KIND_MASK;
         let mut direct_scope = TokenScopeMode::OnlyMasked;
-        let mut direct_mask = KindMask::EMPTY;
+        let mut direct_mask = EMPTY_KIND_MASK;
         if !empty_source_no_tokens {
             for &cid in &program.body.token_root_clauses {
                 if self.admitted.get(cid.0) != Some(&Flag::Raised) {
@@ -414,15 +416,15 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
     fn collect_exclude_node_masks(&self) -> TreeKindMasks {
         let (check_nodes, absent_nodes) = match self.tree.absent_node_mask() {
             AbsentNodeMask::Supported(mask) => (Flag::Raised, mask),
-            AbsentNodeMask::Unsupported => (Flag::Lowered, KindMask::EMPTY),
+            AbsentNodeMask::Unsupported => (Flag::Lowered, EMPTY_KIND_MASK),
         };
         TreeKindMasks {
             check_nodes,
             absent_nodes,
             check_tokens: Flag::Lowered,
             has_token_mask: Flag::Lowered,
-            present_tokens: KindMask::EMPTY,
-            adjacent_tokens: KindMask::EMPTY,
+            present_tokens: EMPTY_KIND_MASK,
+            adjacent_tokens: EMPTY_KIND_MASK,
         }
     }
 
@@ -430,7 +432,7 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
     fn collect_exclude_all_masks(&self) -> TreeKindMasks {
         let (check_nodes, absent_nodes) = match self.tree.absent_node_mask() {
             AbsentNodeMask::Supported(mask) => (Flag::Raised, mask),
-            AbsentNodeMask::Unsupported => (Flag::Lowered, KindMask::EMPTY),
+            AbsentNodeMask::Unsupported => (Flag::Lowered, EMPTY_KIND_MASK),
         };
         let token_masks = self.tree.token_kind_masks();
         let has_token_mask = match token_masks.availability {
@@ -478,11 +480,11 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
             scratch.has_exact_tok_spans = Flag::Lowered;
             return TokenRootPlan {
                 check_tokens: Flag::Lowered,
-                selection: TokenSelection::Only(KindMask::EMPTY),
-                owner_kind_mask: KindMask::EMPTY,
+                selection: TokenSelection::Only(EMPTY_KIND_MASK),
+                owner_kind_mask: EMPTY_KIND_MASK,
                 all_owners_eligible: Flag::Lowered,
                 has_flat_tokens: Flag::Lowered,
-                flat_selection: TokenSelection::Only(KindMask::EMPTY),
+                flat_selection: TokenSelection::Only(EMPTY_KIND_MASK),
             };
         }
         let token_plan = self.build_token_root_plan(program, source, &token_masks);
@@ -548,9 +550,9 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
             );
         }
         let exclude_token_masks = if tree_masks.has_token_mask == Flag::Raised {
-            TokenKindMasks::supported(tree_masks.present_tokens, tree_masks.adjacent_tokens)
+            TokenKindMasks { availability: MaskAvailability::Supported, present: tree_masks.present_tokens, adjacent: tree_masks.adjacent_tokens }
         } else {
-            TokenKindMasks::UNSUPPORTED
+            UNSUPPORTED_TOKEN_KIND_MASKS
         };
         let token_plan = self.build_token_root_plan(program, source, &exclude_token_masks);
         ExcludePlan::Active(Box::new(token_plan))

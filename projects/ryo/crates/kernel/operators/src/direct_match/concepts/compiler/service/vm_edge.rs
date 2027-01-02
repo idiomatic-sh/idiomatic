@@ -23,7 +23,7 @@ use crate::direct_match::concepts::vm_ops::schema::{
     SiblingRange, VmOp,
 };
 use crate::direct_match::errors::DirectCompileError;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SemanticEdge};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, SemanticEdge};
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, MatchElement, MatchProperty, Navigation, Seal,
@@ -38,7 +38,7 @@ pub(super) fn build_kind_filter(kinds: &[KindBits]) -> KindFilter {
         [first] => KindFilter::One(*first),
         [first, second] => KindFilter::Two(*first, *second),
         _ => {
-            let mut built = KindMask::EMPTY;
+            let mut built = EMPTY_KIND_MASK;
             built.extend(kinds.iter().copied());
             KindFilter::Mask(Box::new(built))
         }
@@ -276,7 +276,7 @@ fn resolve_target_tok_scope(target: &CompiledShape) -> TokScope {
             if target.kinds.is_empty() {
                 TokScope::All
             } else {
-                let mut mask = KindMask::EMPTY;
+                let mut mask = EMPTY_KIND_MASK;
                 mask.extend(target.kinds.iter().copied());
                 TokScope::Filtered(Box::new(mask))
             }
@@ -413,7 +413,7 @@ pub(super) fn build_descendant_op(
         tok_scope: spec.tok_scope,
         stops,
         skip_mask: match &edge.skip_descend_mask {
-            SkipDescendMask::Empty => Box::new(KindMask::EMPTY),
+            SkipDescendMask::Empty => Box::new(EMPTY_KIND_MASK),
             SkipDescendMask::Mask(mask) => Box::new(**mask),
         },
         key_mode,

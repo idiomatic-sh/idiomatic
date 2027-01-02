@@ -30,6 +30,11 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::{
+    RejectingValidatorConsumer, TestFlatTreeValidator,
+};
+use ryo_parser::flat_tree_validator::interface_test::RejectingFlatTreeValidator;
 use ryo_parser::tree::types::{FlatNode, ParserSource};
 use ryo_parser_yaml::{Field, NodeKind};
 
@@ -41,6 +46,15 @@ macro_rules! impl_tree_consumer {
             }
         }
         impl TreeConsumerServicePort for $consumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
             fn finish_unreported(&mut self) {}
             fn syntax_diagnostic(&mut self, span: ByteSpan) {
                 let ByteSpan { .. } = span;
@@ -114,7 +128,7 @@ fn find_node_for_span(nodes: &[FlatNode<NodeKind, Field>], start: usize, end: us
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, flat)| u32::from(flat.start()) == start_u32 && u32::from(flat.end()) == end_u32)
+        .find(|(_, flat)| u32::from(flat.start) == start_u32 && u32::from(flat.end) == end_u32)
         .map(|(idx, _)| u32::try_from(idx).expect("idx u32"))
         .expect("node matching exact byte span");
     YamlNode(idx)
@@ -456,7 +470,7 @@ fn check_complex_yaml_keys() {
     let flat_storage = parse_flat_for_test(yaml);
     let parsed_view = flat_storage.parser.view();
     let table = pointer::build_pointer_table(
-        parsed_view.tree.as_slice(),
+        parsed_view.tree.nodes,
         NodeFlagBits(parsed_view.node_flag_bits),
         parsed_view.block_scalars,
         SourceText(yaml),
@@ -465,7 +479,7 @@ fn check_complex_yaml_keys() {
     let mut scratch = schemas::empty_pointer_scratch();
     let bad_pos = yaml.find("bad_val").expect("bad_val offset");
     let bad_node = find_node_for_span(
-        parsed_view.tree.as_slice(),
+        parsed_view.tree.nodes,
         bad_pos,
         bad_pos + "bad_val".len(),
     );
@@ -475,7 +489,7 @@ fn check_complex_yaml_keys() {
     );
     let empty_pos = yaml.find("empty_val").expect("empty_val offset");
     let empty_node = find_node_for_span(
-        parsed_view.tree.as_slice(),
+        parsed_view.tree.nodes,
         empty_pos,
         empty_pos + "empty_val".len(),
     );
@@ -503,7 +517,7 @@ fn check_pointer_table_scaling_and_reuse() {
     let deep_storage = parse_flat_for_test(&deep_yaml);
     let deep_view = deep_storage.parser.view();
     let deep_table = pointer::build_pointer_table(
-        deep_view.tree.as_slice(),
+        deep_view.tree.nodes,
         NodeFlagBits(deep_view.node_flag_bits),
         deep_view.block_scalars,
         SourceText(&deep_yaml),
@@ -521,7 +535,7 @@ fn check_pointer_table_scaling_and_reuse() {
     );
     let mut scratch = schemas::empty_pointer_scratch();
     let leaf_pos = deep_yaml.find("leaf").expect("leaf offset");
-    let leaf_node = find_node_for_span(deep_view.tree.as_slice(), leaf_pos, leaf_pos + 4_usize);
+    let leaf_node = find_node_for_span(deep_view.tree.nodes, leaf_pos, leaf_pos + 4_usize);
     let expected_deep_ptr = "/0".repeat(depth);
     assert_eq!(
         pointer::resolve_pointer(&deep_table, leaf_node, &mut scratch).map(|hit| match hit {
@@ -541,7 +555,7 @@ fn check_pointer_table_scaling_and_reuse() {
     let wide_storage = parse_flat_for_test(&wide_yaml);
     let wide_view = wide_storage.parser.view();
     let wide_table = pointer::build_pointer_table(
-        wide_view.tree.as_slice(),
+        wide_view.tree.nodes,
         NodeFlagBits(wide_view.node_flag_bits),
         wide_view.block_scalars,
         SourceText(&wide_yaml),
@@ -557,7 +571,7 @@ fn check_pointer_table_scaling_and_reuse() {
         ("combo", "/~00~11"),
     ] {
         let pos = wide_yaml.find(needle).expect("needle offset");
-        let node = find_node_for_span(wide_view.tree.as_slice(), pos, pos + needle.len());
+        let node = find_node_for_span(wide_view.tree.nodes, pos, pos + needle.len());
         assert_eq!(
             pointer::resolve_pointer(&wide_table, node, &mut scratch).map(|hit| match hit {
                 PointerLookup::Found(s) => PointerLookup::Found(s.0.to_owned()),
@@ -651,6 +665,7 @@ enum Scenario {
     PointerTableScalingAndReuse,
     StaticNameCapabilities,
     FoldedBlockScalars,
+    ValidatorRejectionAbortsBeforeWalk,
 }
 
 type Input = Scenario;
@@ -701,6 +716,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(SyntaxAcceptance::Accepted),
     },
     Case {
+        name: CaseName("rejecting_dip_validator_aborts_before_walk_and_resets_storage"),
+        word: Word::Succeeds,
+        input: || Scenario::ValidatorRejectionAbortsBeforeWalk,
+        expect: Expect::Value(SyntaxAcceptance::Accepted),
+    },
+    Case {
         name: CaseName("refuses_unsupported_extension"),
         word: Word::Refuses,
         input: || Scenario::OpenFile("notes.txt", b"hello"),
@@ -746,6 +767,40 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::FoldedBlockScalars => {
             check_folded_block_scalars();
+            Ok(SyntaxAcceptance::Accepted)
+        }
+        Scenario::ValidatorRejectionAbortsBeforeWalk => {
+            let adapter = super::factory::new(QuietKit);
+            let mut storage = adapter.storage();
+            for mode in [
+                RejectingFlatTreeValidator::RejectTree,
+                RejectingFlatTreeValidator::RejectSpans,
+            ] {
+                let mut rejecting = RejectingValidatorConsumer {
+                    mode,
+                    walk_calls: 0_usize,
+                };
+                let rejected = open_with_storage(
+                    &adapter,
+                    &mut rejecting,
+                    &mut storage,
+                    "checked.yaml",
+                    b"# note\nkey: value\n",
+                );
+                assert_eq!(
+                    rejected,
+                    Err(WalkError::Library),
+                    "rejecting DIP validator ({mode:?}) must abort with WalkError::Library"
+                );
+                assert_eq!(
+                    rejecting.walk_calls, 0_usize,
+                    "rejecting DIP validator ({mode:?}) must abort before walking"
+                );
+                assert!(
+                    storage.parser.tree().nodes.is_empty() && storage.comments.is_empty(),
+                    "rejecting DIP validator ({mode:?}) must reset parser storage"
+                );
+            }
             Ok(SyntaxAcceptance::Accepted)
         }
     }

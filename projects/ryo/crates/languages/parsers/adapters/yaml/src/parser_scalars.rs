@@ -11,7 +11,7 @@ use crate::types::{
     YamlScanToken,
 };
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, SourceOffset};
 use ryo_parser::tree::types::SourceSpan;
 
 /// Whether the single-pass reserved-directive parameter scanner is inside a word.
@@ -29,13 +29,13 @@ pub(crate) fn emit_directive(
     tok: YamlScanToken,
 ) -> Result<(), ParseError> {
     let bytes = YamlByteSlice(parser.source.0.as_bytes());
-    let lo = YamlScanPos(tok.start.to_byte_offset().map(usize::from)?);
-    let hi = YamlScanPos(tok.end.to_byte_offset().map(usize::from)?);
+    let lo = YamlScanPos(usize::try_from(u32::from(tok.start)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?);
+    let hi = YamlScanPos(usize::try_from(u32::from(tok.end)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?);
     let YamlWordHit::Found(name_span) = scalar_classify::next_word_span(bytes, lo, hi)? else {
         return Err(YamlFlatParser::syntax_err(tok.start, tok.end));
     };
-    let name_lo = name_span.start.to_byte_offset().map(usize::from)?;
-    let name_hi = name_span.end.to_byte_offset().map(usize::from)?;
+    let name_lo = usize::try_from(u32::from(name_span.start)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?;
+    let name_hi = usize::try_from(u32::from(name_span.end)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?;
     let Some(name_bytes) = bytes.0.get(name_lo..name_hi) else {
         return Err(ParseError::SourceTooLarge { byte_len: name_hi });
     };
@@ -43,7 +43,7 @@ pub(crate) fn emit_directive(
     let second_param = match first_param {
         YamlWordHit::Found(first) => scalar_classify::next_word_span(
             bytes,
-            YamlScanPos(first.end.to_byte_offset().map(usize::from)?),
+            YamlScanPos(usize::try_from(u32::from(first.end)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?),
             hi,
         )?,
         YamlWordHit::End => YamlWordHit::End,
@@ -60,7 +60,7 @@ pub(crate) fn emit_directive(
         let ver_idx = parser.builder.push_leaf(
             NodeKind::YamlVersion,
             Field::None,
-            SourceSpan::range(ver.start, ver.end),
+            SourceSpan { start: ver.start, end: ver.end },
         )?;
         debug_assert!(
             ver_idx > dir_handle.index(),
@@ -82,12 +82,12 @@ pub(crate) fn emit_directive(
         let h_idx = parser.builder.push_leaf(
             NodeKind::TagHandle,
             Field::None,
-            SourceSpan::range(handle.start, handle.end),
+            SourceSpan { start: handle.start, end: handle.end },
         )?;
         let p_idx = parser.builder.push_leaf(
             NodeKind::TagPrefix,
             Field::None,
-            SourceSpan::range(prefix.start, prefix.end),
+            SourceSpan { start: prefix.start, end: prefix.end },
         )?;
         debug_assert!(p_idx > h_idx, "tag prefix must follow tag handle");
         let closed = parser.builder.close_node(dir_handle, tok.end)?;
@@ -116,10 +116,10 @@ pub(crate) fn emit_reserved_directive(
     let name_idx = parser.builder.push_leaf(
         NodeKind::DirectiveName,
         Field::None,
-        SourceSpan::range(name_span.start, name_span.end),
+        SourceSpan { start: name_span.start, end: name_span.end },
     )?;
     debug_assert!(name_idx > dir_handle.index(), "name must follow directive");
-    let mut cursor = name_span.end.to_byte_offset().map(usize::from)?;
+    let mut cursor = usize::try_from(u32::from(name_span.end)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?;
     let mut word_state = YamlWordPos::InSpace;
     let bytes = parser.source.0.as_bytes();
     while cursor <= hi.0 {
@@ -133,10 +133,7 @@ pub(crate) fn emit_reserved_directive(
                 let param_idx = parser.builder.push_leaf(
                     NodeKind::DirectiveParameter,
                     Field::None,
-                    SourceSpan::range(
-                        SourceOffset::try_from(word_start.0)?,
-                        SourceOffset::try_from(cursor)?,
-                    ),
+                    SourceSpan { start: SourceOffset::try_from(word_start.0)?, end: SourceOffset::try_from(cursor)? },
                 )?;
                 debug_assert!(param_idx > name_idx, "parameter must follow directive name");
                 word_state = YamlWordPos::InSpace;
@@ -162,8 +159,8 @@ pub(crate) fn emit_scalar(
             let (leaf_kind, flags) = if tok.lines == YamlLineSpanKind::MultiLine {
                 (NodeKind::StringScalar, NodeFlags::Multiline)
             } else {
-                let lo = tok.start.to_byte_offset().map(usize::from)?;
-                let hi = tok.end.to_byte_offset().map(usize::from)?;
+                let lo = usize::try_from(u32::from(tok.start)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?;
+                let hi = usize::try_from(u32::from(tok.end)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?;
                 let Some(slice) = parser.source.0.as_bytes().get(lo..hi) else {
                     return Err(ParseError::SourceTooLarge { byte_len: hi });
                 };
@@ -179,7 +176,7 @@ pub(crate) fn emit_scalar(
             let leaf_idx = parser.builder.push_leaf(
                 leaf_kind,
                 Field::None,
-                SourceSpan::range(tok.start, tok.end),
+                SourceSpan { start: tok.start, end: tok.end },
             )?;
             if flags != NodeFlags::Plain {
                 parser.node_flags.push(NodeFlagEntry {
@@ -219,7 +216,7 @@ pub(crate) fn emit_scalar(
             let idx = parser.builder.push_leaf(
                 NodeKind::BlockScalar,
                 Field::None,
-                SourceSpan::range(tok.start, tok.end),
+                SourceSpan { start: tok.start, end: tok.end },
             )?;
             parser.block_scalars.push(BlockScalarInfo {
                 node_index: idx,
@@ -277,13 +274,15 @@ pub(crate) fn push_single_quote_escapes(
     scalar_start: SourceOffset,
     scalar_end: SourceOffset,
 ) -> Result<YamlEscapeScan, ParseError> {
-    let body_start = scalar_start
-        .to_byte_offset()
-        .map(usize::from)?
+    let body_start = usize::try_from(u32::from(scalar_start))
+        .map_err(|_| ParseError::SourceTooLarge {
+            byte_len: usize::MAX,
+        })?
         .saturating_add(1_usize);
-    let body_end = scalar_end
-        .to_byte_offset()
-        .map(usize::from)?
+    let body_end = usize::try_from(u32::from(scalar_end))
+        .map_err(|_| ParseError::SourceTooLarge {
+            byte_len: usize::MAX,
+        })?
         .saturating_sub(1_usize);
     let Some(body) = parser.source.0.as_bytes().get(body_start..body_end) else {
         return Err(ParseError::SourceTooLarge { byte_len: body_end });
@@ -301,9 +300,9 @@ pub(crate) fn push_single_quote_escapes(
             let esc_idx = parser.builder.push_leaf(
                 NodeKind::EscapeSequence,
                 Field::None,
-                SourceSpan::range(esc_start, esc_end),
+                SourceSpan { start: esc_start, end: esc_end },
             )?;
-            debug_assert!(esc_idx > NodeIndex::ROOT, "escape leaf must follow root");
+            debug_assert!(esc_idx > NODE_INDEX_ROOT, "escape leaf must follow root");
             rel = rel.saturating_add(2_usize);
         } else {
             rel = rel.saturating_add(1_usize);
@@ -321,13 +320,15 @@ pub(crate) fn push_double_quote_escapes(
     scalar_start: SourceOffset,
     scalar_end: SourceOffset,
 ) -> Result<YamlEscapeScan, ParseError> {
-    let body_start = scalar_start
-        .to_byte_offset()
-        .map(usize::from)?
+    let body_start = usize::try_from(u32::from(scalar_start))
+        .map_err(|_| ParseError::SourceTooLarge {
+            byte_len: usize::MAX,
+        })?
         .saturating_add(1_usize);
-    let body_end = scalar_end
-        .to_byte_offset()
-        .map(usize::from)?
+    let body_end = usize::try_from(u32::from(scalar_end))
+        .map_err(|_| ParseError::SourceTooLarge {
+            byte_len: usize::MAX,
+        })?
         .saturating_sub(1_usize);
     let Some(body) = parser.source.0.as_bytes().get(body_start..body_end) else {
         return Err(ParseError::SourceTooLarge { byte_len: body_end });
@@ -347,9 +348,9 @@ pub(crate) fn push_double_quote_escapes(
             let esc_idx = parser.builder.push_leaf(
                 NodeKind::EscapeSequence,
                 Field::None,
-                SourceSpan::range(esc_start, esc_end),
+                SourceSpan { start: esc_start, end: esc_end },
             )?;
-            debug_assert!(esc_idx > NodeIndex::ROOT, "escape leaf must follow root");
+            debug_assert!(esc_idx > NODE_INDEX_ROOT, "escape leaf must follow root");
             rel = rel.saturating_add(esc_len);
         } else {
             rel = rel.saturating_add(1_usize);

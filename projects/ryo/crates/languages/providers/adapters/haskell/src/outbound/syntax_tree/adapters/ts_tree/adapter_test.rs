@@ -13,10 +13,10 @@ use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::Settings;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
@@ -40,6 +40,13 @@ use ryo_language::{
 use ryo_language::{ProviderCapabilities, RawNameNormalization};
 use ryo_parser_haskell::MAX_RETAINED_CAPACITY;
 use std::sync::Arc;
+use ryo_language::walk::concepts::lexical_scope::interface_test::{
+    NoopLexicalScopeService, ScopedTestConsumer,
+};
+use ryo_language::walk::concepts::tree_consumer::interface_test::RejectingValidatorConsumer;
+use ryo_parser::flat_tree_validator::interface_test::RejectingFlatTreeValidator;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
+use ryo_operators::lexical_scope::factory as lexical_scope_factory;
 
 #[derive(Default)]
 struct EdgeConsumer {
@@ -57,6 +64,15 @@ impl<'a, T> From<(&'a mut EdgeConsumer, &'a T)> for EdgeWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for EdgeConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -142,7 +158,14 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
+    let mut scoped = ScopedTestConsumer::from((consumer, lexical_scope_factory::new(QuietKit)));
+    let mut session = P::Session::from((
+        adapter,
+        TreeSessionContext {
+            consumer: &mut scoped,
+            storage,
+        },
+    ));
     session.open_tree(file, source)
 }
 
@@ -151,7 +174,6 @@ fn run_semantic_edges() -> Result<&'static str, WalkError> {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
     let mut consumer = EdgeConsumer::default();
@@ -180,6 +202,15 @@ impl<'a, T> From<(&'a mut WsPresenceConsumer, &'a T)> for WsPresenceWalk<'a, T> 
 }
 
 impl TreeConsumerServicePort for WsPresenceConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -205,7 +236,6 @@ fn run_whitespace_presence_mask() -> Result<&'static str, WalkError> {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
     let mut tight = WsPresenceConsumer(Flag::Raised);
@@ -236,7 +266,10 @@ fn run_whitespace_presence_mask() -> Result<&'static str, WalkError> {
 }
 
 fn run_static_name_capability() -> Result<&'static str, WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     assert_eq!(
         provider.capabilities().static_name_raw_bytes,
         RawNameNormalization::VerbatimOrBackslashEscaped
@@ -311,7 +344,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for HaskellAdapter
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("haskell"));
         vocab
     }
@@ -373,6 +406,15 @@ impl<'a, T> From<(&'a mut CommentQueryConsumer, &'a T)> for CommentQueryWalk<'a,
 }
 
 impl TreeConsumerServicePort for CommentQueryConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -398,11 +440,8 @@ fn run_probed_laziness_and_bounded_storage() -> Result<&'static str, WalkError> 
     let nodes = node_factory::new(kit.clone());
     let adapter = SyntaxTreeTsTreeAdapter::new(
         Settings::latest(),
-        kit,
+        kit.clone(),
         nodes,
-        |scope_kit: LazyCountingKit, root_span: ByteSpan| {
-            lexical_scope_factory::new(scope_kit, root_span)
-        },
     );
     let provider = HaskellAdapterProvider(adapter);
     let cap_bytes = storage_cap_bytes();
@@ -482,6 +521,40 @@ fn run_probed_laziness_and_bounded_storage() -> Result<&'static str, WalkError> 
     assert!(usize::from(storage.parser.retained_capacity()) <= MAX_RETAINED_CAPACITY);
     assert!(storage.comments.capacity() <= COMMENTS_RETAIN_CAP);
     assert!(storage.diagnostics.capacity() <= DIAGNOSTICS_RETAIN_CAP);
+
+    for mode in [
+        RejectingFlatTreeValidator::RejectTree,
+        RejectingFlatTreeValidator::RejectSpans,
+    ] {
+        let mut rejecting = RejectingValidatorConsumer {
+            mode,
+            walk_calls: 0_usize,
+        };
+        let rejected = HaskellProbeSession::from((
+            &provider,
+            TreeSessionContext {
+                consumer: &mut rejecting,
+                storage: &mut storage,
+            },
+        ))
+        .open_tree(
+            NameText::from("Checked.hs"),
+            ByteSlice::from(b"-- note\nmodule Checked where\nx = 1\n".as_slice()),
+        );
+        assert_eq!(
+            rejected,
+            Err(WalkError::Library),
+            "rejecting DIP validator ({mode:?}) must abort with WalkError::Library"
+        );
+        assert_eq!(
+            rejecting.walk_calls, 0_usize,
+            "rejecting DIP validator ({mode:?}) must abort before walking"
+        );
+        assert!(
+            storage.parser.tokens().is_empty() && storage.comments.is_empty(),
+            "rejecting DIP validator ({mode:?}) must reset parser storage"
+        );
+    }
     Ok("probe_ok")
 }
 
@@ -526,7 +599,6 @@ fn succeeds() {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     crate::outbound::syntax_tree::fixtures::contract::check(&adapter);
     cases::run(CASES, Word::Succeeds, subject);

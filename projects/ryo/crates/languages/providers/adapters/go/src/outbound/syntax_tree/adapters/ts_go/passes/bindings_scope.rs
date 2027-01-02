@@ -295,34 +295,33 @@ pub(in super::super) fn resolve_scope_id(
 /// Compute the sound file-level [`SemanticSummaryMask`] lazily over flat [`GoBindingsBuf`] tables.
 pub(in super::super) fn compute_semantic_summary(buf: &GoBindingsBuf) -> SemanticSummaryMask {
     let mut summary = if buf.has_unbound == Flag::Raised {
-        SEMANTIC_SUMMARY_HAS_UNBOUND_NAME
+        SEMANTIC_SUMMARY_HAS_UNBOUND_NAME.0
     } else {
-        SEMANTIC_SUMMARY_EMPTY
+        SEMANTIC_SUMMARY_EMPTY.0
     };
     let sym_len = buf.symbols.len();
     for sym in &buf.symbols {
         if sym.reads.0 == 0_u32 {
-            summary = summary
-                | SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING
-                | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
+            summary |= SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING.0
+                | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING.0;
             if sym.writes.0 > 0_u32 {
-                summary = summary | SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
+                summary |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ.0;
             }
         } else if sym.reads.0 == 1_u32 {
-            summary = summary | SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING;
+            summary |= SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING.0;
         } else {
             // Two or more reads.
         }
         if sym.has_additional == Flag::Raised {
-            summary = summary | SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING;
+            summary |= SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING.0;
         }
         if let ShadowedSymbol::Symbol(nz) = sym.shadowed
             && schemas::u32_to_usize(nz.get().saturating_sub(1_u32)) < sym_len
         {
-            summary = summary | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
+            summary |= SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0;
         }
     }
-    summary
+    SemanticSummaryMask(summary)
 }
 
 /// Check whether one resolved [`GoOccurrence`] satisfies `filter`.
@@ -628,7 +627,7 @@ pub(super) fn push_children(
 ) {
     let start = work.len();
     for entry in go_scope::children(nodes, node) {
-        if schemas::binding_action_of(entry.flat.kind()) != BindingNodeAction::Skip {
+        if schemas::binding_action_of(entry.flat.kind) != BindingNodeAction::Skip {
             work.push(VisitAction::Visit(entry.node));
         }
     }
@@ -648,7 +647,7 @@ pub(super) fn push_param_list_types(
     let start = work.len();
     for entry in go_scope::children(nodes, list) {
         if matches!(
-            entry.flat.kind(),
+            entry.flat.kind,
             NodeKind::ParameterDeclaration | NodeKind::VariadicParameterDeclaration
         ) && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, entry.node, Field::Type)
         {
@@ -670,7 +669,7 @@ pub(super) fn push_type_param_constraints(
 ) {
     let start = work.len();
     for entry in go_scope::children(nodes, list) {
-        if entry.flat.kind() == NodeKind::TypeParameterDeclaration
+        if entry.flat.kind == NodeKind::TypeParameterDeclaration
             && let NodeSlot::Present(ty) = schemas::child_by_field(nodes, entry.node, Field::Type)
         {
             work.push(VisitAction::Visit(ty));
@@ -691,7 +690,7 @@ pub(super) fn push_expr_key_literal_body(
 ) {
     let start = work.len();
     for entry in go_scope::children(nodes, body) {
-        let kind = entry.flat.kind();
+        let kind = entry.flat.kind;
         if kind == NodeKind::KeyedElement {
             if let NodeSlot::Present(key) = schemas::child_by_field(nodes, entry.node, Field::Key) {
                 work.push(VisitAction::Visit(key));
@@ -721,7 +720,7 @@ pub(super) fn push_struct_literal_body(
 ) {
     let start = work.len();
     for entry in go_scope::children(nodes, body) {
-        let kind = entry.flat.kind();
+        let kind = entry.flat.kind;
         if kind != NodeKind::KeyedElement {
             if schemas::binding_action_of(kind) != BindingNodeAction::Skip {
                 work.push(VisitAction::Visit(entry.node));

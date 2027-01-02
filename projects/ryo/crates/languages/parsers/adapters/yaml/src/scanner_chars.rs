@@ -2,7 +2,7 @@
 
 use crate::constants::{BOM_BYTES, EOF_BYTE};
 use crate::types::{ByteCount, ColNum, YamlByte, YamlByteSlice, YamlFlowContext, YamlIndentLevel};
-use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::schema::{SOURCE_OFFSET_ZERO, SourceOffset};
 
 /// Closed predicate outcome returned by pure byte-class and indentation checks (zero bare `bool`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,10 +312,10 @@ pub(crate) const fn indent_plus_one(indent: YamlIndentLevel) -> ColNum {
 /// Whether `start` lies at column 0 (beginning of source, right after a line break, or after a leading BOM).
 #[inline]
 pub(crate) fn offset_starts_at_col0(src: YamlByteSlice<'_>, start: SourceOffset) -> YamlMatch {
-    if start == SourceOffset::ZERO {
+    if start == SOURCE_OFFSET_ZERO {
         return YamlMatch::Matched;
     }
-    let Ok(pos) = start.to_byte_offset().map(usize::from) else {
+    let Ok(pos) = usize::try_from(u32::from(start)) else {
         return YamlMatch::Unmatched;
     };
     let prev_idx = pos.saturating_sub(1_usize);

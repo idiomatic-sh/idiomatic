@@ -5,7 +5,7 @@ use super::use_case::{LoadEnv, LoadUseCaseImpl};
 use crate::application::eval::interface::EvalServicePort;
 use instrumentation::Instruments;
 use ryo_bindings::binding::interface::BindingServicePort;
-use ryo_bindings::validation::interface::ValidationServicePort;
+use crate::domain::validation::interface::ValidationServicePort;
 use std::marker::PhantomData;
 
 /// Collaborator pair bundling request validator and eval service under two type parameters.

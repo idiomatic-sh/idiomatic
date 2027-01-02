@@ -4,6 +4,7 @@ use super::super::adapter::SyntaxTreeRaTreeAdapter;
 use super::super::constants::REPAIRED_SOFT_CAP;
 use super::super::types::RaTreeStorage;
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::connection::factory as connection_factory;
 use crate::domain::fields::factory as fields_factory;
 use crate::domain::labels::factory as labels_factory;
 use crate::fixtures::contract::QuietKit;
@@ -11,10 +12,10 @@ use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
@@ -41,6 +42,11 @@ use ryo_language::{
     SyntaxAcceptance, SyntaxProperty,
 };
 use std::sync::Arc;
+use ryo_language::walk::concepts::lexical_scope::interface_test::{
+    NoopLexicalScopeService, ScopedTestConsumer,
+};
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
+use ryo_operators::lexical_scope::factory as lexical_scope_factory;
 
 #[derive(Clone)]
 struct LazyCountingKit(Arc<AtomicUsize>);
@@ -109,7 +115,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for RustAdapterPro
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("source-file"));
         vocab
     }
@@ -172,6 +178,15 @@ impl TreeWalkServicePort for NoopLex {
 }
 
 impl TreeConsumerServicePort for BindingAuditConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -278,15 +293,15 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for BindingAuditWalk<'_, T> {
             SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
             SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
         ] {
-            assert_eq!(summary & bit, bit, "expected bit {bit:?}");
+            assert_eq!(summary.0 & bit.0, bit.0, "expected bit {bit:?}");
         }
         assert_ne!(
-            summary & SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
-            SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW
+            summary.0 & SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0,
+            SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0
         );
         assert_ne!(
-            summary & SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN,
-            SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN
+            summary.0 & SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0,
+            SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0
         );
         self.0.checked = true;
         Ok(())
@@ -304,7 +319,14 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((provider, TreeSessionContext { consumer, storage }));
+    let mut scoped = ScopedTestConsumer::from((consumer, lexical_scope_factory::new(QuietKit)));
+    let mut session = P::Session::from((
+        provider,
+        TreeSessionContext {
+            consumer: &mut scoped,
+            storage,
+        },
+    ));
     session.open_tree(file, source)
 }
 
@@ -313,15 +335,8 @@ fn verify_probed_laziness_and_bounded_storage() {
     let kit = LazyCountingKit(Arc::clone(&lazy_calls));
     let labels = labels_factory::new(kit.clone());
     let fields = fields_factory::new(kit.clone(), labels);
-    let connection = ryo_language::factory::new(kit.clone());
-    let adapter = SyntaxTreeRaTreeAdapter::new(
-        kit,
-        fields,
-        connection,
-        |scope_kit: LazyCountingKit, root_span: ByteSpan| {
-            lexical_scope_factory::new(scope_kit, root_span)
-        },
-    );
+    let connection = connection_factory::new(kit.clone());
+    let adapter = SyntaxTreeRaTreeAdapter::new(kit, fields, connection);
     let provider = RustAdapterProvider(adapter);
     let probe = RustStorageProbe { lazy_calls };
     provider_contract::check_provider_invariants_with_probe(

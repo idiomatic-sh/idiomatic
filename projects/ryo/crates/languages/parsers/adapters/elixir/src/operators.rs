@@ -418,8 +418,8 @@ fn delim_token_for_slice(tok: LexToken, source: ExSourceSlice<'_>) -> Lookup {
         return Lookup::Present(Token::DoubleQuote);
     }
     let (Ok(start), Ok(end)) = (
-        tok.start.to_byte_offset().map(usize::from),
-        tok.end.to_byte_offset().map(usize::from),
+        usize::try_from(u32::from(tok.start)),
+        usize::try_from(u32::from(tok.end)),
     ) else {
         return Lookup::Absent;
     };

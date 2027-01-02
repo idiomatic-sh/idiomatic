@@ -9,13 +9,15 @@ use super::super::super::interface::DirectMatchServicePort as _;
 use super::super::super::schema::FileContext;
 use super::super::harness::fixtures::{self as harness, QuietKit};
 use ryo_language::ProviderCapabilities;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection, TokenSignificance,
+    EMPTY_KIND_MASK, MaskAvailability, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -135,7 +137,7 @@ where
         _file: NameText<'_>,
         _source: ByteSlice<'_>,
     ) -> Result<SyntaxAcceptance, WalkError> {
-        let mut present = KindMask::EMPTY;
+        let mut present = EMPTY_KIND_MASK;
         for &tok in &self.0.tokens {
             present.extend([tok.kind]);
         }
@@ -145,7 +147,7 @@ where
             token_fact_value: &self.0.token_fact_value,
             token_fact_calls: &self.0.token_fact_calls,
             comment_calls: &self.0.comment_calls,
-            masks: TokenKindMasks::supported(present, KindMask::EMPTY),
+            masks: TokenKindMasks { availability: MaskAvailability::Supported, present: present, adjacent: EMPTY_KIND_MASK },
         };
         for &diag in &self.0.diagnostics {
             self.1.syntax_diagnostic(diag);
@@ -170,7 +172,7 @@ impl SyntaxTreeProviderServicePort for LexicalOnlyProvider {
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
 
     fn capabilities(&self) -> ProviderCapabilities {

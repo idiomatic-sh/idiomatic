@@ -31,7 +31,8 @@ use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::Offset;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeList, SyntaxTokenList, TokenSelection,
+    EMPTY_KIND_MASK,
+    NodeList, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use std::collections::BTreeMap;
@@ -366,11 +367,11 @@ pub(super) const fn empty_walk_pass_state<Node>() -> WalkPassState<Node> {
     WalkPassState {
         token_plan: TokenRootPlan {
             check_tokens: Flag::Lowered,
-            selection: TokenSelection::Only(KindMask::EMPTY),
-            owner_kind_mask: KindMask::EMPTY,
+            selection: TokenSelection::Only(EMPTY_KIND_MASK),
+            owner_kind_mask: EMPTY_KIND_MASK,
             all_owners_eligible: Flag::Lowered,
             has_flat_tokens: Flag::Lowered,
-            flat_selection: TokenSelection::Only(KindMask::EMPTY),
+            flat_selection: TokenSelection::Only(EMPTY_KIND_MASK),
         },
         needs_ancestors: Flag::Lowered,
         exclude_span_pruned: Flag::Lowered,
@@ -382,11 +383,11 @@ pub(super) const fn empty_walk_pass_state<Node>() -> WalkPassState<Node> {
         binding_groups: Vec::new(),
         walk_depth: Count(0),
         token_pruned_depth: Count(0),
-        active_spatial_mask: KindMask::EMPTY,
+        active_spatial_mask: EMPTY_KIND_MASK,
         has_spatial: Flag::Lowered,
         balance: WalkBalanceState::Balanced,
         live_guards_mask: GuardMask(0),
-        guard_trigger_mask: KindMask::EMPTY,
+        guard_trigger_mask: EMPTY_KIND_MASK,
         active_guards: GuardMask(0),
         guard_depths: [GuardDepth(0); 64],
         guard_undo: Vec::new(),
@@ -428,7 +429,7 @@ pub(super) fn compute_live_guards(
     if body.scoped_guards.is_empty() {
         return LiveGuards {
             live_mask: GuardMask(0),
-            trigger_mask: KindMask::EMPTY,
+            trigger_mask: EMPTY_KIND_MASK,
         };
     }
     let mut live_mask = 0_u64;
@@ -440,10 +441,10 @@ pub(super) fn compute_live_guards(
     if live_mask == 0 {
         return LiveGuards {
             live_mask: GuardMask(0),
-            trigger_mask: KindMask::EMPTY,
+            trigger_mask: EMPTY_KIND_MASK,
         };
     }
-    let mut trigger_mask = KindMask::EMPTY;
+    let mut trigger_mask = EMPTY_KIND_MASK;
     let mut rem = live_mask;
     while rem != 0 {
         let Ok(gid) = usize::try_from(rem.trailing_zeros()) else {

@@ -25,6 +25,9 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
 use ryo_parser::tree::types::ParserSource;
 use ryo_parser_go::Storage;
 
@@ -56,6 +59,15 @@ impl<'a, T> From<(&'a mut ScopeAuditConsumer, &'a T)> for ScopeAuditWalk<'a, T> 
 }
 
 impl TreeConsumerServicePort for ScopeAuditConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -422,10 +434,13 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
 
     let mut parser_storage = Storage::empty();
     let summary = {
-        parser_storage
+        let parsed = parser_storage
             .parse(ParserSource::from(src.as_str()))
-            .expect("parse grouped var")
-            .extra
+            .expect("parse grouped var");
+        TestFlatTreeValidator
+            .validate_flat_tree(parsed.tree, ParserSource::from(src.as_str()))
+            .expect("valid Go tree");
+        parsed.extra
     };
     let token_kinds = schemas::build_token_mask(summary);
     assert_eq!(
@@ -434,7 +449,7 @@ fn measure_grouped_var_scans(count: usize) -> (usize, usize, usize) {
     );
 
     let flat_tree = parser_storage.tree().expect("valid flat tree");
-    let nodes = flat_tree.as_slice();
+    let nodes = flat_tree.nodes;
     let parents = parser_storage.parents();
     let operators = parser_storage.operators();
     let state = qualified::collect_file_imports(nodes, SourceText(&src));
@@ -591,6 +606,15 @@ impl<'a, T> From<(&'a mut ReuseConsumer, &'a T)> for ReuseWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for ReuseConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>

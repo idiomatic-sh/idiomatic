@@ -19,6 +19,7 @@ sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 "starlark.eval" = "src/application/eval/service.rs"
 "starlark.schedule" = "src/domain/schedule/service.rs"
 "starlark.dsl" = "src/domain/dsl/service.rs"
+"starlark.validation" = "src/domain/validation/service.rs"
 "starlark.vm" = "src/outbound/vm/adapters/starlark_rust/adapter.rs"
 
 [operations]
@@ -26,6 +27,7 @@ sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 "starlark.eval" = 1
 "starlark.schedule" = 1
 "starlark.dsl" = 1
+"starlark.validation" = 1
 "starlark.vm" = 1
 
 [expected_outputs]
@@ -33,6 +35,7 @@ sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 "starlark.eval" = ["rules"]
 "starlark.schedule" = ["rules"]
 "starlark.dsl" = ["rules"]
+"starlark.validation" = ["rules"]
 "starlark.vm" = ["rules"]
 
 [[points]]
@@ -56,6 +59,12 @@ counts = {}
 [[points]]
 operation = "starlark.dsl"
 point = "ryo_binding_starlark_runtime::domain::dsl::service::DslService.globals"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "starlark.validation"
+point = "ryo_binding_starlark_runtime::domain::validation::service::ValidationService.validate"
 calls = 1
 counts = {}
 

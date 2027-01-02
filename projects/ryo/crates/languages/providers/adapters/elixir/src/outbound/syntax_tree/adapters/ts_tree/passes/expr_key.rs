@@ -39,13 +39,13 @@ fn single_ast_child(nodes: &[FlatNode<NodeKind, Field>], node: ExNode) -> Single
         return SingleChild::Empty;
     };
     let first = node.0.saturating_add(1_u32);
-    if first >= u32::from(flat.subtree_end()) {
+    if first >= u32::from(flat.subtree_end) {
         return SingleChild::Empty;
     }
     let Some(&cflat) = nodes.get(schemas::u32_to_usize(first)) else {
         return SingleChild::Empty;
     };
-    if cflat.subtree_end() == flat.subtree_end() {
+    if cflat.subtree_end == flat.subtree_end {
         SingleChild::One(ExNode(first))
     } else {
         SingleChild::Many
@@ -164,12 +164,12 @@ impl CanonicalKeyWriter<'_, '_> {
                         continue;
                     };
                     self.out.0.push(',');
-                    let field_name = field_key_label(cflat.field());
+                    let field_name = field_key_label(cflat.field);
                     if !field_name.0.is_empty() {
                         self.out.0.push_str(field_name.0);
                         self.out.0.push('=');
                     }
-                    let next_sibling = u32::from(cflat.subtree_end());
+                    let next_sibling = u32::from(cflat.subtree_end);
                     if next_sibling < end.0 {
                         self.stack.push(CanonicalStep::Children {
                             next: ExNode(next_sibling),
@@ -182,11 +182,11 @@ impl CanonicalKeyWriter<'_, '_> {
                     let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
                         continue;
                     };
-                    let kind = flat.kind();
+                    let kind = flat.kind;
                     if kind == NodeKind::Block
                         && let SingleChild::One(inner) = single_ast_child(self.nodes, node)
                         && let Some(&inner_flat) = self.nodes.get(schemas::u32_to_usize(inner.0))
-                        && inner_flat.kind() != NodeKind::StabClause
+                        && inner_flat.kind != NodeKind::StabClause
                     {
                         self.stack.push(CanonicalStep::Node(inner));
                         continue;
@@ -208,7 +208,7 @@ impl CanonicalKeyWriter<'_, '_> {
                     }
                     self.stack.push(CanonicalStep::CloseParen);
                     let first = node.0.saturating_add(1_u32);
-                    let subtree_end = u32::from(flat.subtree_end());
+                    let subtree_end = u32::from(flat.subtree_end);
                     if first < subtree_end {
                         self.stack.push(CanonicalStep::Children {
                             next: ExNode(first),
@@ -334,7 +334,7 @@ impl PurityChecker<'_> {
         let Some(&flat) = self.nodes.get(schemas::u32_to_usize(cur.0)) else {
             return Flag::Lowered;
         };
-        match flat.kind() {
+        match flat.kind {
             NodeKind::Integer
             | NodeKind::Float
             | NodeKind::Char
@@ -365,7 +365,7 @@ impl PurityChecker<'_> {
             | NodeKind::Block
             | NodeKind::Interpolation => {
                 let first = cur.0.saturating_add(1_u32);
-                let subtree_end = u32::from(flat.subtree_end());
+                let subtree_end = u32::from(flat.subtree_end);
                 if first < subtree_end {
                     self.stack.push(PurityStep::Children {
                         next: ExNode(first),
@@ -400,7 +400,7 @@ impl PurityChecker<'_> {
                     let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(next.0)) else {
                         continue;
                     };
-                    let next_sibling = u32::from(cflat.subtree_end());
+                    let next_sibling = u32::from(cflat.subtree_end);
                     if next_sibling < end.0 {
                         self.stack.push(PurityStep::Children {
                             next: ExNode(next_sibling),

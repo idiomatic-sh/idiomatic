@@ -13,7 +13,7 @@ use super::super::types::{
 use super::arena_ops::{self, ABSENT_TEXT_REF, NONE_NODE};
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSignificance};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, KindMask, TokenSignificance};
 use ryo_language::{ByteSpan, Flag, KindBits, Offset};
 
 /// Active tag kind currently being accumulated by `HtmlTreeBuilder`.
@@ -191,8 +191,8 @@ pub(in super::super) fn create_builder<'a>(
         html_idx: NONE_NODE,
         head_idx: NONE_NODE,
         body_idx: NONE_NODE,
-        present_mask: KindMask::EMPTY,
-        adjacent_mask: KindMask::EMPTY,
+        present_mask: EMPTY_KIND_MASK,
+        adjacent_mask: EMPTY_KIND_MASK,
         prev_sig_kind: PrevSigKind::None,
         cur_text: ByteBuf(Vec::with_capacity(128_usize)),
         text_start: HtmlBytePos(0_usize),

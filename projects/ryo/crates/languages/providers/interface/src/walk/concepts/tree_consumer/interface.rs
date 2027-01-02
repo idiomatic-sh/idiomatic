@@ -3,10 +3,24 @@
 use crate::ByteSpan;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use crate::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
 
 /// Engine consumer invoked once per parsed file inside the parser's storage scope.
 pub trait TreeConsumerServicePort: Sized {
+    /// Engine-supplied lexical scope resolver port for providers that resolve lexical bindings.
+    type Scopes: LexicalScopeServicePort;
+
+    /// Clone a lightweight handle to the engine-supplied lexical scope resolver.
+    fn lexical_scopes(&self) -> Self::Scopes;
+
+    /// Engine-supplied flat-tree invariant validator for flat preorder parser adapters.
+    type FlatTreeValidator: FlatTreeValidatorServicePort;
+
+    /// Clone a lightweight handle to the engine-supplied flat-tree invariant validator.
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator;
+
     /// Emit unreported per-file telemetry if a file skips or fails before walking.
     fn finish_unreported(&mut self);
 

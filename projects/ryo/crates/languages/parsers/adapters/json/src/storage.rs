@@ -65,27 +65,37 @@ impl Storage {
         self.arena.reset_storage();
     }
 
-    /// Parse strict RFC 8259 JSON into `self` and lend a validated flat preorder tree.
+    /// Parse strict RFC 8259 JSON into this reusable storage and return the flat preorder tree.
     ///
     /// # Errors
-    /// Returns [`ParseError`] when `source` violates RFC 8259 JSON syntax or 32-bit bounds.
-    #[inline]
+    /// Returns [`ParseError`] if strict RFC 8259 parsing or structural validation fails.
     pub fn parse_strict<'a>(
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, NodeKind, Field, ()>, ParseError> {
-        self.arena.parse_strict(source)
+        self.arena.parse_strict_into(source)?;
+        if let Err(err) = self.arena.builder.validate_finished() {
+            self.reset_storage();
+            return Err(err);
+        }
+        let tree = self.arena.builder.finish()?;
+        Ok(ParsedTree { tree, extra: () })
     }
 
-    /// Parse JSON with comments and trailing commas (JSONC) into `self` and lend a validated flat preorder tree.
+    /// Parse JSONC into this reusable storage and return the flat preorder tree.
     ///
     /// # Errors
-    /// Returns [`ParseError`] when `source` violates JSONC syntax or 32-bit bounds.
-    #[inline]
+    /// Returns [`ParseError`] if JSONC parsing or structural validation fails.
     pub fn parse_jsonc<'a>(
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, NodeKind, Field, ()>, ParseError> {
-        self.arena.parse_jsonc(source)
+        self.arena.parse_jsonc_into(source)?;
+        if let Err(err) = self.arena.builder.validate_finished() {
+            self.reset_storage();
+            return Err(err);
+        }
+        let tree = self.arena.builder.finish()?;
+        Ok(ParsedTree { tree, extra: () })
     }
 }

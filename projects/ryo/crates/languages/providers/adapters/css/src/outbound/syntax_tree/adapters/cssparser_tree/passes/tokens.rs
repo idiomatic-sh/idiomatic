@@ -13,6 +13,7 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as Lexeme;
 use cssparser::{Parser, Token};
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK,
     KindMask, NodeOperator, SyntaxToken, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
@@ -514,7 +515,7 @@ pub(in super::super) fn collect_tokens(
 ) -> LazyCssTokens {
     let mut collector = TokenCollector {
         tokens: Vec::with_capacity(nodes.len().saturating_mul(2_usize)),
-        token_kinds: KindMask::EMPTY,
+        token_kinds: EMPTY_KIND_MASK,
         open_blocks: Vec::with_capacity(8_usize),
         source,
         bom,

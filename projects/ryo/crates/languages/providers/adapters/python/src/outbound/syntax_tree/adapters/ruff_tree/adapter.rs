@@ -31,6 +31,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    MaskAvailability,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge, SiblingEdges,
     SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
@@ -319,7 +320,7 @@ impl<I: Instruments> LexicalFileServicePort for RuffLexicalReader<'_, I> {
         let masks = self
             .token_kinds
             .get_or_init(|| reader_dispatch::build_lexical_masks(self.source, self.tokens));
-        TokenKindMasks::supported(masks.present, masks.adjacent)
+        TokenKindMasks { availability: MaskAvailability::Supported, present: masks.present, adjacent: masks.adjacent }
     }
     fn has_token_kind(&self, kind: KindBits) -> Flag {
         self.token_kinds
@@ -623,7 +624,7 @@ impl<'ast, I: Instruments> SyntaxTreeServicePort for RuffTreeReader<'ast, I> {
     #[inline]
     fn token_kind_masks(&self) -> TokenKindMasks {
         let masks = self.masks();
-        TokenKindMasks::supported(masks.present, masks.adjacent)
+        TokenKindMasks { availability: MaskAvailability::Supported, present: masks.present, adjacent: masks.adjacent }
     }
     fn has_token_kind(&self, kind: KindBits) -> Flag {
         self.masks().present[kind]

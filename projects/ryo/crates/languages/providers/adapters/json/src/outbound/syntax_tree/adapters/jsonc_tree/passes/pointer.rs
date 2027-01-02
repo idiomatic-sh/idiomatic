@@ -64,7 +64,7 @@ impl ParentTable {
                 parent,
                 child_index,
             });
-            let end_idx = JsonNode(u32::from(flat.subtree_end()));
+            let end_idx = JsonNode(u32::from(flat.subtree_end));
             if end_idx.0 > idx.0.saturating_add(1_u32) {
                 stack.push(OpenParent {
                     node_idx: idx,
@@ -192,7 +192,7 @@ impl PointerScratch {
             let Some(&parent_flat) = nodes.get(schemas::u32_to_usize(parent.0)) else {
                 return PointerLookup::Absent;
             };
-            match parent_flat.kind() {
+            match parent_flat.kind {
                 NodeKind::JsonText => break,
                 NodeKind::Member => {}
                 NodeKind::Object => {
@@ -225,7 +225,7 @@ impl PointerScratch {
                         continue;
                     };
                     let inner = facts::string_inner_slice(key_flat, source);
-                    match key_flat.kind().escape_state() {
+                    match key_flat.kind.escape_state() {
                         EscapeState::Plain => {
                             Self::push_rfc6901_segment(&mut self.output, inner);
                         }

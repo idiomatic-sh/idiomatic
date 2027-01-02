@@ -9,7 +9,6 @@ use crate::settings::{Settings, Version};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
@@ -24,6 +23,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
 use std::fs;
 use std::path::Path;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 struct FactAuditConsumer {
     token_fact_checks: Vec<(SyntaxProperty, Result<SyntaxValue, WalkError>)>,
@@ -39,6 +40,15 @@ impl<'a, T> From<(&'a mut FactAuditConsumer, &'a T)> for FactAuditWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for FactAuditConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -98,7 +108,6 @@ fn parse_with_version(
         Settings::new(version),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
     let mut consumer = FactAuditConsumer {
@@ -132,7 +141,6 @@ fn run_np26_and_np27() -> Result<&'static str, WalkError> {
             Settings::new(ver),
             QuietKit,
             node_factory::new(QuietKit),
-            lexical_scope_factory::new,
         );
         let id = adapter.provider_identity();
         assert_eq!(id.0, expected_id);
@@ -176,7 +184,6 @@ fn run_f10_capabilities() -> Result<&'static str, WalkError> {
         Settings::latest(),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let caps = adapter.capabilities();
     assert_eq!(

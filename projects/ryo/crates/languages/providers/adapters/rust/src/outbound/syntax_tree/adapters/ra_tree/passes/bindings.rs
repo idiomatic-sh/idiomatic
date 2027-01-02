@@ -273,18 +273,17 @@ pub(in super::super) fn record_binding_node<'ast>(
             let count = i64::from(reads);
             if count == 0_i64 {
                 index.zero_read.push(node);
-                index.summary = index.summary
-                    | SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING
-                    | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
+                index.summary.0 |= SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING.0
+                    | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING.0;
                 if let SyntaxValue::Number(writes) = facts.writes
                     && i64::from(writes) > 0_i64
                 {
                     index.write_without_read.push(node);
-                    index.summary = index.summary | SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
+                    index.summary.0 |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ.0;
                 }
             } else if count == 1_i64 {
                 index.single_read.push(node);
-                index.summary = index.summary | SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING;
+                index.summary.0 |= SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING.0;
             } else {
                 // Two or more reads.
             }
@@ -301,11 +300,11 @@ pub(in super::super) fn record_binding_node<'ast>(
     match facts.state {
         SyntaxValue::BindingState(BindingState::Unbound) => {
             index.unbound.push(node);
-            index.summary = index.summary | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME;
+            index.summary.0 |= SEMANTIC_SUMMARY_HAS_UNBOUND_NAME.0;
         }
         SyntaxValue::BindingState(BindingState::AlternativeDeclarations) => {
             index.alt_decl.push(node);
-            index.summary = index.summary | SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING;
+            index.summary.0 |= SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING.0;
         }
         SyntaxValue::Absent
         | SyntaxValue::Text(_)
@@ -319,7 +318,7 @@ pub(in super::super) fn record_binding_node<'ast>(
     }
     if facts.is_shadowed == Flag::Raised {
         index.shadowed.push(node);
-        index.summary = index.summary | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
+        index.summary.0 |= SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0;
     }
 }
 

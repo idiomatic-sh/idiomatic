@@ -88,7 +88,7 @@ pub(in super::super) fn operator_of(
         return NodeOperator::Absent;
     };
     if !matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::BinaryOperator | NodeKind::UnaryOperator | NodeKind::Dot | NodeKind::StabClause
     ) {
         return NodeOperator::Absent;
@@ -97,24 +97,24 @@ pub(in super::super) fn operator_of(
         return NodeOperator::Absent;
     };
     let kind_bits = schemas::token_kind_bits(op_tok);
-    let mut cursor = BytePos(u32::from(flat.start()));
-    let flat_end = BytePos(u32::from(flat.end()));
-    let subtree_end = u32::from(flat.subtree_end());
+    let mut cursor = BytePos(u32::from(flat.start));
+    let flat_end = BytePos(u32::from(flat.end));
+    let subtree_end = u32::from(flat.subtree_end);
     let mut child = node.0.saturating_add(1_u32);
     let mut found = OpSpan::Absent;
     while child < subtree_end {
         let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
             break;
         };
-        let cstart = BytePos(u32::from(cflat.start()));
+        let cstart = BytePos(u32::from(cflat.start));
         if cstart > cursor
             && let OpSpan::Found(span) = find_op_in_gap(tokens, cursor, cstart, op_tok, source)
         {
             found = OpSpan::Found(span);
             break;
         }
-        cursor = BytePos(cursor.0.max(u32::from(cflat.end())));
-        child = u32::from(cflat.subtree_end());
+        cursor = BytePos(cursor.0.max(u32::from(cflat.end)));
+        child = u32::from(cflat.subtree_end);
     }
     if matches!(found, OpSpan::Absent) && flat_end > cursor {
         found = find_op_in_gap(tokens, cursor, flat_end, op_tok, source);
@@ -367,7 +367,7 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
     let Some(&flat) = query.nodes.get(schemas::u32_to_usize(query.node.0)) else {
         return;
     };
-    let node_kind = flat.kind();
+    let node_kind = flat.kind;
     if schemas::flat_is_leaf(node_kind) == Flag::Raised {
         if let Lookup::Present(tok) = ryo_parser_elixir::leaf_token_for_node(node_kind) {
             let kind = schemas::token_kind_bits(tok);
@@ -388,12 +388,12 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
     }
 
     let flat_start = BytePos(if node_kind == NodeKind::Source {
-        u32::from(flat.start()).max(query.bom_len.0)
+        u32::from(flat.start).max(query.bom_len.0)
     } else {
-        u32::from(flat.start())
+        u32::from(flat.start)
     });
-    let flat_end = BytePos(u32::from(flat.end()));
-    let subtree_end = u32::from(flat.subtree_end());
+    let flat_end = BytePos(u32::from(flat.end));
+    let subtree_end = u32::from(flat.subtree_end);
     let tok_start = TokenCursor(
         query
             .tokens
@@ -430,12 +430,12 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
         let Some(&cflat) = query.nodes.get(schemas::u32_to_usize(child)) else {
             break;
         };
-        let cstart = BytePos(u32::from(cflat.start()));
+        let cstart = BytePos(u32::from(cflat.start));
         if cstart > cursor {
             emitter.emit_gap(cursor, cstart);
         }
-        cursor = BytePos(cursor.0.max(u32::from(cflat.end())));
-        child = u32::from(cflat.subtree_end());
+        cursor = BytePos(cursor.0.max(u32::from(cflat.end)));
+        child = u32::from(cflat.subtree_end);
     }
     if flat_end > cursor {
         emitter.emit_gap(cursor, flat_end);

@@ -10,7 +10,7 @@ use crate::direct_match::concepts::vm_ir::schema::{BitWord, TRIE_EMPTY, TrieId};
 use crate::direct_match::concepts::vm_trie::schema::{KindLut, TrieNode};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, FieldChild, KindMask};
 use ryo_language::{Count, Flag};
 
 impl<Owner, T> DecisionDagSessionService<'_, Owner, T>
@@ -192,7 +192,7 @@ where
                     cur_gen,
                     cur_non_cap_gen,
                 };
-                let mut seen_leaf_kinds = KindMask::EMPTY;
+                let mut seen_leaf_kinds = EMPTY_KIND_MASK;
                 for idx in (range.base.0..range.end.0).rev() {
                     if let Some(&child) = self.field_buf.0.get(idx) {
                         self.push_multi_field_child(&mctx, &mut seen_leaf_kinds, child);

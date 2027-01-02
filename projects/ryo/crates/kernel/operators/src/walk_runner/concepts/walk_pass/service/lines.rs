@@ -28,7 +28,7 @@ use crate::direct_match::concepts::vm_ir::schema::{ClauseId, KindFlagBits, Sourc
 use crate::direct_match::schema::{CompiledClause, DirectProgram, RuleOrdinal};
 use crate::walk_runner::types::ActiveDispatch;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, TokenSignificance};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, SyntaxToken, TokenSignificance};
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
@@ -194,7 +194,7 @@ pub(super) fn build_spatial_mask(
     program: &DirectProgram,
     active_lines: &[ClauseId],
 ) -> SpatialMask {
-    let mut mask = KindMask::EMPTY;
+    let mut mask = EMPTY_KIND_MASK;
     let mut active = Flag::Lowered;
     let set_count = program.body.spatial_sets.len();
     if set_count == 0 {

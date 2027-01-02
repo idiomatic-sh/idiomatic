@@ -21,7 +21,9 @@ use rustc_hash::FxHashMap;
 use ryo_language::author::types::{ByteSlice, ValidatedSource};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeFacts, SiblingEdges};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK, KindMask, NodeFacts, SiblingEdges,
+};
 use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
     MultiValuedFields, ProviderCapabilities, RawNameNormalization, StringDecodedSource,
@@ -681,7 +683,7 @@ pub(in super::super) fn check_delimiter_nesting(
 
 /// Lazily collect the exact lexical token-kind bitset over a borrowed Rowan green tree.
 pub(in super::super) fn collect_token_kinds(root: GreenView<'_>) -> KindMask {
-    let mut kinds = KindMask::EMPTY;
+    let mut kinds = EMPTY_KIND_MASK;
     let mut stack = vec![schemas::green_children(root)];
     while let Some(iter) = stack.last_mut() {
         let Some(child) = iter.next() else {

@@ -1,4 +1,4 @@
-//! Typed contract violations reported by [`super::interface::VerificationServicePort`].
+//! Typed contract violations reported by the shared parser contract checker.
 
 use crate::tree::errors::{InvariantError, ParseError};
 use crate::tree::schema::NodeIndex;

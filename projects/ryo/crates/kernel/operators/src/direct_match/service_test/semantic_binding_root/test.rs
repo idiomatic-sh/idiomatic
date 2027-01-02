@@ -6,7 +6,9 @@ use super::super::super::concepts::compiler;
 use super::super::super::concepts::compiler::interface::CompilerServicePort as _;
 use super::super::harness::fixtures::{self as harness, QuietKit};
 use super::fixtures::{self, SemProvider};
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_EMPTY;
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    SEMANTIC_SUMMARY_EMPTY, SemanticSummaryMask,
+};
 use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
 use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_UNBOUND_NAME;
 use ryo_language::walk::concepts::syntax_tree::schema::{BindingNodeFilter, FileSemanticSummary};
@@ -242,9 +244,11 @@ fn tier2b_empty_summary_and_binding_root_only_pack_skip_preorder_walk() {
 
     // 2. Partial summary with ONLY HAS_UNBOUND_NAME + HAS_SHADOWED_BINDING => ZERO preorder walk,
     //    and binding_nodes is called ONCE for Unbound and ONCE for Shadowed ONLY!
-    let partial_mask = SEMANTIC_SUMMARY_EMPTY
-        | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME
-        | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
+    let partial_mask = SemanticSummaryMask(
+        SEMANTIC_SUMMARY_EMPTY.0
+            | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME.0
+            | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0,
+    );
     let prov_partial = SemProvider::new(
         nodes,
         FileSemanticSummary::Supported(partial_mask),

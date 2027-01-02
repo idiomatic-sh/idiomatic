@@ -31,7 +31,7 @@ use crate::direct_match::schema::{
     CompiledClause, CompiledCondition, CompiledOrGroup, RuleOrdinal,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, EMPTY_KIND_MASK};
 use ryo_language::{Flag, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, MatchClause, MatchExtent, MatchProperty, MatchValue,
@@ -434,9 +434,9 @@ fn collect_all_required_kinds(
     node_kinds: KindMask,
 ) -> RequiredKindCollector {
     let mut req_kinds = RequiredKindCollector {
-        node_mask: KindMask::EMPTY,
+        node_mask: EMPTY_KIND_MASK,
         node_mask_any: Flag::Lowered,
-        token_mask: KindMask::EMPTY,
+        token_mask: EMPTY_KIND_MASK,
         token_mask_any: Flag::Lowered,
         nodes: Vec::new(),
         tokens: Vec::new(),

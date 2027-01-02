@@ -23,6 +23,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Consumer that checks root kind, node visits, comments, and pure language facts.
 struct InspectConsumer {
@@ -112,6 +114,15 @@ where
 }
 
 impl TreeConsumerServicePort for InspectConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -182,7 +193,10 @@ where
 fn factory_constructs_cloneable_provider_and_parses_script() -> Result<(), WalkError> {
     let sample = b"#!/usr/bin/env bash\n# greeting comment\nfoo=42\ngreet() {\n  local name=\"$1\"\n  echo \"$name\" \"$foo\"\n}\ngreet world\n";
     for settings in [Settings::latest(), Settings::new(Version::Bash4)] {
-        let provider = crate::factory::new(QuietKit, settings);
+        let provider = crate::factory::new(
+            QuietKit,
+            settings,
+        );
         let cloned = provider.clone();
         let grammar = cloned.grammar();
         assert_eq!(
@@ -247,7 +261,10 @@ fn factory_constructs_cloneable_provider_and_parses_script() -> Result<(), WalkE
 
 /// Verify malformed Bash syntax is rejected cleanly.
 fn syntax_error_is_rejected() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -271,7 +288,10 @@ fn syntax_error_is_rejected() -> Result<(), WalkError> {
 
 /// Verify consumer errors propagate cleanly out of `open_tree`.
 fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -332,7 +352,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn check_provider_invariants_case() -> Result<Value, Failure> {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     provider_contract::check_provider_invariants(
         &provider,
         ProviderContractSpec {

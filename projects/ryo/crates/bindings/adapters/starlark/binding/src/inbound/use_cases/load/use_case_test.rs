@@ -8,7 +8,7 @@ use crate::outbound::vm::fixtures::fake::VmFake;
 use instrumentation::Off;
 
 fn subject(request: PackRequest) -> Result<PackReport, LoadError> {
-    let validator = ryo_bindings::factory::new(Off);
+    let validator = crate::domain::validation::factory::new(Off);
     let schedule = crate::domain::schedule::factory::new(Off);
     let dsl = crate::domain::dsl::factory::new(Off);
     let eval = crate::application::eval::factory::new(schedule, dsl, VmFake, Off);

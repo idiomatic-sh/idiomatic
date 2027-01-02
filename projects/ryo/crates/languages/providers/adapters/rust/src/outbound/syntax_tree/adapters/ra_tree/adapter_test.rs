@@ -2,6 +2,7 @@
 
 use super::factory;
 use crate::cases::{self, Case, CaseName, Expect, Word};
+use crate::domain::connection::factory as connection_factory;
 use crate::domain::fields::factory as fields_factory;
 use crate::domain::fields::interface::FieldsServicePort as _;
 use crate::domain::labels::factory as labels_factory;
@@ -15,7 +16,6 @@ use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     ExpressionKey, FloatPrecision, LiteralKey, SyntaxItemKey, SyntaxValue,
 };
@@ -36,6 +36,8 @@ use ryo_language::{
     SyntaxProperty,
 };
 use std::sync::{Arc, Mutex};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Build a production `ra_tree` adapter with real Rust field roles and supplied instruments.
 fn make_adapter<I>(kit: I) -> impl SyntaxTreeOutboundPort
@@ -44,13 +46,8 @@ where
 {
     let labels = labels_factory::new(kit.clone());
     let fields = fields_factory::new(kit.clone(), labels);
-    let connection = ryo_language::factory::new(kit.clone());
-    factory::new(
-        kit,
-        fields,
-        connection,
-        |scope_kit: I, root_span: ByteSpan| lexical_scope_factory::new(scope_kit, root_span),
-    )
+    let connection = connection_factory::new(kit.clone());
+    factory::new(kit, fields, connection)
 }
 
 /// Recording instruments capturing point names visited during a file walk.
@@ -94,6 +91,15 @@ impl<F> TreeConsumerServicePort for InspectConsumer<F>
 where
     F: FnMut(InspectSnapshot),
 {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -156,6 +162,15 @@ impl<'a, T> From<(&'a mut FactCollector, &'a T)> for FactWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for FactCollector {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -207,6 +222,15 @@ impl<'a, T> From<(&'a mut DormancyConsumer, &'a T)> for DormancyWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for DormancyConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -254,6 +278,15 @@ impl<'a, T> From<(&'a mut OperatorParityConsumer, &'a T)> for OperatorParityWalk
 }
 
 impl TreeConsumerServicePort for OperatorParityConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {

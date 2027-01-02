@@ -11,7 +11,9 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
-use ryo_language::walk::concepts::syntax_tree::schema::{FieldChild, KindMask, SiblingEdges};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK, FieldChild, KindMask, SiblingEdges,
+};
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use ryo_parser::tree::errors::SiblingPosition;
 use ryo_parser::tree::types::FlatNode;
@@ -130,7 +132,7 @@ pub(super) const fn sibling_edges_of(pos: SiblingPosition) -> SiblingEdges {
 
 /// Materialize the Ryo [`KindMask`] from a [`ParseSummary`]'s 128-bit token mask.
 pub(super) fn build_token_mask(summary: ParseSummary) -> KindMask {
-    let mut mask = KindMask::EMPTY;
+    let mut mask = EMPTY_KIND_MASK;
     if summary.whitespace == WhitespacePresence::Present {
         mask.extend([syntax_types::kind_bits(Kind::Extra(Extra::Whitespace))]);
     }
@@ -195,8 +197,8 @@ pub(super) fn leaf_token(kind: NodeKind) -> LeafToken {
 #[inline]
 pub(super) fn flat_span(flat: FlatNode<NodeKind, ParserField>) -> ByteSpan {
     ByteSpan {
-        start: Offset(u32::from(flat.start())),
-        end: Offset(u32::from(flat.end())),
+        start: Offset(u32::from(flat.start)),
+        end: Offset(u32::from(flat.end)),
     }
 }
 
@@ -214,7 +216,7 @@ pub(super) fn flat_text<'ast>(
 ) -> HsText<'ast> {
     if let Some(slice) = source
         .0
-        .get(u32_to_usize(u32::from(flat.start()))..u32_to_usize(u32::from(flat.end())))
+        .get(u32_to_usize(u32::from(flat.start))..u32_to_usize(u32::from(flat.end)))
     {
         HsText(slice)
     } else {
@@ -237,7 +239,7 @@ pub(super) fn node_text<'ast>(
 pub(super) fn first_child(nodes: &[FlatNode<NodeKind, ParserField>], parent: HsNode) -> NodeSlot {
     let pflat = require_node(nodes, parent);
     let child_idx = parent.0.saturating_add(1_u32);
-    if child_idx < u32::from(pflat.subtree_end()) {
+    if child_idx < u32::from(pflat.subtree_end) {
         NodeSlot::Present(HsNode(child_idx))
     } else {
         NodeSlot::Absent
@@ -252,16 +254,16 @@ pub(super) fn child_by_field(
     field: ParserField,
 ) -> NodeSlot {
     let pflat = require_node(nodes, parent);
-    let end = u32::from(pflat.subtree_end());
+    let end = u32::from(pflat.subtree_end);
     let mut idx = parent.0.saturating_add(1_u32);
     while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if cflat.field() == field {
+        if cflat.field == field {
             return NodeSlot::Present(HsNode(idx));
         }
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
     NodeSlot::Absent
 }
@@ -274,14 +276,14 @@ pub(super) fn push_children(
     out: &mut Vec<HsNode>,
 ) {
     let pflat = require_node(nodes, parent);
-    let end = u32::from(pflat.subtree_end());
+    let end = u32::from(pflat.subtree_end);
     let mut idx = parent.0.saturating_add(1_u32);
     while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
         out.push(HsNode(idx));
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
 }
 
@@ -294,16 +296,16 @@ pub(super) fn push_field_children(
     out: &mut Vec<HsNode>,
 ) {
     let pflat = require_node(nodes, parent);
-    let end = u32::from(pflat.subtree_end());
+    let end = u32::from(pflat.subtree_end);
     let mut idx = parent.0.saturating_add(1_u32);
     while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if flat_field_code(cflat.field()) == field {
+        if flat_field_code(cflat.field) == field {
             out.push(HsNode(idx));
         }
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
 }
 
@@ -315,20 +317,20 @@ pub(super) fn find_field_child(
     field: FieldCode,
 ) -> FieldChild<HsNode> {
     let pflat = require_node(nodes, parent);
-    let end = u32::from(pflat.subtree_end());
+    let end = u32::from(pflat.subtree_end);
     let mut found = SingleMatch::Absent;
     let mut idx = parent.0.saturating_add(1_u32);
     while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if flat_field_code(cflat.field()) == field {
+        if flat_field_code(cflat.field) == field {
             match found {
                 SingleMatch::Absent => found = SingleMatch::Single(HsNode(idx)),
                 SingleMatch::Single(_) => return FieldChild::Multiple,
             }
         }
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
     match found {
         SingleMatch::Absent => FieldChild::Absent,

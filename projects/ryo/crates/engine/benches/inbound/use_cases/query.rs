@@ -24,6 +24,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
@@ -167,7 +168,7 @@ impl SyntaxTreeServicePort for ReplayTree {
         AbsentNodeMask::Unsupported
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
@@ -570,6 +571,8 @@ impl<P: SyntaxTreeProviderServicePort + Send + Sync + 'static, I: Instruments + 
             matcher::factory::new(i.clone()),
             decision_dag::factory::new(i.clone()),
             eval(),
+            ryo_operators::lexical_scope::factory::new(i.clone()),
+            ryo_operators::flat_tree_validator::factory::new(i.clone()),
             i.clone(),
         );
         Ok(ryo_operators::factory::new(self.0, runner, i.clone()))

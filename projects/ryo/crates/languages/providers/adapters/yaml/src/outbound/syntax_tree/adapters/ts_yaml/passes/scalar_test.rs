@@ -22,6 +22,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, FieldCode, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 use ryo_parser::tree::types::ParserSource;
 
 fn open_with_storage<P, C>(
@@ -43,26 +45,24 @@ where
 fn single_line_plain_scalar_borrows_without_allocating() {
     let yaml = "key: hello\n";
     let mut storage = schemas::new_storage();
-    {
-        let _parsed = storage
-            .parser
-            .parse(ParserSource::from(yaml))
-            .expect("parse yaml");
-    }
+    let _parsed = storage
+        .parser
+        .parse(ParserSource::from(yaml))
+        .expect("parse yaml");
     let parsed = storage.parser.view();
     let pos = u32::try_from(yaml.find("hello").expect("hello offset")).expect("u32");
     let end = pos + u32::try_from("hello".len()).expect("u32");
     let idx = parsed
         .tree
-        .as_slice()
+        .nodes
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, flat)| u32::from(flat.start()) == pos && u32::from(flat.end()) == end)
+        .find(|(_, flat)| u32::from(flat.start) == pos && u32::from(flat.end) == end)
         .map(|(i, _)| u32::try_from(i).expect("u32"))
         .expect("plain scalar node");
     let decoded = scalar::decode_scalar(
-        parsed.tree.as_slice(),
+        parsed.tree.nodes,
         NodeFlagBits(parsed.node_flag_bits),
         parsed.block_scalars,
         YamlNode(idx),
@@ -89,6 +89,15 @@ impl<'a, T> From<(&'a mut PlainConsumer, &'a T)> for PlainWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for PlainConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         let ByteSpan { .. } = span;
@@ -205,6 +214,15 @@ impl<'a, T> From<(&'a mut ReentrantConsumer, &'a T)> for ReentrantWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for ReentrantConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         let ByteSpan { .. } = span;

@@ -72,9 +72,8 @@ spec = "idiomatic.ryo.language/language-crate"
 include = ["crates/languages/providers/adapters/{lang}"]
 
 [[specs]]
-spec = "idiomatic.arch/domain-crate"
+spec = "idiomatic.arch/interface-crate"
 include = ["crates/languages/parsers/interface"]
-params = { surface = "contract" }
 
 [[specs]]
 spec = "idiomatic.ryo.parser/parser-adapter"
@@ -86,9 +85,8 @@ include = ["crates/sdk"]
 params = { library = "ryo" }
 
 [[specs]]
-spec = "idiomatic.arch/domain-crate"
+spec = "idiomatic.arch/interface-crate"
 include = ["crates/bindings/interface"]
-params = { surface = "contract" }
 
 [[specs]]
 spec = "idiomatic.arch/nu-hex"

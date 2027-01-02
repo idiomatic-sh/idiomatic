@@ -28,6 +28,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
@@ -156,7 +157,7 @@ impl SyntaxTreeServicePort for UnitTree {
         AbsentNodeMask::Unsupported
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
@@ -420,8 +421,10 @@ fn open_unit_dm<P: SyntaxTreeProviderServicePort + Send + Sync>(
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval(),
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     ryo_operators::factory::new(provider, runner, Off)
 }
 
@@ -1419,7 +1422,7 @@ impl SyntaxTreeServicePort for ManyItemsTree {
         AbsentNodeMask::Unsupported
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
@@ -1764,7 +1767,7 @@ impl LexicalFileServicePort for MatrixLexicalView {
         Err(WalkError::Unsupported)
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     fn has_token_kind(&self, _: KindBits) -> Flag {
         Flag::Lowered

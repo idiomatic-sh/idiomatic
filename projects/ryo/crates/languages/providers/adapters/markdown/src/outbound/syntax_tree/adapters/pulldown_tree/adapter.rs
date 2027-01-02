@@ -20,6 +20,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    MaskAvailability,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
     ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
@@ -668,7 +669,7 @@ impl<I: Instruments> SyntaxTreeServicePort for MdTreeService<'_, I> {
     #[inline]
     fn token_kind_masks(&self) -> TokenKindMasks {
         let present = self.lazy_tokens().token_kinds;
-        TokenKindMasks::supported(present, present)
+        TokenKindMasks { availability: MaskAvailability::Supported, present: present, adjacent: present }
     }
 
     #[inline]

@@ -14,7 +14,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk as NoopLex;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeList, NodeLookup, SemanticEdge, SyntaxFactBytesView, SyntaxTokenList,
+    EMPTY_KIND_MASK, NodeList, NodeLookup, SemanticEdge, SyntaxFactBytesView, SyntaxTokenList,
     TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
@@ -23,6 +23,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 fn open_tree<P, C>(
     adapter: &P,
@@ -65,6 +67,15 @@ impl<'a, T> From<(&'a mut DiffFactsConsumer, &'a T)> for DiffFactsWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for DiffFactsConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -253,6 +264,15 @@ impl<'a, 's, T> From<(&'a mut LocateAndTokensConsumer<'s>, &'a T)>
 }
 
 impl<'s> TreeConsumerServicePort for LocateAndTokensConsumer<'s> {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -317,7 +337,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for LocateAndTokensWalk<'_, '
             }
         }
         let name_tok = syntax_types::kind_bits(Kind::Token(Token::Name));
-        let mut mask = KindMask::EMPTY;
+        let mut mask = EMPTY_KIND_MASK;
         mask.extend([name_tok]);
         let mut span_toks = SyntaxTokenList(Vec::new());
         self.1.span_tokens(
@@ -336,7 +356,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for LocateAndTokensWalk<'_, '
         // Verify CSR mask queries are identical regardless of query history (single vs multi-kind).
         let num_tok = syntax_types::kind_bits(Kind::Token(Token::Number));
         let str_tok = syntax_types::kind_bits(Kind::Token(Token::String));
-        let mut multi_mask = KindMask::EMPTY;
+        let mut multi_mask = EMPTY_KIND_MASK;
         multi_mask.extend([name_tok, num_tok, str_tok]);
         let mut multi_a = SyntaxTokenList(Vec::new());
         let mut multi_b = SyntaxTokenList(Vec::new());

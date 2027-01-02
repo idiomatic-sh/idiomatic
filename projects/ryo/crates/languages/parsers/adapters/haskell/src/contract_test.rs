@@ -5,12 +5,14 @@ use crate::{
     CommentKind, Field, LexFlag, LexFlags, LexKind, MAX_RETAINED_CAPACITY, Mask, NodeKind,
     ParseSummary, Storage, Token, TokenMaskBits, VisualCol, WhitespacePresence,
 };
-use instrumentation::Off;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
 use ryo_parser::parser::interface::{ParserServicePort, ParserSessionServicePort};
+use ryo_parser::parser::interface_test;
+use ryo_parser::parser::types::SessionContext;
 use ryo_parser::tree::errors::ParseError;
 use ryo_parser::tree::schema::SourceOffset;
-use ryo_parser::tree::types::{BufferCapacity, FlatNode, ParsedTree, ParserSource};
-use ryo_parser::verification::interface::VerificationServicePort as _;
+use ryo_parser::tree::types::{BufferCapacity, FlatNode, ParsedTree, ParserSource, SourceSpan};
 use ryo_parser::verification::schema::{
     DEEP_NESTING_DEPTH, SHALLOW_NESTING_DEPTH, STACK_PROBE_BYTES,
 };
@@ -19,11 +21,19 @@ use std::thread::Builder as ThreadBuilder;
 
 struct HaskellTestParser;
 
-struct HaskellTestSession<'a>(&'a mut Storage);
+struct HaskellTestSession<'a, V> {
+    storage: &'a mut Storage,
+    validator: &'a V,
+}
 
-impl<'a> From<(&'a HaskellTestParser, &'a mut Storage)> for HaskellTestSession<'a> {
-    fn from((_parser, storage): (&'a HaskellTestParser, &'a mut Storage)) -> Self {
-        Self(storage)
+impl<'a, V> From<(&'a HaskellTestParser, SessionContext<'a, Storage, V>)>
+    for HaskellTestSession<'a, V>
+{
+    fn from((_parser, context): (&'a HaskellTestParser, SessionContext<'a, Storage, V>)) -> Self {
+        Self {
+            storage: context.storage,
+            validator: context.validator,
+        }
     }
 }
 
@@ -32,28 +42,71 @@ impl ParserServicePort for HaskellTestParser {
     type Field = Field;
     type Storage = Storage;
     type Extra = ParseSummary;
-    type Session<'a> = HaskellTestSession<'a>;
+    type Session<'a, V: FlatTreeValidatorServicePort + 'a> = HaskellTestSession<'a, V>;
 
     fn storage(&self) -> Self::Storage {
         Storage::empty()
     }
 }
 
-impl ParserSessionServicePort<NodeKind, Field, ParseSummary> for HaskellTestSession<'_> {
+impl<V: FlatTreeValidatorServicePort> ParserSessionServicePort<NodeKind, Field, ParseSummary>
+    for HaskellTestSession<'_, V>
+{
     fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
-        self.0.parse(source)
+        let parsed = self.storage.parse(source)?;
+        if let Err(inv) = self.validator.validate_flat_tree(parsed.tree, source) {
+            self.storage.reset_storage();
+            return Err(ParseError::InvalidTree(inv));
+        }
+        let extra = parsed.extra;
+        if let Err(inv) = self.validator.validate_monotonic_spans(
+            source,
+            self.storage.comment_spans().iter().map(|comment| SourceSpan {
+                start: comment.start,
+                end: comment.end,
+            }),
+        ) {
+            self.storage.reset_storage();
+            return Err(ParseError::InvalidTree(inv));
+        }
+        let tree = self.storage.tree()?;
+        Ok(ParsedTree { tree, extra })
     }
 
     fn retained_capacity(&self) -> BufferCapacity {
-        self.0.retained_capacity()
+        self.storage.retained_capacity()
     }
 
     fn reset_storage(&mut self) {
-        self.0.reset_storage();
+        self.storage.reset_storage();
     }
+}
+
+fn parse_validated<'a>(
+    storage: &'a mut Storage,
+    source: ParserSource<'a>,
+) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
+    let parsed = storage.parse(source)?;
+    if let Err(inv) = ReferenceFlatTreeValidator.validate_flat_tree(parsed.tree, source) {
+        storage.reset_storage();
+        return Err(ParseError::InvalidTree(inv));
+    }
+    let extra = parsed.extra;
+    if let Err(inv) = ReferenceFlatTreeValidator.validate_monotonic_spans(
+        source,
+        storage.comment_spans().iter().map(|comment| SourceSpan {
+            start: comment.start,
+            end: comment.end,
+        }),
+    ) {
+        storage.reset_storage();
+        return Err(ParseError::InvalidTree(inv));
+    }
+    let tree = storage.tree()?;
+    Ok(ParsedTree { tree, extra })
 }
 
 /// Whether a generated deep-nesting probe closes its delimiters cleanly.
@@ -279,11 +332,12 @@ fn run_contract_with_nesting(
         small_valid_sample: ParserSource::from("module Small where\nx = 1\n"),
         max_retained_capacity: BufferCapacity::from(MAX_RETAINED_CAPACITY),
     };
-    let service = ryo_parser::factory::new(Off, HaskellTestParser);
     let outcome = std::thread::scope(|scope| {
         ThreadBuilder::new()
             .stack_size(STACK_PROBE_BYTES)
-            .spawn_scoped(scope, || service.check_parser_invariants(&samples))
+            .spawn_scoped(scope, || {
+                interface_test::check_parser_invariants(&HaskellTestParser, &samples)
+            })
             .expect("spawn 128 KiB stack probe")
             .join()
             .expect("128 KiB stack probe must not panic")
@@ -405,7 +459,7 @@ fn string_gaps_comments_bom_and_unicode_diagnostics_are_handled_cleanly() {
     );
 
     let bad = "module M where\ns = \"unterminated \u{03bb}";
-    match storage.parse(ParserSource::from(bad)) {
+    match parse_validated(&mut storage, ParserSource::from(bad)) {
         Err(ParseError::Syntax { start, end, .. }) => {
             let start_off = usize::try_from(start).unwrap_or(usize::MAX);
             let end_off = usize::try_from(end).unwrap_or(usize::MAX);

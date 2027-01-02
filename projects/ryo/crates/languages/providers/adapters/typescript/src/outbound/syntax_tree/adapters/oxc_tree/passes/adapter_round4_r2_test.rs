@@ -23,6 +23,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
 use std::fmt::Write as _;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
@@ -47,6 +49,15 @@ impl<'a, T> From<(&'a mut RejectProbe, &'a T)> for RejectProbeWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for RejectProbe {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         self.spans.push(span);
@@ -77,6 +88,15 @@ macro_rules! impl_tree_consumer {
             }
         }
         impl TreeConsumerServicePort for $consumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
             fn finish_unreported(&mut self) {}
             fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
             type Walk<'a, T: SyntaxTreeServicePort + 'a>

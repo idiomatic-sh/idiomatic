@@ -43,16 +43,10 @@ pub(super) const fn u32_to_offset(byte_pos: u32, bom: Offset) -> Offset {
 /// Convert a `u32` node index or byte offset into `usize`.
 #[inline]
 pub(super) fn u32_to_usize(value: u32) -> usize {
-    match SourceOffset::from(value).to_byte_offset() {
-        Ok(wide) => usize::from(wide),
-        Err(error) => {
-            debug_assert_eq!(
-                error,
-                ParseError::EmptyTree,
-                "u32 offset exceeded usize::MAX"
-            );
-            usize::MAX
-        }
+    if let Ok(wide) = usize::try_from(value) {
+        wide
+    } else {
+        usize::MAX
     }
 }
 
@@ -187,15 +181,15 @@ pub(super) fn flat_node_span(
     bom: Offset,
     source_len: Offset,
 ) -> ByteSpan {
-    if matches!(flat.kind(), NodeKind::JsonText) {
+    if matches!(flat.kind, NodeKind::JsonText) {
         return ByteSpan {
             start: Offset(0_u32),
             end: source_len,
         };
     }
     ByteSpan {
-        start: u32_to_offset(u32::from(flat.start()), bom),
-        end: u32_to_offset(u32::from(flat.end()), bom),
+        start: u32_to_offset(u32::from(flat.start), bom),
+        end: u32_to_offset(u32::from(flat.end), bom),
     }
 }
 

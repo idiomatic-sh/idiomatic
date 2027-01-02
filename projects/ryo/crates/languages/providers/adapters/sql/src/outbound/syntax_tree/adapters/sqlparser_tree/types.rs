@@ -414,7 +414,7 @@ pub(crate) struct SqlStorage {
 }
 
 /// Inputs bundled to construct a borrowed `SqlTreeService` through `TreeSession`.
-pub(super) struct SqlTreeInput<'a, I, F> {
+pub(super) struct SqlTreeInput<'a, I, B> {
     /// Borrowed flat node records.
     pub nodes: &'a [SqlNodeRecord],
     /// Borrowed sorted lexeme table.
@@ -435,8 +435,8 @@ pub(super) struct SqlTreeInput<'a, I, F> {
     pub absent_nodes: KindMask,
     /// Exclusive worker instrumentation kit.
     pub instruments: &'a I,
-    /// Shared lexical scope service factory.
-    pub scope_factory: &'a F,
+    /// Shared lexical scope service opening per-file sessions.
+    pub scopes: &'a B,
 }
 
 /// Balanced leave action tracked on the preorder traversal stack.

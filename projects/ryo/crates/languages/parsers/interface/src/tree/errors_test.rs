@@ -1,9 +1,9 @@
-//! Unit tests verifying display messages and conversions for `InvariantError` and `ParseError`.
+//! Unit tests verifying display messages, variants, and conversions for `InvariantError` and `ParseError`.
 
 use super::errors::{InvariantError, ParseError, SiblingPosition};
 
 #[test]
-fn invariant_and_parse_errors_format_cleanly() {
+fn invariant_and_parse_errors_format_and_match_every_variant() {
     let invariant_variants = [
         InvariantError::EmptyTree,
         InvariantError::NodeCountOverflow { count: 1_usize },
@@ -64,19 +64,29 @@ fn invariant_and_parse_errors_format_cleanly() {
             actual: SiblingPosition::Only,
         },
     ];
+    let mut invariant_tags = Vec::new();
     for error in invariant_variants {
         assert_ne!(error.to_string(), "");
         assert_eq!(ParseError::from(error), ParseError::InvalidTree(error));
+        let tag = match error {
+            InvariantError::EmptyTree => "empty",
+            InvariantError::NodeCountOverflow { .. } => "node_count_overflow",
+            InvariantError::SourceLengthOverflow { .. } => "source_length_overflow",
+            InvariantError::RootSubtreeMismatch { .. } => "root_subtree_mismatch",
+            InvariantError::RootHasSiblings { .. } => "root_has_siblings",
+            InvariantError::NodeOutOfBounds { .. } => "node_out_of_bounds",
+            InvariantError::InvertedSpan { .. } => "inverted_span",
+            InvariantError::SpanOutOfSourceBounds { .. } => "span_out_of_source_bounds",
+            InvariantError::NonUtf8Boundary { .. } => "non_utf8_boundary",
+            InvariantError::InvalidSubtreeEnd { .. } => "invalid_subtree_end",
+            InvariantError::ChildEscapesParentSubtree { .. } => "child_escapes_parent_subtree",
+            InvariantError::ChildEscapesParentSpan { .. } => "child_escapes_parent_span",
+            InvariantError::NonMonotonicSiblingSpan { .. } => "non_monotonic_sibling_span",
+            InvariantError::InvalidSiblingPosition { .. } => "invalid_sibling_position",
+        };
+        invariant_tags.push(tag);
     }
-
-    assert_eq!(
-        ParseError::from(InvariantError::NodeCountOverflow { count: 1_usize }),
-        ParseError::InvalidTree(InvariantError::NodeCountOverflow { count: 1_usize })
-    );
-    assert_eq!(
-        ParseError::from(InvariantError::SourceLengthOverflow { byte_len: 1_usize }),
-        ParseError::InvalidTree(InvariantError::SourceLengthOverflow { byte_len: 1_usize })
-    );
+    assert_eq!(invariant_tags.len(), invariant_variants.len());
 
     let parse_variants = [
         ParseError::Syntax {
@@ -94,15 +104,19 @@ fn invariant_and_parse_errors_format_cleanly() {
         ParseError::EmptyTree,
         ParseError::InvalidTree(InvariantError::EmptyTree),
     ];
+    let mut parse_tags = Vec::new();
     for error in parse_variants {
         assert_ne!(error.to_string(), "");
+        let tag = match error {
+            ParseError::Syntax { .. } => "syntax",
+            ParseError::SourceTooLarge { .. } => "source_too_large",
+            ParseError::NodeIndexOverflow { .. } => "node_index_overflow",
+            ParseError::UnbalancedBuilderFrame { .. } => "unbalanced_builder_frame",
+            ParseError::UnclosedBuilderFrames { .. } => "unclosed_builder_frames",
+            ParseError::EmptyTree => "empty_tree",
+            ParseError::InvalidTree(_) => "invalid_tree",
+        };
+        parse_tags.push(tag);
     }
-    assert!(matches!(
-        parse_variants[0],
-        ParseError::Syntax {
-            start: 0_u32,
-            end: 1_u32,
-            ..
-        }
-    ));
+    assert_eq!(parse_tags.len(), parse_variants.len());
 }

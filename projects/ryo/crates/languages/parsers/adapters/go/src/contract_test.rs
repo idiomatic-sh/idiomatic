@@ -7,12 +7,14 @@ use crate::{
     CommentSpan, Field, LexFlag, LexKind, MAX_RETAINED_CAPACITY, Mask, NodeKind, Operator,
     ParseSummary, Storage, Token, TokenMaskBits, WhitespacePresence,
 };
-use instrumentation::Off;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
 use ryo_parser::parser::interface::{ParserServicePort, ParserSessionServicePort};
+use ryo_parser::parser::interface_test;
+use ryo_parser::parser::types::SessionContext;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
-use ryo_parser::tree::types::{BufferCapacity, FlatNode, ParsedTree, ParserSource, SiblingLink};
-use ryo_parser::verification::interface::VerificationServicePort as _;
+use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::types::{BufferCapacity, FlatNode, ParsedTree, ParserSource};
 use ryo_parser::verification::schema::{
     DEEP_NESTING_DEPTH, SHALLOW_NESTING_DEPTH, STACK_PROBE_BYTES,
 };
@@ -21,11 +23,17 @@ use std::thread::Builder as ThreadBuilder;
 
 struct GoTestParser;
 
-struct GoTestSession<'a>(&'a mut Storage);
+struct GoTestSession<'a, V> {
+    storage: &'a mut Storage,
+    validator: &'a V,
+}
 
-impl<'a> From<(&'a GoTestParser, &'a mut Storage)> for GoTestSession<'a> {
-    fn from((_parser, storage): (&'a GoTestParser, &'a mut Storage)) -> Self {
-        Self(storage)
+impl<'a, V> From<(&'a GoTestParser, SessionContext<'a, Storage, V>)> for GoTestSession<'a, V> {
+    fn from((_parser, context): (&'a GoTestParser, SessionContext<'a, Storage, V>)) -> Self {
+        Self {
+            storage: context.storage,
+            validator: context.validator,
+        }
     }
 }
 
@@ -34,28 +42,51 @@ impl ParserServicePort for GoTestParser {
     type Field = Field;
     type Storage = Storage;
     type Extra = ParseSummary;
-    type Session<'a> = GoTestSession<'a>;
+    type Session<'a, V: FlatTreeValidatorServicePort + 'a> = GoTestSession<'a, V>;
 
     fn storage(&self) -> Self::Storage {
         Storage::empty()
     }
 }
 
-impl ParserSessionServicePort<NodeKind, Field, ParseSummary> for GoTestSession<'_> {
+impl<V: FlatTreeValidatorServicePort> ParserSessionServicePort<NodeKind, Field, ParseSummary>
+    for GoTestSession<'_, V>
+{
     fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
-        self.0.parse(source)
+        let parsed = self.storage.parse(source)?;
+        if let Err(inv) = self.validator.validate_flat_tree(parsed.tree, source) {
+            self.storage.reset_storage();
+            return Err(ParseError::InvalidTree(inv));
+        }
+        let extra = parsed.extra;
+        let tree = self.storage.tree()?;
+        Ok(ParsedTree { tree, extra })
     }
 
     fn retained_capacity(&self) -> BufferCapacity {
-        self.0.retained_capacity()
+        self.storage.retained_capacity()
     }
 
     fn reset_storage(&mut self) {
-        self.0.reset_storage();
+        self.storage.reset_storage();
     }
+}
+
+fn parse_validated<'a>(
+    storage: &'a mut Storage,
+    source: ParserSource<'a>,
+) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
+    let parsed = storage.parse(source)?;
+    if let Err(inv) = ReferenceFlatTreeValidator.validate_flat_tree(parsed.tree, source) {
+        storage.reset_storage();
+        return Err(ParseError::InvalidTree(inv));
+    }
+    let extra = parsed.extra;
+    let tree = storage.tree()?;
+    Ok(ParsedTree { tree, extra })
 }
 
 fn build_nested_parens(depth: usize, closed: bool) -> String {
@@ -263,11 +294,12 @@ fn run_contract_with_nesting(
         small_valid_sample: ParserSource::from("package small\n"),
         max_retained_capacity: BufferCapacity::from(MAX_RETAINED_CAPACITY),
     };
-    let service = ryo_parser::factory::new(Off, GoTestParser);
     let outcome = std::thread::scope(|scope| {
         ThreadBuilder::new()
             .stack_size(STACK_PROBE_BYTES)
-            .spawn_scoped(scope, || service.check_parser_invariants(&samples))
+            .spawn_scoped(scope, || {
+                interface_test::check_parser_invariants(&GoTestParser, &samples)
+            })
             .expect("spawn 128 KiB stack probe")
             .join()
             .expect("128 KiB stack probe must not panic")
@@ -336,8 +368,7 @@ fn r6_16_delimiter_lookahead_scales_linearly_with_nesting_depth() {
     let measure = |src: &str| -> usize {
         let mut storage = Storage::empty();
         {
-            let _parsed = storage
-                .parse(ParserSource::from(src))
+            let _parsed = parse_validated(&mut storage, ParserSource::from(src))
                 .expect("nested Go source must parse");
         }
         storage.last_lookahead_steps.0
@@ -367,10 +398,9 @@ fn r6_17_enforces_strict_go_source_file_grammar() {
         "package p\nimport \"fmt\"\nimport \"os\"\nvar x = 1\nfunc f() {}\n",
         "package p; import \"fmt\"; var x = 1; func f() {}",
     ] {
-        let parsed = storage
-            .parse(ParserSource::from(valid))
+        let parsed = parse_validated(&mut storage, ParserSource::from(valid))
             .expect("valid Go SourceFile must parse");
-        assert!(usize::from(parsed.tree.node_count()) >= 2_usize);
+        assert!(parsed.tree.nodes.len() >= 2_usize);
     }
 
     for invalid in [
@@ -386,7 +416,7 @@ fn r6_17_enforces_strict_go_source_file_grammar() {
     ] {
         assert!(
             matches!(
-                storage.parse(ParserSource::from(invalid)),
+                parse_validated(&mut storage, ParserSource::from(invalid)),
                 Err(ParseError::Syntax { .. })
             ),
             "expected Syntax error for {invalid:?}"
@@ -399,17 +429,16 @@ fn find_single_field(
     parent_idx: usize,
     field: Field,
 ) -> Option<usize> {
-    let parent = nodes[parent_idx];
-    let mut child = parent.first_child(NodeIndex::try_from(parent_idx).expect("idx"));
+    let end = usize::try_from(u32::from(nodes[parent_idx].subtree_end)).expect("end");
+    let mut pos = parent_idx + 1_usize;
     let mut found = None;
-    while let SiblingLink::Node(idx) = child {
-        let pos = usize::try_from(u32::from(idx)).expect("pos");
+    while pos < end {
         let cnode = nodes[pos];
-        if cnode.field() == field {
+        if cnode.field == field {
             assert!(found.is_none(), "expected unique field {field:?}");
             found = Some(pos);
         }
-        child = cnode.next_sibling();
+        pos = usize::try_from(u32::from(cnode.subtree_end)).expect("next");
     }
     found
 }
@@ -429,14 +458,13 @@ func run(fs []func(), i int, x int) {
 }
 ";
     let mut storage = Storage::empty();
-    let parsed = storage
-        .parse(ParserSource::from(src))
+    let parsed = parse_validated(&mut storage, ParserSource::from(src))
         .expect("indexed and generic calls must parse");
-    let nodes = parsed.tree.as_slice();
+    let nodes = parsed.tree.nodes;
     let calls: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter(|&(_idx, node)| node.kind() == NodeKind::CallExpression)
+        .filter(|&(_idx, node)| node.kind == NodeKind::CallExpression)
         .map(|(idx, _node)| idx)
         .collect();
     assert_eq!(calls.len(), 4_usize);
@@ -447,9 +475,9 @@ func run(fs []func(), i int, x int) {
         None
     );
     let fn_bit_or = find_single_field(nodes, calls[0], Field::Function).expect("fn");
-    assert_eq!(nodes[fn_bit_or].kind(), NodeKind::IndexExpression);
+    assert_eq!(nodes[fn_bit_or].kind, NodeKind::IndexExpression);
     let idx_bit_or = find_single_field(nodes, fn_bit_or, Field::Index).expect("idx");
-    assert_eq!(nodes[idx_bit_or].kind(), NodeKind::BinaryExpression);
+    assert_eq!(nodes[idx_bit_or].kind, NodeKind::BinaryExpression);
 
     // 2. fs[i]() -> CallExpression { function: IndexExpression { operand: fs, index: Identifier(i) } }
     assert_eq!(
@@ -457,15 +485,15 @@ func run(fs []func(), i int, x int) {
         None
     );
     let fn_idx = find_single_field(nodes, calls[1], Field::Function).expect("fn");
-    assert_eq!(nodes[fn_idx].kind(), NodeKind::IndexExpression);
+    assert_eq!(nodes[fn_idx].kind, NodeKind::IndexExpression);
     let idx_i = find_single_field(nodes, fn_idx, Field::Index).expect("idx");
-    assert_eq!(nodes[idx_i].kind(), NodeKind::Identifier);
+    assert_eq!(nodes[idx_i].kind, NodeKind::Identifier);
 
     // 3. f[int, string](x) and 4. g[[]int](nil) -> CallExpression with TypeArguments
     let targs_multi = find_single_field(nodes, calls[2], Field::TypeArguments).expect("targs");
-    assert_eq!(nodes[targs_multi].kind(), NodeKind::TypeArguments);
+    assert_eq!(nodes[targs_multi].kind, NodeKind::TypeArguments);
     let targs_slice = find_single_field(nodes, calls[3], Field::TypeArguments).expect("targs");
-    assert_eq!(nodes[targs_slice].kind(), NodeKind::TypeArguments);
+    assert_eq!(nodes[targs_slice].kind, NodeKind::TypeArguments);
 }
 
 #[test]
@@ -477,10 +505,9 @@ fn r6_19_validates_go_unicode_ident_categories_escapes_and_utf8_error_spans() {
         "package p\nvar s = \"\\377\\ud7ff\\ue000\\U0010FFFF\"\n",
         "package p\nvar r = '\\377'\n",
     ] {
-        let parsed = storage
-            .parse(ParserSource::from(valid))
+        let parsed = parse_validated(&mut storage, ParserSource::from(valid))
             .expect("valid Unicode/escape Go source must parse");
-        assert!(usize::from(parsed.tree.node_count()) > 3_usize);
+        assert!(parsed.tree.nodes.len() > 3_usize);
     }
 
     for invalid in [
@@ -498,7 +525,7 @@ fn r6_19_validates_go_unicode_ident_categories_escapes_and_utf8_error_spans() {
     ] {
         assert!(
             matches!(
-                storage.parse(ParserSource::from(invalid)),
+                parse_validated(&mut storage, ParserSource::from(invalid)),
                 Err(ParseError::Syntax { .. })
             ),
             "expected Syntax error for {invalid:?}"
@@ -510,7 +537,7 @@ fn r6_19_validates_go_unicode_ident_categories_escapes_and_utf8_error_spans() {
         "package p\nvar x = \"\\x\u{00e9}\"\n",
         "package p\nvar x = 'a\u{00e9}'\n",
     ] {
-        let Err(ParseError::Syntax { start, end, .. }) = storage.parse(ParserSource::from(bad))
+        let Err(ParseError::Syntax { start, end, .. }) = parse_validated(&mut storage, ParserSource::from(bad))
         else {
             panic!("expected syntax error for {bad:?}");
         };
@@ -653,14 +680,13 @@ done:
 
     let mut storage = Storage::empty();
     {
-        let parsed = storage
-            .parse(ParserSource::from(all_tokens_go))
+        let parsed = parse_validated(&mut storage, ParserSource::from(all_tokens_go))
             .expect("parse all tokens Go");
-        assert!(usize::from(parsed.tree.node_count()) > 50_usize);
+        assert!(parsed.tree.nodes.len() > 50_usize);
     }
     assert_eq!(
         storage.parents().len(),
-        usize::from(storage.tree().expect("tree").node_count())
+        storage.tree().expect("tree").nodes.len()
     );
     assert_eq!(storage.operators().len(), storage.parents().len());
     storage.reset_storage();

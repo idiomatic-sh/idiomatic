@@ -9,5 +9,9 @@ pub mod direct_match;
 pub mod direct_walk;
 /// Root boundary construction delegating to `direct_match::factory::new`.
 pub mod factory;
+/// Profiled iterative O(N) flat-tree and monotonic auxiliary-span invariant validator service.
+pub mod flat_tree_validator;
+/// Arena-backed lexical scope and binding table service.
+pub mod lexical_scope;
 /// Single-file screening and preorder matching runner composing `direct_match` concepts.
 pub mod walk_runner;

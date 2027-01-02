@@ -63,8 +63,10 @@ impl LanguageSetServicePort for StubLanguagesService {
             ryo_operators::direct_match::concepts::matcher::factory::new(Off),
             ryo_operators::direct_match::concepts::decision_dag::factory::new(Off),
             eval(),
-            Off,
-        );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+            Off,);
         Ok(ryo_operators::factory::new(provider, runner, Off))
     }
     fn open_workers(&self) -> impl LanguageWorkersServicePort + use<> {

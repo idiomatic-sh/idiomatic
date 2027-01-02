@@ -17,7 +17,7 @@ use crate::types::{
     YamlTokenOrigin, YamlTreeBuffer,
 };
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::{BufferCapacity, BuilderCapacity, SourceSpan};
 use std::collections::VecDeque;
 
@@ -129,7 +129,7 @@ pub(crate) fn step_stream(
         let closed = parser
             .builder
             .close_node(stream_handle, parser.source_len)?;
-        debug_assert_eq!(closed, NodeIndex::ROOT, "stream root must close index 0");
+        debug_assert_eq!(closed, NODE_INDEX_ROOT, "stream root must close index 0");
         return Ok(());
     }
     let doc_handle = parser
@@ -177,7 +177,7 @@ pub(crate) fn step_block_sequence(
                 .open_node(NodeKind::BlockSequenceItem, Field::None, entry_tok.start)?;
         parser.builder.update_open_span(
             item_handle,
-            SourceSpan::range(entry_tok.start, entry_tok.end),
+            SourceSpan { start: entry_tok.start, end: entry_tok.end },
         )?;
         let item_idx = item_handle.index();
         let next_first = match first_child {
@@ -200,7 +200,7 @@ pub(crate) fn step_block_sequence(
     let item_idx = parser.builder.push_leaf(
         NodeKind::BlockSequenceItem,
         Field::None,
-        SourceSpan::range(entry_tok.start, entry_tok.end),
+        SourceSpan { start: entry_tok.start, end: entry_tok.end },
     )?;
     let next_first = match first_child {
         YamlOptionalNode::Absent => YamlOptionalNode::At(item_idx),
@@ -237,7 +237,7 @@ pub(crate) fn step_indentless_sequence(
                 .open_node(NodeKind::BlockSequenceItem, Field::None, entry_tok.start)?;
         parser.builder.update_open_span(
             item_handle,
-            SourceSpan::range(entry_tok.start, entry_tok.end),
+            SourceSpan { start: entry_tok.start, end: entry_tok.end },
         )?;
         let item_idx = item_handle.index();
         let next_first = match first_child {
@@ -260,7 +260,7 @@ pub(crate) fn step_indentless_sequence(
     let item_idx = parser.builder.push_leaf(
         NodeKind::BlockSequenceItem,
         Field::None,
-        SourceSpan::range(entry_tok.start, entry_tok.end),
+        SourceSpan { start: entry_tok.start, end: entry_tok.end },
     )?;
     let next_first = match first_child {
         YamlOptionalNode::Absent => YamlOptionalNode::At(item_idx),
@@ -524,7 +524,7 @@ impl YamlArena {
             .reserve_nodes_exact(BufferCapacity::from(estimated));
         let stream_handle =
             self.builder
-                .open_node(NodeKind::Stream, Field::None, SourceOffset::ZERO)?;
+                .open_node(NodeKind::Stream, Field::None, SOURCE_OFFSET_ZERO)?;
 
         let mut parser = YamlFlatParser {
             source,

@@ -663,7 +663,7 @@ impl LexToken {
     #[must_use = "returns the token byte span"]
     #[inline]
     pub const fn span(self) -> SourceSpan {
-        SourceSpan::range(self.start, self.end)
+        SourceSpan { start: self.start, end: self.end }
     }
 
     /// Whether this interpreted string token contains backslash escape sequences.

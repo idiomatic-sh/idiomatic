@@ -25,7 +25,7 @@ use crate::schema::{ExprNest, GoDraftNodeId, GoMatchDelim, GoSourceSlice, GoSynt
 use crate::syntax::{Field, NodeKind};
 use crate::tokens::{LexKind, LexToken, Operator, ParseSummary};
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, NodeIndex, SourceOffset};
 use ryo_parser::tree::types::{
     BufferCapacity, BuilderCapacity, FlatTree, ParsedTree, ParserSource, SiblingLink, SourceSpan,
 };
@@ -63,7 +63,7 @@ struct DelimStackEntry {
 pub struct Storage {
     /// Contiguous 16-byte flat preorder node buffer.
     builder: GoFlatBuffer,
-    /// Parent preorder index aligned 1-to-1 with `builder` nodes (`NodeIndex::ROOT` for root).
+    /// Parent preorder index aligned 1-to-1 with `builder` nodes (`NODE_INDEX_ROOT` for root).
     parents: Vec<NodeIndex>,
     /// Operator token tag aligned 1-to-1 with `builder` nodes.
     operators: Vec<Operator>,
@@ -193,8 +193,8 @@ impl Storage {
             self.flatten_stack.shrink_to(FRAMES_RETAIN_CAP);
         }
         self.flatten_stack.push(GoFlattenFrame::Enter {
-            draft_idx: NodeIndex::ROOT,
-            parent_index: NodeIndex::ROOT,
+            draft_idx: NODE_INDEX_ROOT,
+            parent_index: NODE_INDEX_ROOT,
         });
         while let Some(frame) = self.flatten_stack.pop() {
             match frame {
@@ -227,7 +227,7 @@ impl Storage {
                         let leaf_idx = self.builder.push_leaf(
                             node.kind(),
                             node.field(),
-                            SourceSpan::range(node.start(), node.end()),
+                            SourceSpan { start: node.start(), end: node.end() },
                         )?;
                         debug_assert!(
                             u32::from(leaf_idx) < u32::MAX,
@@ -246,15 +246,24 @@ impl Storage {
         Ok(())
     }
 
-    /// Parse `source` iteratively into `self` and lend a validated flat preorder Go AST.
+    /// Parse `source` iteratively into `self` before pre-lend flat-tree invariant validation.
+    /// Parse one Go 1.24 source file into this reusable storage and return its flat preorder tree.
     ///
     /// # Errors
-    /// Returns [`ParseError`] when `source` violates Go 1.24 syntax, overflows 32-bit bounds, or
-    /// fails structural validation.
+    /// Returns [`ParseError`] if lexing, parsing, flattening, or structural validation fails.
     pub fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
+        let summary = self.parse_into_storage(source)?;
+        let tree = self.builder.finish()?;
+        Ok(ParsedTree {
+            tree,
+            extra: summary,
+        })
+    }
+
+    fn parse_into_storage(&mut self, source: ParserSource<'_>) -> Result<ParseSummary, ParseError> {
         let text = source.as_ref();
         let src_len = SourceOffset::try_from(text.len())?;
         self.reset_storage();
@@ -277,16 +286,12 @@ impl Storage {
             return Err(err);
         }
 
-        if let Err(err) = self.builder.validate_finished(source) {
+        if let Err(err) = self.builder.validate_finished() {
             self.reset_storage();
             return Err(err);
         }
 
-        let tree = self.builder.finish()?;
-        Ok(ParsedTree {
-            tree,
-            extra: summary,
-        })
+        Ok(summary)
     }
 
     /// Release oversized temporary parse-only scratch buffers immediately after flattening.

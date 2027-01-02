@@ -19,9 +19,9 @@ use crate::schema::{ExDraftNodeId, ExMatchDelim, ExSyntaxMsg, ExTokPos};
 use crate::syntax::{CommentSpan, Field, LexFlag, NodeKind};
 use crate::tokens::{LexKind, LexToken, ParseSummary};
 use ryo_parser::tree::errors::{InvariantError, ParseError};
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NodeIndex, SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::{
-    BufferCapacity, BuilderCapacity, FlatTree, LeafClass, ParsedTree, ParserSource, SiblingLink,
+    BufferCapacity, BuilderCapacity, FlatTree, ParsedTree, ParserSource, SiblingLink,
     SourceSpan,
 };
 
@@ -290,7 +290,7 @@ impl Storage {
                         let leaf_idx = self.builder.push_leaf(
                             node.kind(),
                             node.field(),
-                            SourceSpan::range(node.start(), node.end()),
+                            SourceSpan { start: node.start(), end: node.end() },
                         )?;
                         debug_assert!(
                             u32::from(leaf_idx) < u32::MAX,
@@ -308,11 +308,10 @@ impl Storage {
         Ok(())
     }
 
-    /// Parse `source` iteratively into `self` and lend a validated flat preorder tree.
+    /// Parse one Elixir source file into this reusable storage and return its flat preorder tree.
     ///
     /// # Errors
-    /// Returns [`ParseError`] when `source` violates Elixir syntax, overflows 32-bit bounds, or
-    /// fails structural validation.
+    /// Returns [`ParseError`] if lexing, parsing, flattening, or structural validation fails.
     pub fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
@@ -373,11 +372,11 @@ impl Storage {
             return Err(err);
         }
 
-        if let Err(err) = self.builder.validate_finished(source) {
+        if let Err(err) = self.builder.validate_finished() {
             self.reset_storage();
             return Err(err);
         }
-        if let Err(err) = self.validate_extra(source) {
+        if let Err(err) = self.validate_extra() {
             self.reset_storage();
             return Err(err);
         }
@@ -471,9 +470,9 @@ impl Storage {
     }
 
     /// Validate Elixir-specific side tables (parallel `operators`, leaf invariant, sorted `comment_spans`).
-    fn validate_extra(&self, source: ParserSource<'_>) -> Result<(), ParseError> {
+    fn validate_extra(&self) -> Result<(), ParseError> {
         let tree = self.builder.finish()?;
-        let nodes = tree.as_slice();
+        let nodes = tree.nodes;
         if self.operators.len() != nodes.len() {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(NodeIndex::try_from(self.operators.len())?),
@@ -482,21 +481,16 @@ impl Storage {
         }
         for (raw_idx, &flat) in nodes.iter().enumerate() {
             let idx = NodeIndex::try_from(raw_idx)?;
-            if flat.kind().is_leaf() == LexFlag::Yes && flat.leaf_class(idx) != LeafClass::Leaf {
+            let is_branch = u32::from(flat.subtree_end) > u32::from(idx).saturating_add(1_u32);
+            if flat.kind.is_leaf() == LexFlag::Yes && is_branch {
                 return Err(ParseError::InvalidTree(InvariantError::InvalidSubtreeEnd {
                     index: u32::from(idx),
-                    subtree_end: u32::from(flat.subtree_end()),
+                    subtree_end: u32::from(flat.subtree_end),
                     node_count: nodes.len(),
                 }));
             }
         }
-        source
-            .validate_monotonic_spans(
-                self.comment_spans
-                    .iter()
-                    .map(|comment| SourceSpan::range(comment.start, comment.end)),
-            )
-            .map_err(ParseError::from)
+        Ok(())
     }
 }
 
@@ -506,7 +500,7 @@ pub(super) fn parse_draft_source(
 ) -> Result<ExDraftNodeId, ParseError> {
     let root = state.alloc_node(
         NodeKind::Source,
-        SourceOffset::ZERO,
+        SOURCE_OFFSET_ZERO,
         state.src_len,
         Operator::None,
     )?;

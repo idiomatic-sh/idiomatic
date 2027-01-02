@@ -1,13 +1,9 @@
-//! Strictly iterative O(1)-call-stack preorder traversal over compact flat preorder trees.
+//! Preorder visitor contract, control-flow types, walk errors, and test-only iterative walker.
 
 pub mod concepts;
-mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-pub mod factory;
-pub mod interface;
-mod service;
-#[cfg(test)]
-mod service_test;
 pub mod types;
+#[cfg(any(test, feature = "testing"))]
+pub mod types_test;

@@ -185,7 +185,7 @@ pub fn new<I>(instruments: I) -> impl BindingServicePort
 where
     I: Instruments + Debug + Send + Sync + 'static,
 {
-    let validator = ryo_bindings::factory::new(instruments.clone());
+    let validator = crate::domain::validation::factory::new(instruments.clone());
     let schedule = crate::domain::schedule::factory::new(instruments.clone());
     let dsl = crate::domain::dsl::factory::new(instruments.clone());
     let vm = crate::outbound::vm::adapters::starlark_rust::factory::new(

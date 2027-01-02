@@ -13,7 +13,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeOperator, TokenSignificance,
+    EMPTY_KIND_MASK,
+    NodeOperator, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Offset};
 
@@ -725,7 +726,7 @@ pub(in super::super) fn collect_tokens(
     let mut emitter = TokenEmitter {
         collector: TokenCollector {
             raw_tokens: Vec::new(),
-            token_kinds: KindMask::EMPTY,
+            token_kinds: EMPTY_KIND_MASK,
             source,
             bom,
         },

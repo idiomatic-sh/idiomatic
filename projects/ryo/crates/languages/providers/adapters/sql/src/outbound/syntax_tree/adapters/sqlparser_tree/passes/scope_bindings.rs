@@ -1,7 +1,7 @@
 //! Lazy lexical-scope action replay into `SqlBindings`.
 
 use super::super::types::{SqlBindings, SqlNode, SqlScopeAction};
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::ScopeSessionServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
     AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, RefSpec, ScopeId,
     SemanticAnchorQuery, SymbolResolution,
@@ -14,7 +14,7 @@ use ryo_language::{ByteSpan, NameText, SyntaxProperty};
 
 impl<S> SqlBindings<S>
 where
-    S: LexicalScopeServicePort,
+    S: ScopeSessionServicePort,
 {
     /// Replay one pure-data `SqlScopeAction` into `self.scope` and `self.anchors`.
     pub(in super::super) fn apply_action(&mut self, action: SqlScopeAction) {

@@ -26,11 +26,13 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, Count, Flag};
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
 use std::mem;
 
 /// Closed instrumentation point vocabulary for `walk_runner`.
@@ -167,8 +169,8 @@ impl<'p, F> WalkRunInput<'_, 'p, F> {
     }
 }
 
-/// Stateless walk runner composing pass execution, matcher, trie dispatch, evaluator, and metrics.
-pub(super) struct WalkRunnerService<P, M, Td, E, I> {
+/// Stateless walk runner composing pass execution, matcher, trie dispatch, evaluator, scopes, validator, and metrics.
+pub(super) struct WalkRunnerService<P, M, Td, E, Sc, V, I> {
     /// Stateless preorder/lexical walk pass executor and screener coordinator.
     pass: P,
     /// Stateless structural VM matcher service.
@@ -177,16 +179,22 @@ pub(super) struct WalkRunnerService<P, M, Td, E, I> {
     decision_dag: Td,
     /// Stateless post-structural condition and policy evaluator.
     evaluator: E,
+    /// Shared lexical scope resolver handed to providers via `TreeConsumerServicePort`.
+    scopes: Sc,
+    /// Shared flat-tree invariant validator handed to providers via `TreeConsumerServicePort`.
+    validator: V,
     /// Performance instrumentation recorder.
     instruments: I,
 }
 
-impl<P, M, Td, E, I> WalkRunnerService<P, M, Td, E, I>
+impl<P, M, Td, E, Sc, V, I> WalkRunnerService<P, M, Td, E, Sc, V, I>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
     Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
+    Sc: LexicalScopeServicePort,
+    V: FlatTreeValidatorServicePort,
     I: Instruments,
 {
     /// Construct a new stateless walk runner from its statically composed concept ports.
@@ -195,6 +203,8 @@ where
         matcher: M,
         decision_dag: Td,
         evaluator: E,
+        scopes: Sc,
+        validator: V,
         instruments: I,
     ) -> Self {
         Self {
@@ -202,20 +212,26 @@ where
             matcher,
             decision_dag,
             evaluator,
+            scopes,
+            validator,
             instruments,
         }
     }
 }
 
-impl<P, M, Td, E, I> WalkRunnerServicePort for WalkRunnerService<P, M, Td, E, I>
+impl<P, M, Td, E, Sc, V, I> WalkRunnerServicePort for WalkRunnerService<P, M, Td, E, Sc, V, I>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
     Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
+    Sc: LexicalScopeServicePort,
+    V: FlatTreeValidatorServicePort,
     I: Instruments,
 {
     type Kit = I;
+    type Scopes = Sc;
+    type FlatTreeValidator = V;
 
     type Consumer<'a, 'p: 'a, F: FnMut(&[DirectHit]) -> Result<(), WalkError> + 'a>
         = WalkRunnerReader<'a, 'p, Self, F>
@@ -245,6 +261,16 @@ where
     #[inline]
     fn runner_kit(&self) -> &I {
         &self.instruments
+    }
+
+    #[inline]
+    fn runner_scopes(&self) -> Sc {
+        self.scopes.clone()
+    }
+
+    #[inline]
+    fn runner_flat_tree_validator(&self) -> V {
+        self.validator.clone()
     }
 
     fn new_scratch(&self) -> RunnerScratch {
@@ -324,6 +350,20 @@ where
     Owner: WalkRunnerServicePort,
     F: FnMut(&[DirectHit]) -> Result<(), WalkError>,
 {
+    type Scopes = Owner::Scopes;
+
+    #[inline]
+    fn lexical_scopes(&self) -> Self::Scopes {
+        self.owner.runner_scopes()
+    }
+
+    type FlatTreeValidator = Owner::FlatTreeValidator;
+
+    #[inline]
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        self.owner.runner_flat_tree_validator()
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -482,13 +522,15 @@ impl<'a, 'p, Owner, L, F>
     }
 }
 
-impl<P, M, Td, E, I, F, L> TreeWalkServicePort
-    for WalkRunnerLexicalTreeReader<'_, '_, WalkRunnerService<P, M, Td, E, I>, L, F>
+impl<P, M, Td, E, Sc, V, I, F, L> TreeWalkServicePort
+    for WalkRunnerLexicalTreeReader<'_, '_, WalkRunnerService<P, M, Td, E, Sc, V, I>, L, F>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
     Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
+    Sc: LexicalScopeServicePort,
+    V: FlatTreeValidatorServicePort,
     I: Instruments,
     F: FnMut(&[DirectHit]) -> Result<(), WalkError>,
     L: LexicalFileServicePort,
@@ -603,13 +645,15 @@ impl<'a, 'p, Owner, T, F>
     }
 }
 
-impl<P, M, Td, E, I, F, T> TreeWalkServicePort
-    for WalkRunnerTreeReader<'_, '_, WalkRunnerService<P, M, Td, E, I>, T, F>
+impl<P, M, Td, E, Sc, V, I, F, T> TreeWalkServicePort
+    for WalkRunnerTreeReader<'_, '_, WalkRunnerService<P, M, Td, E, Sc, V, I>, T, F>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
     Td: DecisionDagServicePort,
     E: EvaluatorServicePort,
+    Sc: LexicalScopeServicePort,
+    V: FlatTreeValidatorServicePort,
     I: Instruments,
     F: FnMut(&[DirectHit]) -> Result<(), WalkError>,
     T: SyntaxTreeServicePort,

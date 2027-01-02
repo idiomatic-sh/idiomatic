@@ -208,8 +208,8 @@ pub(super) const fn flat_is_leaf(kind: NodeKind) -> Flag {
 #[inline]
 pub(super) fn flat_node_span(flat: FlatNode<NodeKind, ParserField>) -> ByteSpan {
     ByteSpan {
-        start: Offset::from(u32::from(flat.start())),
-        end: Offset::from(u32::from(flat.end())),
+        start: Offset::from(u32::from(flat.start)),
+        end: Offset::from(u32::from(flat.end)),
     }
 }
 
@@ -217,8 +217,8 @@ pub(super) fn flat_node_span(flat: FlatNode<NodeKind, ParserField>) -> ByteSpan 
 #[inline]
 pub(super) fn flat_node_facts(flat: FlatNode<NodeKind, ParserField>) -> NodeFacts {
     NodeFacts {
-        kind: flat_kind_bits(flat.kind()),
-        field: flat_field_code(flat.field()),
+        kind: flat_kind_bits(flat.kind),
+        field: flat_field_code(flat.field),
         tag: OperatorTag::Absent,
         span: flat_node_span(flat),
     }
@@ -289,8 +289,8 @@ pub(super) fn flat_text<'a>(
     flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> Result<YamlSlice<'a>, SpanError> {
-    let start = u32_to_usize(u32::from(flat.start()));
-    let end = u32_to_usize(u32::from(flat.end()));
+    let start = u32_to_usize(u32::from(flat.start));
+    let end = u32_to_usize(u32::from(flat.end));
     match source.0.get(start..end) {
         Some(slice) => Ok(YamlSlice(slice)),
         None => Err(SpanError::OutOfBounds),
@@ -303,8 +303,8 @@ pub(super) fn flat_bytes<'a>(
     flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> Result<YamlBytes<'a>, SpanError> {
-    let start = u32_to_usize(u32::from(flat.start()));
-    let end = u32_to_usize(u32::from(flat.end()));
+    let start = u32_to_usize(u32::from(flat.start));
+    let end = u32_to_usize(u32::from(flat.end));
     match source.0.as_bytes().get(start..end) {
         Some(slice) => Ok(YamlBytes(slice)),
         None => Err(SpanError::OutOfBounds),
@@ -322,7 +322,7 @@ pub(super) fn pair_field_child(
         return FieldChild::Absent;
     };
     if !matches!(
-        pair_flat.kind(),
+        pair_flat.kind,
         NodeKind::BlockMappingPair | NodeKind::FlowPair
     ) {
         return FieldChild::Absent;
@@ -330,20 +330,20 @@ pub(super) fn pair_field_child(
     let Some(first_idx) = pair.0.checked_add(1_u32) else {
         return FieldChild::Absent;
     };
-    let pair_end = u32::from(pair_flat.subtree_end());
+    let pair_end = u32::from(pair_flat.subtree_end);
     if first_idx >= pair_end {
         return FieldChild::Absent;
     }
     let Some(&first_flat) = nodes.get(u32_to_usize(first_idx)) else {
         return FieldChild::Absent;
     };
-    if first_flat.field() == target_field {
+    if first_flat.field == target_field {
         return FieldChild::Single(YamlNode(first_idx));
     }
-    let second_idx = u32::from(first_flat.subtree_end());
+    let second_idx = u32::from(first_flat.subtree_end);
     if second_idx < pair_end
         && let Some(&second_flat) = nodes.get(u32_to_usize(second_idx))
-        && second_flat.field() == target_field
+        && second_flat.field == target_field
     {
         return FieldChild::Single(YamlNode(second_idx));
     }
@@ -362,18 +362,18 @@ pub(super) fn first_value_child(
     let Some(mut child) = node.0.checked_add(1_u32) else {
         return ChildHit::Absent;
     };
-    let end = u32::from(flat.subtree_end());
+    let end = u32::from(flat.subtree_end);
     while child < end {
         let Some(&child_flat) = nodes.get(u32_to_usize(child)) else {
             break;
         };
-        if !matches!(child_flat.kind(), NodeKind::Anchor | NodeKind::Tag) {
+        if !matches!(child_flat.kind, NodeKind::Anchor | NodeKind::Tag) {
             return ChildHit::Found {
                 node: YamlNode(child),
-                kind: child_flat.kind(),
+                kind: child_flat.kind,
             };
         }
-        child = u32::from(child_flat.subtree_end());
+        child = u32::from(child_flat.subtree_end);
     }
     ChildHit::Absent
 }
@@ -390,18 +390,18 @@ pub(super) fn wrapper_tag_child(
     let Some(mut child) = wrap.0.checked_add(1_u32) else {
         return OptionalIdx::Absent;
     };
-    let end = u32::from(flat.subtree_end());
+    let end = u32::from(flat.subtree_end);
     while child < end {
         let Some(&child_flat) = nodes.get(u32_to_usize(child)) else {
             break;
         };
-        if child_flat.kind() == NodeKind::Tag {
+        if child_flat.kind == NodeKind::Tag {
             return OptionalIdx::At(YamlNode(child));
         }
-        if child_flat.kind() != NodeKind::Anchor {
+        if child_flat.kind != NodeKind::Anchor {
             break;
         }
-        child = u32::from(child_flat.subtree_end());
+        child = u32::from(child_flat.subtree_end);
     }
     OptionalIdx::Absent
 }

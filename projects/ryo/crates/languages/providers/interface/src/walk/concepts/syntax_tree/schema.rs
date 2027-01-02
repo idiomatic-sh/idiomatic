@@ -13,6 +13,9 @@ pub struct KindMask {
     pub(crate) words: [u64; 16],
 }
 
+/// Empty kind membership mask with all 1,024 bits cleared.
+pub const EMPTY_KIND_MASK: KindMask = KindMask { words: [0_u64; 16] };
+
 /// File-level guaranteed-absent AST production kind mask when supported by an adapter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum AbsentNodeMask {
@@ -42,6 +45,13 @@ pub struct TokenKindMasks {
     pub adjacent: KindMask,
 }
 
+/// Sentinel value for adapters that do not precompute file-level token kind masks.
+pub const UNSUPPORTED_TOKEN_KIND_MASKS: TokenKindMasks = TokenKindMasks {
+    availability: MaskAvailability::Unsupported,
+    present: EMPTY_KIND_MASK,
+    adjacent: EMPTY_KIND_MASK,
+};
+
 impl Extend<KindBits> for KindMask {
     fn extend<T>(&mut self, iter: T)
     where
@@ -62,7 +72,7 @@ impl FromIterator<KindBits> for KindMask {
     where
         T: IntoIterator<Item = KindBits>,
     {
-        let mut mask = Self::EMPTY;
+        let mut mask = EMPTY_KIND_MASK;
         mask.extend(iter);
         mask
     }
@@ -254,7 +264,7 @@ pub struct ScopedDirective {
 
 /// File-level bitmask summarizing semantic and control-flow facts present in a file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub struct SemanticSummaryMask(pub(crate) u32);
+pub struct SemanticSummaryMask(pub u32);
 
 /// Empty summary mask with no semantic flags raised.
 pub const SEMANTIC_SUMMARY_EMPTY: SemanticSummaryMask = SemanticSummaryMask(0_u32);
@@ -457,3 +467,33 @@ pub struct DiagnosticSpanList(pub Vec<ByteSpan>);
 /// Ordered list of scoped syntax directives declared in a parsed file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopedDirectiveList(pub Vec<ScopedDirective>);
+
+/// Collect lexical tokens in preorder over any [`super::interface::SyntaxTreeServicePort`] subtree.
+#[macro_export]
+macro_rules! collect_tree_tokens {
+    ($tree:expr, $node:expr, $selection:expr, $out:expr) => {{
+        let tree = $tree;
+        let selection = $selection;
+        let out = $out;
+        let mut stack = ::std::vec![$node];
+        let mut children =
+            $crate::walk::concepts::syntax_tree::schema::NodeList(::std::vec::Vec::new());
+        while let ::core::option::Option::Some(cur) = stack.pop() {
+            $crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort::tokens(
+                tree, cur, selection, out,
+            );
+            if $crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort::is_leaf(
+                tree, cur,
+            ) == $crate::Flag::Lowered
+            {
+                children.0.clear();
+                $crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort::children(
+                    tree,
+                    cur,
+                    &mut children,
+                );
+                stack.extend(children.0.iter().rev().copied());
+            }
+        }
+    }};
+}

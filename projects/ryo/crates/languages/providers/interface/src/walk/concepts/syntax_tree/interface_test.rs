@@ -17,9 +17,13 @@ use super::schema_test::{
 use crate::FieldCode;
 use crate::author::types::ByteSlice;
 #[cfg(test)]
+use crate::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
+#[cfg(test)]
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use crate::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
 use crate::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -102,6 +106,18 @@ impl<'a, T> From<(&'a mut ProbeConsumer, &'a T)> for ProbeWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for ProbeConsumer {
+    type Scopes = NoopLexicalScopeService;
+
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+
+    type FlatTreeValidator = ReferenceFlatTreeValidator;
+
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        ReferenceFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -223,6 +239,18 @@ impl<'a, T> From<(&'a mut CountConsumer, &'a T)> for CountWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for CountConsumer {
+    type Scopes = NoopLexicalScopeService;
+
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+
+    type FlatTreeValidator = ReferenceFlatTreeValidator;
+
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        ReferenceFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -364,7 +392,7 @@ impl SyntaxTreeProviderServicePort for DummyProvider {
     fn storage(&self) -> Self::Storage {}
 
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
 
     fn capabilities(&self) -> ProviderCapabilities {

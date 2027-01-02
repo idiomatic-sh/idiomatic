@@ -1,40 +1,28 @@
-//! Unit tests for vocabulary value types and literal constructors.
+//! Unit tests for vocabulary value types and conversions.
 
+use super::constants::EMPTY_WALK_VOCABULARY;
 use super::types::{ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory};
 
 #[test]
 fn vocabulary_wrappers_round_trip() {
-    let skip = SkippedDirectory::literal(b"target");
+    let skip = SkippedDirectory::from("target");
     assert_eq!(
         <&str>::from(skip),
         "target",
-        "SkippedDirectory literal preserves UTF-8"
-    );
-    assert_eq!(
-        <&str>::from(SkippedDirectory::from("vendor")),
-        "vendor",
         "SkippedDirectory from str round-trips"
     );
 
-    let cfg = ParseConfigurationIdentity::literal(b"edition=2024");
+    let cfg = ParseConfigurationIdentity::from("edition=2024");
     assert_eq!(
         <&str>::from(cfg),
         "edition=2024",
-        "ParseConfigurationIdentity literal preserves UTF-8"
+        "ParseConfigurationIdentity from str round-trips"
     );
 
     let sep = SegmentSeparator::from(':');
     assert_eq!(char::from(sep), ':', "SegmentSeparator round-trips char");
-}
 
-#[test]
-#[should_panic(expected = "SkippedDirectory::literal requires valid UTF-8 bytes")]
-fn skipped_directory_literal_rejects_invalid_utf8() {
-    let _invalid = SkippedDirectory::literal(&[0xff_u8]);
-}
-
-#[test]
-#[should_panic(expected = "ParseConfigurationIdentity::literal requires valid UTF-8 bytes")]
-fn parse_configuration_identity_literal_rejects_invalid_utf8() {
-    let _invalid = ParseConfigurationIdentity::literal(&[0xff_u8]);
+    let vocab = EMPTY_WALK_VOCABULARY;
+    assert!(vocab.kinds.0.is_empty());
+    assert!(vocab.fields.0.is_empty());
 }

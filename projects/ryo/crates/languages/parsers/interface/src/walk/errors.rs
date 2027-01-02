@@ -3,7 +3,7 @@
 use crate::tree::errors::InvariantError;
 use thiserror::Error;
 
-/// Error returned by [`super::interface::WalkServicePort`].
+/// Error returned by strictly iterative flat preorder traversal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum FlatWalkError<E> {
     /// The traversed [`crate::tree::types::FlatTree`] violated a structural preorder invariant.

@@ -14,27 +14,28 @@ Standalone, zero-Ryo-kernel-dep pure-Rust strictly iterative O(1)-call-stack fla
   - Exact Unicode General Category `L` (letter) and `Nd` (decimal digit) identifier tables.
   - Strict `SourceFile` phase enforcement (`PackageClause ";" { ImportDecl ";" } { TopLevelDecl ";" }`).
   - Exact index-call vs generic type-argument disambiguation (`fs[i]()` vs `f[int, string](x)`).
-  - Pre-lend `ryo_parser::validate_flat_tree` verification on every accepted parse.
+  - Flat-tree structural invariants verified via `FlatTreeValidatorServicePort::validate_flat_tree` (`FlatTreeValidatorService` in Ryo or `ReferenceFlatTreeValidator` in tests) before walking.
   - SWAR-accelerated lazy Go line (`//`) and block (`/*...*/`) comment scanner (`scan_comments` / `collect_comments_into`).
-- **Stateless `ParserServicePort` with bounded worker reuse**: callers allocate one `Storage` per worker thread, bind `GoParserSession::from((&GoParser, &mut storage))`, and reuse bounded scratch buffers across files.
+- **Bounded worker storage reuse**: callers allocate one `Storage` per worker thread, call `Storage::parse`, validate via `FlatTreeValidatorServicePort`, and reuse bounded scratch buffers across files.
 
 ## Usage Example
 
 ```rust
-use ryo_parser::tree::schema::NodeIndex;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
+use ryo_parser::tree::schema::NODE_INDEX_ROOT;
 use ryo_parser::tree::types::ParserSource;
 use ryo_parser_go::{NodeKind, Storage};
 
 let mut storage = Storage::empty();
 let source = ParserSource::from("package demo\n\nfunc add(a, b int) int { return a + b }\n");
-
 {
-    let parsed = storage
-        .parse(source)
-        .expect("valid Go 1.24 parses");
-    let root = parsed.tree.root().expect("non-empty flat tree");
-    assert_eq!(root.kind(), NodeKind::SourceFile);
-    assert_eq!(parsed.tree.get_node(NodeIndex::ROOT), Ok(root));
+    let parsed = storage.parse(source).expect("valid Go 1.24 parses");
+    ReferenceFlatTreeValidator
+        .validate_flat_tree(parsed.tree, source)
+        .expect("flat tree invariants hold");
+    let root = parsed.tree.nodes[usize::try_from(u32::from(NODE_INDEX_ROOT)).expect("root")];
+    assert_eq!(root.kind, NodeKind::SourceFile);
 }
 
 assert!(!storage.tokens().is_empty());

@@ -40,35 +40,35 @@ const fn empty_semantic_flags() -> NodeSemanticFlags {
 impl NodeSemanticFlags {
     /// Convert observed node flags into their entailed [`SemanticSummaryMask`].
     fn to_summary_mask(self) -> SemanticSummaryMask {
-        let mut mask = SEMANTIC_SUMMARY_EMPTY;
+        let mut mask = SEMANTIC_SUMMARY_EMPTY.0;
         if matches!(self.reads_zero, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING;
+            mask |= SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING.0;
         }
         if matches!(self.reads_one, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING;
+            mask |= SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING.0;
         }
         if matches!(self.value_reads_zero, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
+            mask |= SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING.0;
         }
         if matches!(self.unbound, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_UNBOUND_NAME;
+            mask |= SEMANTIC_SUMMARY_HAS_UNBOUND_NAME.0;
         }
         if matches!(self.alt_decl, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING;
+            mask |= SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING.0;
         }
         if matches!(self.shadowed, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
+            mask |= SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0;
         }
         if matches!(self.unreachable_flow, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW;
+            mask |= SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0;
         }
         if matches!(self.implicit_return, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN;
+            mask |= SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0;
         }
         if matches!(self.reads_zero, Flag::Raised) && matches!(self.writes_pos, Flag::Raised) {
-            mask |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
+            mask |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ.0;
         }
-        mask
+        SemanticSummaryMask(mask)
     }
 
     /// Record a numeric comparison against `property`.
@@ -339,7 +339,7 @@ pub(super) fn extract_required_semantic(
     root: &CompiledShape,
     conditions: &[CompiledCondition],
 ) -> SemanticSummaryMask {
-    let mut mask = SEMANTIC_SUMMARY_EMPTY;
+    let mut mask = SEMANTIC_SUMMARY_EMPTY.0;
     let mut acc = ConditionSemanticAcc {
         flags: empty_semantic_flags(),
         reads_zero: SlotBitMask(0),
@@ -356,7 +356,7 @@ pub(super) fn extract_required_semantic(
                 .filter(|edge| classify::pos_seal(edge.seal) == Flag::Raised)
                 .map(|edge| &edge.target),
         );
-        mask |= node_flags.to_summary_mask();
+        mask |= node_flags.to_summary_mask().0;
         let bound_slot = match shape.capture {
             CaptureMode::Project => Some(Count(0)),
             CaptureMode::Operand(slot) | CaptureMode::KeyOnly(slot) => Some(slot),
@@ -378,11 +378,11 @@ pub(super) fn extract_required_semantic(
     // compute `HAS_WRITE_WITHOUT_READ` strictly from same-slot intersection below.
     let mut cond_only = acc.flags;
     cond_only.writes_pos = Flag::Lowered;
-    mask |= cond_only.to_summary_mask();
+    mask |= cond_only.to_summary_mask().0;
     if (acc.reads_zero.0 & acc.writes_pos.0) != 0 {
-        mask |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
+        mask |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ.0;
     }
-    mask
+    SemanticSummaryMask(mask)
 }
 
 /// Classify an emit AST-rooted `DraftClause` onto the indexed `BindingRoot` axis when eligible.

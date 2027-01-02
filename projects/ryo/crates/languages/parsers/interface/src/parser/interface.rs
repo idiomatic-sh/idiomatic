@@ -1,5 +1,7 @@
 //! Stateless `&self` flat preorder parser contract for standalone Ryo parser crates.
 
+use super::types::SessionContext;
+use crate::flat_tree_validator::interface::FlatTreeValidatorServicePort;
 use crate::tree::errors::ParseError;
 use crate::tree::types::{BufferCapacity, ParsedTree, ParserSource};
 use core::fmt::Debug;
@@ -38,9 +40,12 @@ pub trait ParserServicePort: Sized {
     type Storage;
     /// Optional borrowed language-specific metadata returned alongside the flat tree.
     type Extra;
-    /// Borrowed parse session binding `&self` and `&mut Self::Storage`.
-    type Session<'a>: ParserSessionServicePort<Self::Kind, Self::Field, Self::Extra>
-        + From<(&'a Self, &'a mut Self::Storage)>
+    /// Borrowed parse session binding `&self`, reusable `&mut Self::Storage`, and `&V`.
+    type Session<'a, V: FlatTreeValidatorServicePort + 'a>: ParserSessionServicePort<
+            Self::Kind,
+            Self::Field,
+            Self::Extra,
+        > + From<(&'a Self, SessionContext<'a, Self::Storage, V>)>
     where
         Self: 'a;
 

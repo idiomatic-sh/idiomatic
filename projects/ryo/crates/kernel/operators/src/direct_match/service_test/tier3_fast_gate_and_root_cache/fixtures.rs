@@ -15,6 +15,7 @@ use super::super::super::concepts::vm_ir::schema::{SourceBytes, TRIE_EMPTY};
 use super::super::super::schema::DirectProgram;
 use super::super::harness::fixtures::{self as harness, TestPreorderWalk};
 use ryo_language::ProviderCapabilities;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
@@ -23,6 +24,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
     SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
@@ -174,7 +176,7 @@ impl SyntaxTreeServicePort for CountingTree<'_> {
         self.0.absent_nodes
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     fn fact(&self, node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         self.0.fact_calls.set(self.0.fact_calls.get() + 1);
@@ -306,7 +308,7 @@ impl SyntaxTreeProviderServicePort for CountingProvider {
         ProviderIdentity::from(String::from("dag-counting-provider"))
     }
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
     fn capabilities(&self) -> ProviderCapabilities {
         self.capabilities

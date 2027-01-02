@@ -11,6 +11,7 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK,
     KindMask, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
@@ -126,7 +127,7 @@ pub(in super::super) fn collect_tokens(source: SourceText<'_>, bom: Offset) -> L
         bom,
         decode_buf: TomlTextBuf(String::new()),
         tokens: Vec::with_capacity(lexed.len()),
-        token_kinds: KindMask::EMPTY,
+        token_kinds: EMPTY_KIND_MASK,
     };
     {
         let mut receive = |event: Event| scanner.on_event(event);

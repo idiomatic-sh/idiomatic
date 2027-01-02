@@ -5,19 +5,20 @@ use super::passes::{bindings, expr_key, qualified, tokens};
 use super::schemas;
 use super::types::{
     CommentScratch, HsBindings, HsNode, KeyBuffer, QualifiedText, ScopeAction, SourceText, SpanKey,
-    TreePoint, TsTreeInput, TsTreeStorage, TsTreeViewSpec,
+    TreePoint, TsTreeInput, TsTreeStorage,
 };
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use crate::settings::Settings;
 use core::cell::{OnceCell, RefCell};
-use core::marker::PhantomData;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::{
+    LexicalScopeServicePort, ScopeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::lexical_scope::schema::{
     AnchorSpan, DeclOutcome, ScopeId, SemanticAnchorQuery, SymbolResolution,
 };
@@ -29,7 +30,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    TokenSelection, UNSUPPORTED_TOKEN_KIND_MASKS, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
@@ -40,79 +41,58 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
-use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
+use ryo_parser::tree::errors::ParseError;
+use ryo_parser::tree::types::{FlatNode, ParserSource, SourceSpan};
 use ryo_parser_haskell::{CommentSpan, Field as ParserField, LexToken, NodeKind};
 
-/// Internal view-binding contract mapping `TsTreeSessionService` to its borrowed `SyntaxTreeServicePort`.
-trait SyntaxTreeViewServicePort<'a> {
+/// Internal view-binding contract mapping `TsTreeSessionService` to its borrowed syntax-tree view.
+pub(super) trait SyntaxTreeViewServicePort<'a, I, G, B>
+where
+    B: LexicalScopeServicePort,
+{
     /// Borrowed read-only syntax tree implementation for one parsed Haskell file.
-    type View<'v>: SyntaxTreeServicePort
+    type View<'v>: SyntaxTreeServicePort + From<TsTreeInput<'v, I, G, B>>
     where
-        'a: 'v;
-
-    /// Build a borrowed read-only syntax tree over `spec`.
-    fn view<'v>(&self, spec: TsTreeViewSpec<'v>) -> Self::View<'v>
-    where
-        'a: 'v;
+        'a: 'v,
+        I: 'v,
+        G: 'v,
+        B: 'v;
 }
 
 /// Pure-Rust flat-preorder Haskell syntax-tree adapter (zero C FFI).
-pub(super) struct SyntaxTreeTsTreeAdapter<I, G, F, S> {
+#[derive(Clone)]
+pub(super) struct SyntaxTreeTsTreeAdapter<I, G> {
     /// Configured Haskell language settings.
     settings: Settings,
     /// Exclusive measurement kit injected at link time.
     instruments: I,
     /// Field-code encoder injected by the provider.
     nodes: G,
-    /// Shared zero-sized factory producing per-file `LexicalScopeServicePort` instances.
-    scope_factory: F,
-    /// Marker tying the concrete `LexicalScopeServicePort` type.
-    scope_marker: PhantomData<fn() -> S>,
 }
 
-impl<I: Clone, G: Clone, F: Clone, S> Clone for SyntaxTreeTsTreeAdapter<I, G, F, S> {
-    fn clone(&self) -> Self {
-        Self {
-            settings: self.settings,
-            instruments: self.instruments.clone(),
-            nodes: self.nodes.clone(),
-            scope_factory: self.scope_factory.clone(),
-            scope_marker: PhantomData,
-        }
-    }
-}
-
-impl<I, G, F, S> SyntaxTreeTsTreeAdapter<I, G, F, S>
+impl<I, G> SyntaxTreeTsTreeAdapter<I, G>
 where
     I: Instruments,
 {
-    /// Bind the adapter to Haskell settings, instruments, field-code service, and scope factory.
-    pub(super) const fn new(
-        settings: Settings,
-        instruments: I,
-        nodes: G,
-        scope_factory: F,
-    ) -> Self {
+    /// Bind the adapter to Haskell settings, instruments, and field-code service.
+    pub(super) const fn new(settings: Settings, instruments: I, nodes: G) -> Self {
         Self {
             settings,
             instruments,
             nodes,
-            scope_factory,
-            scope_marker: PhantomData,
         }
     }
 }
 
-impl<I, G, F, S> SyntaxTreeOutboundPort for SyntaxTreeTsTreeAdapter<I, G, F, S>
+impl<I, G> SyntaxTreeOutboundPort for SyntaxTreeTsTreeAdapter<I, G>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
     type Storage = TsTreeStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
-        = TsTreeSessionService<'a, I, G, F, S, C>
+        = TsTreeSessionService<'a, I, G, C>
     where
         Self: 'a;
 
@@ -135,24 +115,24 @@ where
 }
 
 /// Bound per-worker session lending one borrowed `SyntaxTreeServicePort` per Haskell file.
-pub(super) struct TsTreeSessionService<'a, I, G, F, S, C> {
+pub(super) struct TsTreeSessionService<'a, I, G, C> {
     /// Owning adapter with settings and instruments.
-    adapter: &'a SyntaxTreeTsTreeAdapter<I, G, F, S>,
+    adapter: &'a SyntaxTreeTsTreeAdapter<I, G>,
     /// Downstream engine consumer.
     consumer: &'a mut C,
     /// Worker-local reusable flat parser storage.
     storage: &'a mut TsTreeStorage,
 }
 
-impl<'a, I, G, F, S, C>
+impl<'a, I, G, C>
     From<(
-        &'a SyntaxTreeTsTreeAdapter<I, G, F, S>,
+        &'a SyntaxTreeTsTreeAdapter<I, G>,
         TreeSessionContext<'a, C, TsTreeStorage>,
-    )> for TsTreeSessionService<'a, I, G, F, S, C>
+    )> for TsTreeSessionService<'a, I, G, C>
 {
     fn from(
         (adapter, state): (
-            &'a SyntaxTreeTsTreeAdapter<I, G, F, S>,
+            &'a SyntaxTreeTsTreeAdapter<I, G>,
             TreeSessionContext<'a, C, TsTreeStorage>,
         ),
     ) -> Self {
@@ -164,45 +144,12 @@ impl<'a, I, G, F, S, C>
     }
 }
 
-impl<'a, I, G, F, S, C> SyntaxTreeViewServicePort<'a> for TsTreeSessionService<'a, I, G, F, S, C>
-where
-    I: Instruments,
-    G: NodeServicePort,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
-{
-    type View<'v>
-        = TsTreeService<'v, I, G, F, S>
-    where
-        'a: 'v;
-
-    fn view<'v>(&self, spec: TsTreeViewSpec<'v>) -> Self::View<'v>
-    where
-        'a: 'v,
-    {
-        Self::View::from(TsTreeInput {
-            nodes: spec.nodes,
-            tokens: spec.tokens,
-            comment_spans: spec.comment_spans,
-            token_kinds: spec.token_kinds,
-            source: spec.source,
-            source_len: spec.source_len,
-            nodes_port: &self.adapter.nodes,
-            instruments: &self.adapter.instruments,
-            scope_factory: &self.adapter.scope_factory,
-            comments: spec.comments,
-            scope_marker: PhantomData,
-        })
-    }
-}
-
-impl<I, G, F, S, C> SyntaxTreeSessionServicePort for TsTreeSessionService<'_, I, G, F, S, C>
+impl<'a, I, G, C> SyntaxTreeSessionServicePort for TsTreeSessionService<'a, I, G, C>
 where
     I: Instruments,
     G: NodeServicePort + Send + Sync + 'static,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
     C: TreeConsumerServicePort,
+    Self: SyntaxTreeViewServicePort<'a, I, G, C::Scopes>,
 {
     fn open_tree(
         &mut self,
@@ -220,14 +167,29 @@ where
         };
 
         facts::reset_storage(self.storage);
+        let validator = self.consumer.flat_tree_validator();
+        let parser_source = ParserSource::from(text);
         let parse_res = self
             .adapter
             .instruments
             .measure(TreePoint::Parse.into(), || {
-                self.storage
-                    .parser
-                    .parse(ParserSource::from(text))
-                    .map(|parsed| parsed.extra)
+                let parsed = self.storage.parser.parse(parser_source)?;
+                validator
+                    .validate_flat_tree(parsed.tree, parser_source)
+                    .map_err(ParseError::InvalidTree)?;
+                let summary = parsed.extra;
+                validator
+                    .validate_monotonic_spans(
+                        parser_source,
+                        self.storage.parser.comment_spans().iter().map(|comment| {
+                            SourceSpan {
+                                start: comment.start,
+                                end: comment.end,
+                            }
+                        }),
+                    )
+                    .map_err(ParseError::InvalidTree)?;
+                Ok(summary)
             });
 
         let summary = match parse_res {
@@ -248,21 +210,27 @@ where
 
         let token_kinds = schemas::build_token_mask(summary);
         let mut local_storage = core::mem::replace(&mut *self.storage, schemas::new_storage());
+        let scopes = self.consumer.lexical_scopes();
         let walk_result = {
             let Ok(tree) = local_storage.parser.tree() else {
                 *self.storage = local_storage;
                 facts::reset_storage(self.storage);
                 return Err(WalkError::Library);
             };
-            let view = self.view(TsTreeViewSpec {
-                nodes: tree.as_slice(),
-                tokens: local_storage.parser.tokens(),
-                comment_spans: local_storage.parser.comment_spans(),
-                token_kinds,
-                source: SourceText(text),
-                source_len,
-                comments: &mut local_storage.comments,
-            });
+            let view = <Self as SyntaxTreeViewServicePort<'_, I, G, C::Scopes>>::View::from(
+                TsTreeInput {
+                    nodes: tree.nodes,
+                    tokens: local_storage.parser.tokens(),
+                    comment_spans: local_storage.parser.comment_spans(),
+                    token_kinds,
+                    source: SourceText(text),
+                    source_len,
+                    nodes_port: &self.adapter.nodes,
+                    instruments: &self.adapter.instruments,
+                    scopes: &scopes,
+                    comments: &mut local_storage.comments,
+                },
+            );
             C::Walk::from((&mut *self.consumer, &view)).run()
         };
         *self.storage = local_storage;
@@ -273,9 +241,9 @@ where
 }
 
 /// Read-only pure language-fact view over one validated flat preorder Haskell node slice.
-pub(super) struct TsTreeService<'ast, I, G, F, S>
+pub(super) struct TsTreeService<'ast, I, G, B>
 where
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
     /// Validated contiguous 16-byte flat preorder Haskell AST nodes.
     nodes: &'ast [FlatNode<NodeKind, ParserField>],
@@ -293,8 +261,8 @@ where
     nodes_port: &'ast G,
     /// Exclusive measurement kit.
     instruments: &'ast I,
-    /// Shared lexical scope service factory closure.
-    scope_factory: &'ast F,
+    /// Shared lexical scope service opening per-file sessions.
+    scopes: &'ast B,
     /// Borrowed worker-local mutable comments buffer consumed at most once on demand.
     comments_scratch: RefCell<CommentScratch<'ast>>,
     /// Lazily materialized comments, haddock, and pragmas frozen from worker storage in byte order.
@@ -302,16 +270,16 @@ where
     /// Lazily resolved import-aware qualified names keyed by `SpanKey`.
     qualified: OnceCell<FxHashMap<SpanKey, QualifiedText>>,
     /// Lazily built Haskell lexical scope and binding table with O(1) anchors.
-    bindings: OnceCell<HsBindings<S>>,
+    bindings: OnceCell<HsBindings<B::Session>>,
     /// Reusable per-file scratch buffer for canonical `ExpressionKey` formatting.
     expr_key_scratch: RefCell<KeyBuffer>,
 }
 
-impl<'ast, I, G, F, S> From<TsTreeInput<'ast, I, G, F, S>> for TsTreeService<'ast, I, G, F, S>
+impl<'ast, I, G, B> From<TsTreeInput<'ast, I, G, B>> for TsTreeService<'ast, I, G, B>
 where
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
-    fn from(input: TsTreeInput<'ast, I, G, F, S>) -> Self {
+    fn from(input: TsTreeInput<'ast, I, G, B>) -> Self {
         Self {
             nodes: input.nodes,
             tokens: input.tokens,
@@ -321,7 +289,7 @@ where
             source_len: input.source_len,
             nodes_port: input.nodes_port,
             instruments: input.instruments,
-            scope_factory: input.scope_factory,
+            scopes: input.scopes,
             comments_scratch: RefCell::new(CommentScratch::Available(input.comments)),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
@@ -331,11 +299,10 @@ where
     }
 }
 
-impl<I, G, F, S> TsTreeService<'_, I, G, F, S>
+impl<I, G, B> TsTreeService<'_, I, G, B>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
     /// Lazily build or borrow the import-aware qualified name lookup table.
     fn ensure_qualified(&self) -> &FxHashMap<SpanKey, QualifiedText> {
@@ -347,14 +314,14 @@ where
     }
 
     /// Lazily build or borrow the shared lexical scope service and O(1) declaration anchors.
-    fn ensure_bindings(&self) -> &HsBindings<S> {
+    fn ensure_bindings(&self) -> &HsBindings<B::Session> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(TreePoint::Bindings.into(), || {
                 let root_span = ByteSpan {
                     start: Offset::from(0_u32),
                     end: self.source_len,
                 };
-                let mut scope = (self.scope_factory)(self.instruments.clone(), root_span);
+                let mut scope = self.scopes.open(root_span);
                 let actions = bindings::collect_binding_actions(self.nodes, self.source);
                 let mut anchors = FxHashMap::with_hasher(FxBuildHasher);
                 for action in actions {
@@ -427,13 +394,12 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for TsPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<I, G, F, S, V> PreorderWalkServicePort
-    for TsPreorderWalkService<'_, TsTreeService<'_, I, G, F, S>, V>
+impl<I, G, B, V> PreorderWalkServicePort
+    for TsPreorderWalkService<'_, TsTreeService<'_, I, G, B>, V>
 where
     I: Instruments,
     G: NodeServicePort,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
     V: PreorderVisitorServicePort<HsNode>,
 {
     fn run(self) -> Result<(), WalkError> {
@@ -454,9 +420,9 @@ where
                 continue;
             }
             let Some(&flat) = nodes.get(idx) else { break };
-            let kind = schemas::flat_kind_bits(flat.kind());
-            let leaf = schemas::flat_is_leaf(flat.kind());
-            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
+            let kind = schemas::flat_kind_bits(flat.kind);
+            let leaf = schemas::flat_is_leaf(flat.kind);
+            let end = schemas::u32_to_usize(u32::from(flat.subtree_end))
                 .clamp(idx.saturating_add(1_usize), nodes.len());
             let interest = if struct_depth > 0_usize {
                 self.visitor.structural_interest(kind)
@@ -506,12 +472,11 @@ where
     }
 }
 
-impl<I, G, F, S> SyntaxTreeServicePort for TsTreeService<'_, I, G, F, S>
+impl<I, G, B> SyntaxTreeServicePort for TsTreeService<'_, I, G, B>
 where
     I: Instruments,
     G: NodeServicePort,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
+    B: LexicalScopeServicePort,
 {
     type Node = HsNode;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
@@ -538,12 +503,12 @@ where
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        schemas::flat_is_leaf(schemas::require_node(self.nodes, node).kind())
+        schemas::flat_is_leaf(schemas::require_node(self.nodes, node).kind)
     }
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
-        schemas::sibling_edges_of(schemas::require_node(self.nodes, node).sibling_position())
+        schemas::sibling_edges_of(schemas::require_node(self.nodes, node).sibling_position)
     }
 
     #[inline]
@@ -601,7 +566,7 @@ where
         }
         if property == SyntaxProperty::QualifiedName {
             let flat = schemas::require_node(self.nodes, node);
-            if tokens::is_qualified_kind(flat.kind()) == Flag::Lowered {
+            if tokens::is_qualified_kind(flat.kind) == Flag::Lowered {
                 return Ok(SyntaxFactBytes::Absent);
             }
             let span = schemas::flat_span(flat);
@@ -623,7 +588,7 @@ where
         let flat = schemas::require_node(self.nodes, node);
         let span = schemas::flat_span(flat);
         if property == SyntaxProperty::QualifiedName {
-            if tokens::is_qualified_kind(flat.kind()) == Flag::Lowered {
+            if tokens::is_qualified_kind(flat.kind) == Flag::Lowered {
                 return Ok(SyntaxValue::Absent);
             }
             return if let Some(name) = self.ensure_qualified().get(&SpanKey::from(span)) {
@@ -659,7 +624,7 @@ where
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        schemas::flat_kind_bits(schemas::require_node(self.nodes, node).kind())
+        schemas::flat_kind_bits(schemas::require_node(self.nodes, node).kind)
     }
 
     fn span_tokens(
@@ -683,7 +648,7 @@ where
         AbsentNodeMask::Unsupported
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {

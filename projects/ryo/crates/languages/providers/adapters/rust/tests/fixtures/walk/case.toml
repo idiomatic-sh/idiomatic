@@ -13,6 +13,7 @@ roles = ["expected"]
 sha256 = "f5b854da010f3d4e577a33aff6de913c70880886dafdf67a4f325fd3d3321233"
 
 [components]
+"connection.validate_source" = "src/domain/connection/service.rs"
 "fields.role" = "src/domain/fields/service.rs"
 "labels.names" = "src/domain/labels/service.rs"
 "syntax.vocabulary" = "src/domain/syntax/service.rs"
@@ -20,6 +21,7 @@ sha256 = "f5b854da010f3d4e577a33aff6de913c70880886dafdf67a4f325fd3d3321233"
 "ra_tree.open_tree" = "src/outbound/syntax_tree/adapters/ra_tree/adapter.rs"
 
 [operations]
+"connection.validate_source" = 1
 "fields.role" = 1
 "labels.names" = 1
 "syntax.vocabulary" = 1
@@ -27,6 +29,7 @@ sha256 = "f5b854da010f3d4e577a33aff6de913c70880886dafdf67a4f325fd3d3321233"
 "ra_tree.open_tree" = 1
 
 [expected_outputs]
+"connection.validate_source" = ["validated-source"]
 "fields.role" = ["field-roles"]
 "labels.names" = ["field-names"]
 "syntax.vocabulary" = ["walk-vocabulary"]

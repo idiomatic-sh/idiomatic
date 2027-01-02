@@ -4,34 +4,27 @@ use super::adapter::{
     SqlSessionService, SqlTreeService, SyntaxTreeSqlparserTreeAdapter, TreeSession,
 };
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
-use ryo_language::{ByteSpan, Instruments};
+use ryo_language::Instruments;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 
 /// Construct the `sqlparser` syntax-tree adapter.
 #[must_use = "constructs the sqlparser syntax-tree adapter"]
-pub(crate) const fn new<I, F, S>(
-    instruments: I,
-    make_scope: F,
-) -> impl SyntaxTreeOutboundPort + Clone
+pub(crate) const fn new<I>(instruments: I) -> impl SyntaxTreeOutboundPort + Clone
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
-    SyntaxTreeSqlparserTreeAdapter::new(instruments, make_scope)
+    SyntaxTreeSqlparserTreeAdapter::new(instruments)
 }
 
-impl<I, F, S, C> TreeSession<I, F, S> for SqlSessionService<'_, I, F, S, C>
+impl<I, C> TreeSession<I, C::Scopes> for SqlSessionService<'_, I, C>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    C: TreeConsumerServicePort,
 {
     type Tree<'a>
-        = SqlTreeService<'a, I, F, S>
+        = SqlTreeService<'a, I, C::Scopes>
     where
         Self: 'a,
         I: 'a,
-        F: 'a,
-        S: 'a;
+        C::Scopes: 'a;
 }

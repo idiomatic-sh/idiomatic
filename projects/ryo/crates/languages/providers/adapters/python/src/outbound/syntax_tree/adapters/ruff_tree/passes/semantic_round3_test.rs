@@ -18,6 +18,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk as NoopLex;
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK,
     KindMask, NodeList, NodeLookup, SemanticEdge, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
@@ -27,6 +28,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
 };
 use ryo_language::{ByteSpan, Flag, NameText, SyntaxAcceptance, SyntaxProperty};
 use std::fmt::Write as _;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 fn open_tree<P, C>(
     adapter: &P,
@@ -75,6 +78,15 @@ impl<'a, T> From<(&'a mut NameFactCollector, &'a T)> for NameFactWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for NameFactCollector {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -128,6 +140,15 @@ impl<'a, T> From<(&'a mut EqualSpanConsumer, &'a T)> for EqualSpanWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for EqualSpanConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -226,6 +247,15 @@ impl<'a, T> From<(&'a mut BareExprConsumer, &'a T)> for BareExprWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for BareExprConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -278,6 +308,15 @@ impl<'a, T> From<(&'a mut WideLocateConsumer, &'a T)> for WideLocateWalk<'a, T> 
 }
 
 impl TreeConsumerServicePort for WideLocateConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -333,6 +372,15 @@ impl<'a, T> From<(&'a mut MaskConsumer, &'a T)> for MaskWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for MaskConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -349,7 +397,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for MaskWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let mut file_toks = SyntaxTokenList(Vec::new());
         self.1.file_tokens(TokenSelection::All, &mut file_toks);
-        let mut actual = KindMask::EMPTY;
+        let mut actual = EMPTY_KIND_MASK;
         for tok in &file_toks.0 {
             actual.extend([tok.kind]);
         }
@@ -555,8 +603,8 @@ pub(super) fn run_round3_exact_whitespace_masks() {
 
     for (name, bytes, expect_present, expect_adjacent) in cases {
         let mut consumer = MaskConsumer {
-            present: KindMask::EMPTY,
-            adjacent: KindMask::EMPTY,
+            present: EMPTY_KIND_MASK,
+            adjacent: EMPTY_KIND_MASK,
         };
         assert_eq!(
             open_with(&mut consumer, name, bytes),
@@ -575,8 +623,8 @@ pub(super) fn run_round3_exact_whitespace_masks() {
     // Genuine consecutive significant tokens (`"a" "b"`) and consecutive trivia (`\n\n\n`)
     // MUST still set `adjacent_token_mask`.
     let mut adj_consumer = MaskConsumer {
-        present: KindMask::EMPTY,
-        adjacent: KindMask::EMPTY,
+        present: EMPTY_KIND_MASK,
+        adjacent: EMPTY_KIND_MASK,
     };
     assert_eq!(
         open_with(&mut adj_consumer, "adjacent.py", b"x = \"a\" \"b\"\n\n\n"),
@@ -620,6 +668,15 @@ impl<'a, L> From<(&'a mut RejectProbeConsumer, &'a L)> for RejectProbeLexWalk<'a
 }
 
 impl TreeConsumerServicePort for RejectProbeConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         self.diagnostics.push(span);
@@ -638,7 +695,7 @@ impl<L: LexicalFileServicePort> TreeWalkServicePort for RejectProbeLexWalk<'_, L
     fn run(&mut self) -> Result<(), WalkError> {
         self.0.comment_count = self.1.comments().len();
         let comment_bits = syntax_types::kind_bits(Kind::Token(Token::Comment));
-        let mut comment_mask = KindMask::EMPTY;
+        let mut comment_mask = EMPTY_KIND_MASK;
         comment_mask.extend([comment_bits]);
         let mut toks = SyntaxTokenList(Vec::new());
         self.1

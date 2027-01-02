@@ -6,11 +6,12 @@ use instrumentation::{Instruments, Off};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    DiagnosticSpanList, KindMask, NodeInterest, TokenSelection,
+    DiagnosticSpanList, EMPTY_KIND_MASK, NodeInterest, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -44,6 +45,8 @@ use ryo_operators::direct_match::interface::DirectMatchServicePort;
 use ryo_operators::direct_match::schema::{
     DirectHit, DirectHitList, DirectProgram, FileContext, WalkObserver,
 };
+use ryo_operators::flat_tree_validator;
+use ryo_operators::lexical_scope;
 use ryo_operators::walk_runner;
 use ryo_operators::walk_runner::concepts::walk_pass::interface::{
     WalkPassServicePort, WalkPassSessionServicePort,
@@ -55,6 +58,7 @@ use ryo_operators::walk_runner::interface::WalkRunnerServicePort;
 use ryo_operators::walk_runner::types::{
     ActiveDispatch, ExtractTarget, RunnerScratch, WalkMatchTarget, WalkPhase, WalkRunInput,
 };
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -68,6 +72,8 @@ struct PassProbe<
     E: EvaluatorServicePort,
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
+    Ls: LexicalScopeServicePort,
+    Fv: FlatTreeValidatorServicePort,
 > {
     /// Walk pass service under test.
     pass: &'a P,
@@ -83,6 +89,10 @@ struct PassProbe<
     screener: &'a Sc,
     /// Token-roots service paired with `pass`.
     token_roots: &'a Tr,
+    /// Lexical scope service supplied to the provider.
+    scopes: Ls,
+    /// Flat-tree invariant validator supplied to the provider.
+    validator: Fv,
     /// Compiled program under test.
     program: &'a DirectProgram,
     /// Borrowed source bytes for the walk.
@@ -101,10 +111,12 @@ struct PassProbeWalk<
     E: EvaluatorServicePort,
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
+    Ls: LexicalScopeServicePort,
+    Fv: FlatTreeValidatorServicePort,
     T,
 > {
     /// Outer probe state.
-    probe: &'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>,
+    probe: &'a mut PassProbe<'p, P, M, Td, E, Sc, Tr, Ls, Fv>,
     /// Borrowed live syntax tree.
     tree: &'a T,
 }
@@ -118,11 +130,13 @@ impl<
     E: EvaluatorServicePort,
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
+    Ls: LexicalScopeServicePort,
+    Fv: FlatTreeValidatorServicePort,
     T,
-> From<(&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a T)>
-    for PassProbeWalk<'a, 'p, P, M, Td, E, Sc, Tr, T>
+> From<(&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr, Ls, Fv>, &'a T)>
+    for PassProbeWalk<'a, 'p, P, M, Td, E, Sc, Tr, Ls, Fv, T>
 {
-    fn from((probe, tree): (&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a T)) -> Self {
+    fn from((probe, tree): (&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr, Ls, Fv>, &'a T)) -> Self {
         Self { probe, tree }
     }
 }
@@ -139,10 +153,12 @@ impl<
     E: EvaluatorServicePort,
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
+    Ls: LexicalScopeServicePort,
+    Fv: FlatTreeValidatorServicePort,
     L,
-> From<(&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a L)> for PassProbeLexicalWalk
+> From<(&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr, Ls, Fv>, &'a L)> for PassProbeLexicalWalk
 {
-    fn from(_: (&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a L)) -> Self {
+    fn from(_: (&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr, Ls, Fv>, &'a L)) -> Self {
         Self
     }
 }
@@ -161,14 +177,26 @@ impl<
     E: EvaluatorServicePort,
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
-> TreeConsumerServicePort for PassProbe<'p, P, M, Td, E, Sc, Tr>
+    Ls: LexicalScopeServicePort,
+    Fv: FlatTreeValidatorServicePort,
+> TreeConsumerServicePort for PassProbe<'p, P, M, Td, E, Sc, Tr, Ls, Fv>
 {
+    type Scopes = Ls;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        self.scopes.clone()
+    }
+
+    type FlatTreeValidator = Fv;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        self.validator.clone()
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         let ByteSpan { .. } = span;
     }
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = PassProbeWalk<'a, 'p, P, M, Td, E, Sc, Tr, T>
+        = PassProbeWalk<'a, 'p, P, M, Td, E, Sc, Tr, Ls, Fv, T>
     where
         Self: 'a;
     type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
@@ -177,7 +205,8 @@ impl<
         Self: 'a;
 }
 
-impl<P, M, Td, E, Sc, Tr, T> TreeWalkServicePort for PassProbeWalk<'_, '_, P, M, Td, E, Sc, Tr, T>
+impl<P, M, Td, E, Sc, Tr, Ls, Fv, T> TreeWalkServicePort
+    for PassProbeWalk<'_, '_, P, M, Td, E, Sc, Tr, Ls, Fv, T>
 where
     P: WalkPassServicePort,
     M: MatcherServicePort,
@@ -185,6 +214,8 @@ where
     E: EvaluatorServicePort,
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
+    Ls: LexicalScopeServicePort,
+    Fv: FlatTreeValidatorServicePort,
     T: SyntaxTreeServicePort,
 {
     fn run(&mut self) -> Result<(), WalkError> {
@@ -227,7 +258,7 @@ where
                     program: self.probe.program,
                     source: self.probe.source,
                     line_starts: &mut line_starts,
-                    selection: TokenSelection::Only(KindMask::EMPTY),
+                    selection: TokenSelection::Only(EMPTY_KIND_MASK),
                 },
                 &mut tok_hits,
             )?;
@@ -349,6 +380,8 @@ fn verify_consumer_surface<R: WalkRunnerServicePort>(
             end: Offset(1),
         },
     );
+    let _scopes = TreeConsumerServicePort::lexical_scopes(&consumer);
+    let _validator = TreeConsumerServicePort::flat_tree_validator(&consumer);
     TreeConsumerServicePort::finish_unreported(&mut consumer);
 }
 
@@ -426,6 +459,8 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         evaluator: &probe_eval,
         screener: &probe_sc,
         token_roots: &probe_tr,
+        scopes: lexical_scope::factory::new(Off),
+        validator: flat_tree_validator::factory::new(Off),
         program: &program,
         source: SourceBytes::from(source.as_bytes()),
         observed_interest: NodeInterest::SkipSubtree,
@@ -455,9 +490,13 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
+        lexical_scope::factory::new(Off),
+        ryo_operators::flat_tree_validator::factory::new(Off),
         Off,
     );
     let mut runner_scratch = WalkRunnerServicePort::new_scratch(&runner);
+    let _scopes = WalkRunnerServicePort::runner_scopes(&runner);
+    let _validator = WalkRunnerServicePort::runner_flat_tree_validator(&runner);
     verify_consumer_surface(&runner, &mut runner_scratch, source);
     if WalkRunnerServicePort::screen_file(
         &runner,
@@ -495,8 +534,9 @@ fn run_walk_runner_with_kits(
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        runner_kit,
-    );
+        lexical_scope::factory::new(Off),
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        runner_kit,);
     let mut exec = ryo_operators::factory::new(&provider, runner, Off);
     let outcome = DirectMatchServicePort::execute(
         &mut exec,

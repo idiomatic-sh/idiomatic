@@ -10,6 +10,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -17,7 +18,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeList, SyntaxFactBytesView, SyntaxToken, SyntaxTokenList, TokenSelection,
+    EMPTY_KIND_MASK, NodeList, SyntaxFactBytesView, SyntaxToken, SyntaxTokenList, TokenSelection,
     TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
@@ -40,6 +41,11 @@ use ryo_language::{ProviderCapabilities, RawNameNormalization};
 use ryo_parser::tree::types::FlatNode;
 use ryo_parser_json::{Field, NodeKind, RETAIN_NODE_CAP};
 use std::sync::Arc;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::{
+    RejectingValidatorConsumer, TestFlatTreeValidator,
+};
+use ryo_parser::flat_tree_validator::interface_test::RejectingFlatTreeValidator;
 
 macro_rules! impl_tree_consumer {
     ($consumer:ty, $walk:ident) => {
@@ -49,6 +55,15 @@ macro_rules! impl_tree_consumer {
             }
         }
         impl TreeConsumerServicePort for $consumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
             fn finish_unreported(&mut self) {}
             fn syntax_diagnostic(&mut self, span: ByteSpan) {
                 let ByteSpan { .. } = span;
@@ -457,7 +472,7 @@ impl_tree_consumer!(WsEnumConsumer, WsEnumWalk);
 impl<T: SyntaxTreeServicePort> TreeWalkServicePort for WsEnumWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Ws));
-        let mut ws_mask = KindMask::EMPTY;
+        let mut ws_mask = EMPTY_KIND_MASK;
         ws_mask.extend([ws_kind]);
         let ws_only = TokenSelection::Only(ws_mask);
         self.0.has_ws = Some(self.1.has_token_kind(ws_kind));
@@ -572,7 +587,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for JsonAdapterPro
         self.0.storage()
     }
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("json-text"));
         vocab
     }
@@ -617,6 +632,47 @@ fn check_probed_laziness_and_storage() -> Result<SyntaxAcceptance, WalkError> {
         lazy_calls,
         cap_bytes,
     };
+    let mut storage = provider.storage();
+    for (file, body) in [
+        ("strict.json", br#"{"ok": true}"#.as_slice()),
+        ("relaxed.jsonc", br#"// comment\n{"ok": true,}"#.as_slice()),
+    ] {
+        let mut rejecting = RejectingValidatorConsumer {
+            mode: RejectingFlatTreeValidator::RejectTree,
+            walk_calls: 0_usize,
+        };
+        let rejected = JsonProbeSession::from((
+            &provider,
+            TreeSessionContext {
+                consumer: &mut rejecting,
+                storage: &mut storage,
+            },
+        ))
+        .open_tree(NameText::from(file), ByteSlice::from(body));
+        assert_eq!(
+            rejected,
+            Err(WalkError::Library),
+            "rejecting DIP validator on {file} must abort with WalkError::Library"
+        );
+        assert_eq!(
+            rejecting.walk_calls, 0_usize,
+            "rejecting DIP validator on {file} must abort before walking"
+        );
+    }
+    let mut recovery = NoopConsumer::default();
+    let recovered = JsonProbeSession::from((
+        &provider,
+        TreeSessionContext {
+            consumer: &mut recovery,
+            storage: &mut storage,
+        },
+    ))
+    .open_tree(
+        NameText::from("recovery.json"),
+        ByteSlice::from(br#"{"ok": true}"#.as_slice()),
+    )?;
+    assert_eq!(recovered, SyntaxAcceptance::Accepted);
+    assert_eq!(recovery.visited, 1_usize);
     provider_contract::check_provider_invariants_with_probe(
         &provider,
         ProviderContractSpec {

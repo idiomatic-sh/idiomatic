@@ -34,7 +34,7 @@ fn import_item_leaf<'ast>(
     source: SourceText<'ast>,
 ) -> HsText<'ast> {
     if matches!(
-        cflat.kind(),
+        cflat.kind,
         NodeKind::Variable
             | NodeKind::Constructor
             | NodeKind::Operator
@@ -43,12 +43,12 @@ fn import_item_leaf<'ast>(
     ) {
         return schemas::flat_text(cflat, source);
     }
-    if cflat.kind() == NodeKind::PrefixId
+    if cflat.kind == NodeKind::PrefixId
         && let NodeSlot::Present(sub) = schemas::first_child(nodes, idx)
     {
         let sflat = schemas::require_node(nodes, sub);
         if matches!(
-            sflat.kind(),
+            sflat.kind,
             NodeKind::Operator | NodeKind::ConstructorOperator | NodeKind::Variable
         ) {
             return schemas::flat_text(sflat, source);
@@ -93,13 +93,13 @@ impl ImportEnv {
     /// Lower `implicit_prelude` when any top-level `LANGUAGE` pragma enables `NoImplicitPrelude`.
     fn scan_pragmas(&mut self, nodes: &[FlatNode<NodeKind, Field>], source: SourceText<'_>) {
         let root_flat = schemas::require_node(nodes, HsNode(0_u32));
-        let end = u32::from(root_flat.subtree_end());
+        let end = u32::from(root_flat.subtree_end);
         let mut idx = 1_u32;
         while idx < end {
             let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if cflat.kind() == NodeKind::Pragma
+            if cflat.kind == NodeKind::Pragma
                 && schemas::flat_text(cflat, source)
                     .0
                     .split_once(NO_IMPLICIT_PRELUDE)
@@ -108,7 +108,7 @@ impl ImportEnv {
                 self.implicit_prelude = Flag::Lowered;
                 return;
             }
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
     }
 
@@ -121,7 +121,7 @@ impl ImportEnv {
         mut target: ImportListTarget<'_>,
     ) {
         let lflat = schemas::require_node(nodes, list);
-        let lend = u32::from(lflat.subtree_end());
+        let lend = u32::from(lflat.subtree_end);
         let mut idx = list.0.saturating_add(1_u32);
         let mut item_end = 0_u32;
         while idx < lend {
@@ -129,11 +129,11 @@ impl ImportEnv {
                 break;
             };
             if idx >= item_end {
-                if cflat.kind() == NodeKind::ImportName {
-                    item_end = u32::from(cflat.subtree_end());
+                if cflat.kind == NodeKind::ImportName {
+                    item_end = u32::from(cflat.subtree_end);
                     idx = idx.saturating_add(1_u32);
                 } else {
-                    idx = u32::from(cflat.subtree_end());
+                    idx = u32::from(cflat.subtree_end);
                 }
                 continue;
             }
@@ -156,7 +156,7 @@ impl ImportEnv {
                 }
                 idx = item_end;
             } else {
-                idx = u32::from(cflat.subtree_end());
+                idx = u32::from(cflat.subtree_end);
             }
         }
     }
@@ -171,7 +171,7 @@ impl ImportEnv {
         qual_buf: &mut QualBuf,
     ) {
         let imp_flat = schemas::require_node(nodes, imp);
-        if imp_flat.kind() != NodeKind::Import {
+        if imp_flat.kind != NodeKind::Import {
             return;
         }
         let NodeSlot::Present(mod_node) = schemas::child_by_field(nodes, imp, Field::Module) else {
@@ -181,10 +181,10 @@ impl ImportEnv {
             .0
             .trim_end_matches('.');
         let list_node = schemas::child_by_field(nodes, imp, Field::Names);
-        let imp_start = u32::from(imp_flat.start());
+        let imp_start = u32::from(imp_flat.start);
         let kw_end = match list_node {
-            NodeSlot::Present(ln) => u32::from(schemas::require_node(nodes, ln).start()),
-            NodeSlot::Absent => u32::from(imp_flat.end()),
+            NodeSlot::Present(ln) => u32::from(schemas::require_node(nodes, ln).start),
+            NodeSlot::Absent => u32::from(imp_flat.end),
         };
         let mut qualified = Flag::Lowered;
         let mut hiding = Flag::Lowered;
@@ -256,13 +256,13 @@ impl ImportEnv {
             return;
         };
         let dflat = schemas::require_node(nodes, decls_node);
-        let dend = u32::from(dflat.subtree_end());
+        let dend = u32::from(dflat.subtree_end);
         let mut idx = decls_node.0.saturating_add(1_u32);
         while idx < dend {
             let Some(&decl) = nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if matches!(decl.kind(), NodeKind::Function | NodeKind::Bind)
+            if matches!(decl.kind, NodeKind::Function | NodeKind::Bind)
                 && let NodeSlot::Present(name_node) =
                     schemas::child_by_field(nodes, HsNode(idx), Field::Name)
             {
@@ -271,7 +271,7 @@ impl ImportEnv {
                     self.local_top_decls.extend([OwnedIdent(Box::from(text.0))]);
                 }
             }
-            idx = u32::from(decl.subtree_end());
+            idx = u32::from(decl.subtree_end);
         }
     }
 
@@ -420,7 +420,7 @@ impl QualifyStack {
     /// Push direct AST children of `node` onto `self` in source pop order.
     fn push_ast_children(&mut self, nodes: &[FlatNode<NodeKind, Field>], node: HsNode) {
         let pflat = schemas::require_node(nodes, node);
-        let pend = u32::from(pflat.subtree_end());
+        let pend = u32::from(pflat.subtree_end);
         let base = self.steps.len();
         let mut idx = node.0.saturating_add(1_u32);
         while idx < pend {
@@ -428,7 +428,7 @@ impl QualifyStack {
                 break;
             };
             self.steps.push(QualifyStep::Visit(HsNode(idx)));
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         if let Some(pushed) = self.steps.get_mut(base..) {
             pushed.reverse();
@@ -438,14 +438,14 @@ impl QualifyStack {
     /// Push all direct children of a pattern node for iterative pattern-variable binding.
     fn push_pattern_children(&mut self, nodes: &[FlatNode<NodeKind, Field>], node: HsNode) {
         let pflat = schemas::require_node(nodes, node);
-        let pend = u32::from(pflat.subtree_end());
+        let pend = u32::from(pflat.subtree_end);
         let mut idx = node.0.saturating_add(1_u32);
         while idx < pend {
             let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
             self.steps.push(QualifyStep::BindPattern(HsNode(idx)));
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
     }
 }
@@ -462,14 +462,14 @@ pub(in super::super) fn collect_qualified_names(
     env.scan_pragmas(nodes, source);
     if let NodeSlot::Present(imports_node) = schemas::child_by_field(nodes, root, Field::Imports) {
         let iflat = schemas::require_node(nodes, imports_node);
-        let iend = u32::from(iflat.subtree_end());
+        let iend = u32::from(iflat.subtree_end);
         let mut idx = imports_node.0.saturating_add(1_u32);
         while idx < iend {
             let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
             env.record_import_decl(nodes, tokens, HsNode(idx), source, &mut qual_buf);
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
     }
     env.scan_top_level_decls(nodes, source);
@@ -491,7 +491,7 @@ pub(in super::super) fn collect_qualified_names(
             }
             QualifyStep::BindPattern(pat_node) => {
                 let pflat = schemas::require_node(nodes, pat_node);
-                if pflat.kind() == NodeKind::Variable {
+                if pflat.kind == NodeKind::Variable {
                     let text = schemas::flat_text(pflat, source);
                     if !text.0.is_empty() {
                         scopes.bind(text);
@@ -506,7 +506,7 @@ pub(in super::super) fn collect_qualified_names(
         let flat = schemas::require_node(nodes, node);
         let span = SpanKey::from(schemas::flat_span(flat));
 
-        if flat.kind() == NodeKind::Qualified {
+        if flat.kind == NodeKind::Qualified {
             if let ResolvedName::Found(resolved) =
                 env.resolve_qualified(nodes, node, source, &mut qual_buf)
             {
@@ -516,7 +516,7 @@ pub(in super::super) fn collect_qualified_names(
         }
 
         if matches!(
-            flat.kind(),
+            flat.kind,
             NodeKind::Variable
                 | NodeKind::Constructor
                 | NodeKind::Operator
@@ -533,7 +533,7 @@ pub(in super::super) fn collect_qualified_names(
         }
 
         let introduces_scope = matches!(
-            flat.kind(),
+            flat.kind,
             NodeKind::Function
                 | NodeKind::Lambda
                 | NodeKind::Alternative

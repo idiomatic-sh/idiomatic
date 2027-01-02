@@ -154,7 +154,7 @@ impl ElixirParserState<'_> {
         let idx = self.draft.alloc(
             kind,
             Field::None,
-            SourceSpan::range(start, end),
+            SourceSpan { start: start, end: end },
             ElixirDraftMeta {
                 op,
                 call_flags: DraftCallFlags::EMPTY,

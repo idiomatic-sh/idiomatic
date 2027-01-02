@@ -1,17 +1,23 @@
-//! Unit tests verifying display formatting and conversions for `FlatWalkError`.
+//! Unit tests verifying display formatting, matching, and conversions for `FlatWalkError`.
 
 use super::errors::FlatWalkError;
 use crate::tree::errors::InvariantError;
 
 #[test]
-fn flat_walk_error_formats_invariant_and_visitor_variants() {
-    let invalid: FlatWalkError<&str> = FlatWalkError::from(InvariantError::EmptyTree);
-    assert_eq!(
-        invalid,
-        FlatWalkError::InvalidTree(InvariantError::EmptyTree)
-    );
-    assert_ne!(invalid.to_string(), "");
-
-    let visitor = FlatWalkError::Visitor("aborted");
-    assert_ne!(visitor.to_string(), "");
+fn flat_walk_error_formats_and_matches_every_variant() {
+    let cases = [
+        FlatWalkError::<&str>::from(InvariantError::EmptyTree),
+        FlatWalkError::Visitor("aborted"),
+    ];
+    assert_eq!(cases[0], FlatWalkError::InvalidTree(InvariantError::EmptyTree));
+    let mut tags = Vec::new();
+    for error in cases {
+        assert_ne!(error.to_string(), "");
+        let tag = match error {
+            FlatWalkError::InvalidTree(_) => "invalid_tree",
+            FlatWalkError::Visitor(_) => "visitor",
+        };
+        tags.push(tag);
+    }
+    assert_eq!(tags, ["invalid_tree", "visitor"]);
 }

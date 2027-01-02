@@ -69,10 +69,11 @@ impl ExMatchDelim {
     /// Checked conversion to a token-stream index.
     #[inline]
     pub(crate) fn to_tok_pos(self) -> Result<ExTokPos, ParseError> {
-        SourceOffset::from(self.0)
-            .to_byte_offset()
-            .map(usize::from)
+        usize::try_from(self.0)
             .map(ExTokPos)
+            .map_err(|_| ParseError::SourceTooLarge {
+                byte_len: usize::MAX,
+            })
     }
 }
 

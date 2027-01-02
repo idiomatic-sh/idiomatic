@@ -33,7 +33,7 @@ use crate::direct_match::schema::{
     CompiledClause, DirectProgram, DirectProgramBody, ProgramProfile, RuleOrdinal,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::EMPTY_KIND_MASK;
 use ryo_language::{Flag, GrammarClosure, KindBits};
 use ryo_plan::pattern_plan::types::{MatchElement, MatchExtent, MatchPlan};
 use ryo_relations::description::types::{BindingRootSupport, ProviderCapabilities};
@@ -216,7 +216,7 @@ impl PackCompiler {
         extra_exported: &[Box<[Count]>],
         ids: &mut PackIdAllocator,
     ) -> Result<CompiledDraftBatch, DirectCompileError> {
-        let mut node_kind_mask = KindMask::EMPTY;
+        let mut node_kind_mask = EMPTY_KIND_MASK;
         for closure in grammar {
             node_kind_mask.extend([KindBits(closure.root)]);
         }

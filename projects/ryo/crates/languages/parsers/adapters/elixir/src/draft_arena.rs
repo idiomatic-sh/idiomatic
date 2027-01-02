@@ -192,7 +192,7 @@ impl ElixirDraftArena {
     /// Checked read lookup of draft node `index`.
     #[inline]
     pub(crate) fn get(&self, index: NodeIndex) -> Result<&ElixirDraftNode, ParseError> {
-        let pos = index.to_count().map(usize::from)?;
+        let pos = usize::try_from(u32::from(index)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         self.nodes
             .get(pos)
             .ok_or(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
@@ -204,7 +204,7 @@ impl ElixirDraftArena {
     /// Checked mutable lookup of draft node `index`.
     #[inline]
     pub(crate) fn get_mut(&mut self, index: NodeIndex) -> Result<&mut ElixirDraftNode, ParseError> {
-        let pos = index.to_count().map(usize::from)?;
+        let pos = usize::try_from(u32::from(index)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let len = self.nodes.len();
         self.nodes
             .get_mut(pos)
@@ -218,7 +218,7 @@ impl ElixirDraftArena {
     #[inline]
     pub(crate) fn span(&self, index: NodeIndex) -> Result<SourceSpan, ParseError> {
         let node = self.get(index)?;
-        Ok(SourceSpan::range(node.start, node.end))
+        Ok(SourceSpan { start: node.start, end: node.end })
     }
 
     /// Allocate one detached [`ElixirDraftNode`] and return its checked [`NodeIndex`].
@@ -302,14 +302,14 @@ impl ElixirDraftArena {
                 len,
             }));
         }
-        let parent_pos = parent.to_count().map(usize::from)?;
+        let parent_pos = usize::try_from(u32::from(parent)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         if parent_pos >= len {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(parent),
                 len,
             }));
         }
-        let child_pos = child.to_count().map(usize::from)?;
+        let child_pos = usize::try_from(u32::from(child)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(child_slot) = self.nodes.get_mut(child_pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(child),
@@ -344,7 +344,7 @@ impl ElixirDraftArena {
         }
         parent_slot.last_child = SiblingLink::Node(child);
         if let SiblingLink::Node(prev_idx) = prev_last {
-            let prev_pos = prev_idx.to_count().map(usize::from)?;
+            let prev_pos = usize::try_from(u32::from(prev_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
             if let Some(prev_slot) = self.nodes.get_mut(prev_pos) {
                 prev_slot.next_sibling = SiblingLink::Node(child);
             }
@@ -359,7 +359,7 @@ impl ElixirDraftArena {
         parent: NodeIndex,
     ) -> Result<SiblingLink, ParseError> {
         let len = self.nodes.len();
-        let parent_pos = parent.to_count().map(usize::from)?;
+        let parent_pos = usize::try_from(u32::from(parent)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&parent_node) = self.nodes.get(parent_pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(parent),
@@ -369,7 +369,7 @@ impl ElixirDraftArena {
         let SiblingLink::Node(first_idx) = parent_node.first_child else {
             return Ok(SiblingLink::None);
         };
-        let first_pos = first_idx.to_count().map(usize::from)?;
+        let first_pos = usize::try_from(u32::from(first_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(first_slot) = self.nodes.get_mut(first_pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(first_idx),
@@ -395,7 +395,7 @@ impl ElixirDraftArena {
         parent: NodeIndex,
     ) -> Result<SiblingLink, ParseError> {
         let len = self.nodes.len();
-        let parent_pos = parent.to_count().map(usize::from)?;
+        let parent_pos = usize::try_from(u32::from(parent)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&parent_node) = self.nodes.get(parent_pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(parent),
@@ -409,7 +409,7 @@ impl ElixirDraftArena {
             return Ok(SiblingLink::None);
         };
         if first_idx == last_idx {
-            let last_pos = last_idx.to_count().map(usize::from)?;
+            let last_pos = usize::try_from(u32::from(last_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
             if let Some(slot) = self.nodes.get_mut(last_pos) {
                 slot.next_sibling = SiblingLink::None;
                 slot.attached = ElixirAttachState::Detached;
@@ -442,11 +442,11 @@ impl ElixirDraftArena {
             };
             cursor = next_idx;
         }
-        let cursor_pos = cursor.to_count().map(usize::from)?;
+        let cursor_pos = usize::try_from(u32::from(cursor)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         if let Some(prev_slot) = self.nodes.get_mut(cursor_pos) {
             prev_slot.next_sibling = SiblingLink::None;
         }
-        let last_pos = last_idx.to_count().map(usize::from)?;
+        let last_pos = usize::try_from(u32::from(last_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         if let Some(last_slot) = self.nodes.get_mut(last_pos) {
             last_slot.next_sibling = SiblingLink::None;
             last_slot.attached = ElixirAttachState::Detached;

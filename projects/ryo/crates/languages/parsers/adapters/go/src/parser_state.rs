@@ -14,7 +14,7 @@ use crate::schema::{
 use crate::syntax::{Field, LexFlag, NodeKind};
 use crate::tokens::{LexKind, LexToken, Operator, Token};
 use ryo_parser::tree::errors::{InvariantError, ParseError};
-use ryo_parser::tree::schema::{NO_NODE, NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NO_NODE, NodeIndex, SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::{BufferCapacity, NodeCount, SiblingLink, SourceSpan};
 
 /// Whether a [`GoDraftNode`] is already linked as a child of a parent node.
@@ -171,7 +171,7 @@ impl GoDraftArena {
     /// Checked read lookup of draft node `index`.
     #[inline]
     pub(crate) fn get(&self, index: NodeIndex) -> Result<&GoDraftNode, ParseError> {
-        let pos = index.to_count().map(usize::from)?;
+        let pos = usize::try_from(u32::from(index)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         self.nodes
             .get(pos)
             .ok_or(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
@@ -183,7 +183,7 @@ impl GoDraftArena {
     /// Checked mutable lookup of draft node `index`.
     #[inline]
     pub(crate) fn get_mut(&mut self, index: NodeIndex) -> Result<&mut GoDraftNode, ParseError> {
-        let pos = index.to_count().map(usize::from)?;
+        let pos = usize::try_from(u32::from(index)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let len = self.nodes.len();
         self.nodes
             .get_mut(pos)
@@ -197,7 +197,7 @@ impl GoDraftArena {
     #[inline]
     pub(crate) fn span(&self, index: NodeIndex) -> Result<SourceSpan, ParseError> {
         let node = self.get(index)?;
-        Ok(SourceSpan::range(node.start, node.end))
+        Ok(SourceSpan { start: node.start, end: node.end })
     }
 
     /// Allocate one detached [`GoDraftNode`] and return its checked [`NodeIndex`].
@@ -239,14 +239,14 @@ impl GoDraftArena {
                 len,
             }));
         }
-        let parent_pos = parent.to_count().map(usize::from)?;
+        let parent_pos = usize::try_from(u32::from(parent)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         if parent_pos >= len {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(parent),
                 len,
             }));
         }
-        let child_pos = child.to_count().map(usize::from)?;
+        let child_pos = usize::try_from(u32::from(child)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(child_slot) = self.nodes.get_mut(child_pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(child),
@@ -281,7 +281,7 @@ impl GoDraftArena {
         }
         parent_slot.last_child = SiblingLink::Node(child);
         if let SiblingLink::Node(prev_idx) = prev_last {
-            let prev_pos = prev_idx.to_count().map(usize::from)?;
+            let prev_pos = usize::try_from(u32::from(prev_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
             if let Some(prev_slot) = self.nodes.get_mut(prev_pos) {
                 prev_slot.next_sibling = SiblingLink::Node(child);
             }
@@ -296,7 +296,7 @@ impl GoDraftArena {
         parent: NodeIndex,
     ) -> Result<SiblingLink, ParseError> {
         let len = self.nodes.len();
-        let parent_pos = parent.to_count().map(usize::from)?;
+        let parent_pos = usize::try_from(u32::from(parent)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&parent_node) = self.nodes.get(parent_pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(parent),
@@ -306,7 +306,7 @@ impl GoDraftArena {
         let SiblingLink::Node(first_idx) = parent_node.first_child else {
             return Ok(SiblingLink::None);
         };
-        let first_pos = first_idx.to_count().map(usize::from)?;
+        let first_pos = usize::try_from(u32::from(first_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(first_slot) = self.nodes.get_mut(first_pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(first_idx),
@@ -421,8 +421,8 @@ impl<'src> GoParserState<'src, '_> {
                 end: span.end,
             },
             Err(_) => GoDraftSpan {
-                start: SourceOffset::ZERO,
-                end: SourceOffset::ZERO,
+                start: SOURCE_OFFSET_ZERO,
+                end: SOURCE_OFFSET_ZERO,
             },
         }
     }
@@ -572,7 +572,7 @@ impl<'src> GoParserState<'src, '_> {
         if let Ok(idx) = self.draft.alloc(
             kind,
             Field::None,
-            SourceSpan::range(start, end),
+            SourceSpan { start: start, end: end },
             Operator::None,
         ) {
             GoDraftNodeId(u32::from(idx))

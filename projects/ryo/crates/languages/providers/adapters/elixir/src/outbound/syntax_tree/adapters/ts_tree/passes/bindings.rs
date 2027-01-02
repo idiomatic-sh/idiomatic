@@ -58,7 +58,7 @@ pub(in super::super) fn push_ancestors(
         let Some(&flat) = nodes.get(schemas::u32_to_usize(idx)) else {
             break;
         };
-        let end = u32::from(flat.subtree_end());
+        let end = u32::from(flat.subtree_end);
         if target.0 < end {
             ancestors.push(ExNode(idx));
             idx = idx.saturating_add(1_u32);
@@ -92,7 +92,7 @@ impl ExScopePass<'_> {
                     let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(next.0)) else {
                         continue;
                     };
-                    let next_sibling = u32::from(cflat.subtree_end());
+                    let next_sibling = u32::from(cflat.subtree_end);
                     if next_sibling < end.0 {
                         let next_dispatch = match dispatch {
                             SiblingDispatch::FnFirstArg => SiblingDispatch::Visit,
@@ -162,7 +162,7 @@ impl ExScopePass<'_> {
         let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
-        match flat.kind() {
+        match flat.kind {
             NodeKind::Identifier => {
                 let name = schemas::flat_text(flat, self.source);
                 if !name.is_empty() && name != WILDCARD_IDENT {
@@ -328,7 +328,7 @@ impl ExScopePass<'_> {
         let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return;
         };
-        match flat.kind() {
+        match flat.kind {
             NodeKind::Call => self.step_call(node),
             NodeKind::AnonymousFunction => {
                 self.push_children(node, SiblingDispatch::AnonFn);
@@ -423,7 +423,7 @@ impl ExScopePass<'_> {
             self.push_children(node, SiblingDispatch::Visit);
             return;
         };
-        if tflat.kind() != NodeKind::Identifier {
+        if tflat.kind != NodeKind::Identifier {
             self.push_children(node, SiblingDispatch::Visit);
             return;
         }

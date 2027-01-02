@@ -6,28 +6,37 @@ use crate::{
     NodeKind, ParseSummary, RETAIN_COMMENT_CAP, RETAIN_NODE_CAP, RETAIN_PARSE_FRAME_CAP, Storage,
     TokenState,
 };
-use instrumentation::Off;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
 use ryo_parser::parser::interface::{ParserServicePort, ParserSessionServicePort};
+use ryo_parser::parser::interface_test;
+use ryo_parser::parser::types::SessionContext;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NodeIndex, SOURCE_OFFSET_ZERO};
 use ryo_parser::tree::types::{
-    BufferCapacity, FlatNode, LeafClass, NodeCount, ParsedTree, ParserSource,
+    BufferCapacity, FlatNode, LeafClass, NodeCount, ParsedTree, ParserSource, SourceSpan,
 };
-use ryo_parser::verification::interface::VerificationServicePort as _;
+use ryo_parser::tree::types_test as tree_types_test;
 use ryo_parser::verification::schema::STACK_PROBE_BYTES;
 use ryo_parser::verification::types::ParserContractSamples;
 use ryo_parser::walk::concepts::visitor::interface::VisitorServicePort;
-use ryo_parser::walk::interface::WalkServicePort as _;
 use ryo_parser::walk::types::{Control, Interest};
+use ryo_parser::walk::types_test as walk_types_test;
 use std::thread::Builder as ThreadBuilder;
 
 struct YamlTestParser;
 
-struct YamlTestSession<'a>(&'a mut Storage);
+struct YamlTestSession<'a, V> {
+    storage: &'a mut Storage,
+    validator: &'a V,
+}
 
-impl<'a> From<(&'a YamlTestParser, &'a mut Storage)> for YamlTestSession<'a> {
-    fn from((_parser, storage): (&'a YamlTestParser, &'a mut Storage)) -> Self {
-        Self(storage)
+impl<'a, V> From<(&'a YamlTestParser, SessionContext<'a, Storage, V>)> for YamlTestSession<'a, V> {
+    fn from((_parser, context): (&'a YamlTestParser, SessionContext<'a, Storage, V>)) -> Self {
+        Self {
+            storage: context.storage,
+            validator: context.validator,
+        }
     }
 }
 
@@ -36,28 +45,71 @@ impl ParserServicePort for YamlTestParser {
     type Field = Field;
     type Storage = Storage;
     type Extra = ParseSummary;
-    type Session<'a> = YamlTestSession<'a>;
+    type Session<'a, V: FlatTreeValidatorServicePort + 'a> = YamlTestSession<'a, V>;
 
     fn storage(&self) -> Self::Storage {
         Storage::empty()
     }
 }
 
-impl ParserSessionServicePort<NodeKind, Field, ParseSummary> for YamlTestSession<'_> {
+impl<V: FlatTreeValidatorServicePort> ParserSessionServicePort<NodeKind, Field, ParseSummary>
+    for YamlTestSession<'_, V>
+{
     fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
-        self.0.parse(source)
+        let parsed = self.storage.parse(source)?;
+        if let Err(inv) = self.validator.validate_flat_tree(parsed.tree, source) {
+            self.storage.reset_storage();
+            return Err(ParseError::InvalidTree(inv));
+        }
+        let extra = parsed.extra;
+        if let Err(inv) = self.validator.validate_monotonic_spans(
+            source,
+            self.storage.comment_spans().iter().map(|comment| SourceSpan {
+                start: comment.start,
+                end: comment.end,
+            }),
+        ) {
+            self.storage.reset_storage();
+            return Err(ParseError::InvalidTree(inv));
+        }
+        let tree = self.storage.tree();
+        Ok(ParsedTree { tree, extra })
     }
 
     fn retained_capacity(&self) -> BufferCapacity {
-        self.0.retained_capacity()
+        self.storage.retained_capacity()
     }
 
     fn reset_storage(&mut self) {
-        self.0.reset_storage();
+        self.storage.reset_storage();
     }
+}
+
+fn parse_validated<'a>(
+    storage: &'a mut Storage,
+    source: ParserSource<'a>,
+) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
+    let parsed = storage.parse(source)?;
+    if let Err(inv) = ReferenceFlatTreeValidator.validate_flat_tree(parsed.tree, source) {
+        storage.reset_storage();
+        return Err(ParseError::InvalidTree(inv));
+    }
+    let extra = parsed.extra;
+    if let Err(inv) = ReferenceFlatTreeValidator.validate_monotonic_spans(
+        source,
+        storage.comment_spans().iter().map(|comment| SourceSpan {
+            start: comment.start,
+            end: comment.end,
+        }),
+    ) {
+        storage.reset_storage();
+        return Err(ParseError::InvalidTree(inv));
+    }
+    let tree = storage.tree();
+    Ok(ParsedTree { tree, extra })
 }
 
 struct AuditVisitor<'a> {
@@ -83,7 +135,7 @@ impl VisitorServicePort<NodeKind, Field> for AuditVisitor<'_> {
         node: FlatNode<NodeKind, Field>,
     ) -> Result<Control, Self::Error> {
         self.entered += 1_usize;
-        if node.kind() == NodeKind::Document {
+        if node.kind == NodeKind::Document {
             self.doc_flags
                 .push(syntax::lookup_node_flag(self.flags, index));
         }
@@ -103,24 +155,20 @@ impl VisitorServicePort<NodeKind, Field> for AuditVisitor<'_> {
         _index: NodeIndex,
         node: FlatNode<NodeKind, Field>,
     ) -> Result<(), Self::Error> {
-        let start = node
-            .start()
-            .to_byte_offset()
-            .map(usize::from)
-            .expect("start");
-        let end = node.end().to_byte_offset().map(usize::from).expect("end");
+        let start = usize::try_from(u32::from(node.start)).expect("start");
+        let end = usize::try_from(u32::from(node.end)).expect("end");
         let slice = self.yaml.get(start..end).expect("valid UTF-8 slice");
         if matches!(
-            node.kind(),
+            node.kind,
             NodeKind::YamlVersion
                 | NodeKind::TagHandle
                 | NodeKind::TagPrefix
                 | NodeKind::DirectiveName
                 | NodeKind::DirectiveParameter
         ) {
-            self.directives.push((node.kind(), slice));
+            self.directives.push((node.kind, slice));
         }
-        if node.kind() == NodeKind::EscapeSequence {
+        if node.kind == NodeKind::EscapeSequence {
             self.escapes += 1_usize;
         }
         Ok(())
@@ -233,11 +281,12 @@ fn parser_satisfies_shared_contract_invariants() {
         max_retained_capacity: Storage::retained_elements_cap(),
     };
 
-    let service = ryo_parser::factory::new(Off, YamlTestParser);
     let outcome = std::thread::scope(|scope| {
         ThreadBuilder::new()
             .stack_size(STACK_PROBE_BYTES)
-            .spawn_scoped(scope, || service.check_parser_invariants(&samples))
+            .spawn_scoped(scope, || {
+                interface_test::check_parser_invariants(&YamlTestParser, &samples)
+            })
             .expect("spawn 128 KiB stack probe")
             .join()
             .expect("128 KiB stack probe must not panic")
@@ -259,12 +308,10 @@ fn deep_nesting_all_yaml_shapes_run_on_128_kib_stack() {
                 build_deep_block_map(depth),
             ] {
                 let src = ParserSource::from(sample.as_str());
-                let parsed = storage.parse(src).expect("deep valid YAML must parse");
-                let validated = parsed
-                    .tree
-                    .validate(src)
+                let parsed = parse_validated(&mut storage, src).expect("deep valid YAML must parse");
+                tree_types_test::validate_flat_tree(parsed.tree, src)
                     .expect("deep valid YAML tree invariants");
-                assert!(usize::from(validated.node_count()) > depth * 2_usize);
+                assert!(parsed.tree.nodes.len() > depth * 2_usize);
             }
 
             for bad in [
@@ -272,8 +319,7 @@ fn deep_nesting_all_yaml_shapes_run_on_128_kib_stack() {
                 format!("{}leaf\n", "{a: ".repeat(depth)),
             ] {
                 let src = ParserSource::from(bad.as_str());
-                let err = storage
-                    .parse(src)
+                let err = parse_validated(&mut storage, src)
                     .expect_err("deep unclosed YAML must reject");
                 assert!(matches!(err, ParseError::Syntax { .. }));
             }
@@ -303,20 +349,17 @@ fn directives_bom_block_scalars_comments_and_walker_match_yaml_1_2() {
     let mut storage = Storage::empty();
     let src = ParserSource::from(yaml);
     {
-        let parsed = storage.parse(src).expect("parse full YAML fixture");
+        let parsed = parse_validated(&mut storage, src).expect("parse full YAML fixture");
         assert_eq!(parsed.extra.block_scalar_count, NodeCount::from(1_usize));
         assert_eq!(parsed.extra.comment_count, NodeCount::from(1_usize));
     }
 
     let view = storage.view();
-    let root = view.tree.root().expect("root node");
-    assert_eq!(root.kind(), NodeKind::Stream);
-    assert_eq!(root.start(), SourceOffset::ZERO);
+    let root = view.tree.nodes[0];
+    assert_eq!(root.kind, NodeKind::Stream);
+    assert_eq!(root.start, SOURCE_OFFSET_ZERO);
     assert_eq!(
-        root.end()
-            .to_byte_offset()
-            .map(usize::from)
-            .expect("offset"),
+        usize::try_from(u32::from(root.end)).expect("offset"),
         yaml.len()
     );
 
@@ -328,12 +371,8 @@ fn directives_bom_block_scalars_comments_and_walker_match_yaml_1_2() {
 
     assert_eq!(view.comment_spans.len(), 1_usize);
     let cspan = view.comment_spans[0];
-    let c_start = cspan
-        .start
-        .to_byte_offset()
-        .map(usize::from)
-        .expect("start");
-    let c_end = cspan.end.to_byte_offset().map(usize::from).expect("end");
+    let c_start = usize::try_from(u32::from(cspan.start)).expect("start");
+    let c_end = usize::try_from(u32::from(cspan.end)).expect("end");
     assert_eq!(yaml.get(c_start..c_end), Some("# top comment"));
 
     let mut visitor = AuditVisitor {
@@ -345,9 +384,7 @@ fn directives_bom_block_scalars_comments_and_walker_match_yaml_1_2() {
         doc_flags: Vec::new(),
         escapes: 0_usize,
     };
-    ryo_parser::walk::factory::new(Off, &mut visitor)
-        .walk(view.tree)
-        .expect("iterative walk succeeds");
+    walk_types_test::walk_flat_tree(view.tree, &mut visitor).expect("iterative walk succeeds");
     assert_eq!(visitor.entered, visitor.left);
     assert_eq!(visitor.doc_flags, vec![NodeFlags::DocHasBoth]);
     assert_eq!(visitor.escapes, 2_usize);
@@ -387,8 +424,7 @@ fn parse_frames_shrink_before_walk_and_count_toward_retained_capacity() {
     let mut storage = Storage::empty();
     let deep = build_deep_flow_seq(RETAIN_PARSE_FRAME_CAP.saturating_mul(4_usize));
     {
-        let _parsed = storage
-            .parse(ParserSource::from(deep.as_str()))
+        let _parsed = parse_validated(&mut storage, ParserSource::from(deep.as_str()))
             .expect("deep sequence parses");
     }
     assert!(
@@ -412,8 +448,7 @@ fn oversized_comment_stream_shrinks_back_to_bounded_cap() {
     let mut storage = Storage::empty();
     let many_comments = "- item: 1 # comment\n".repeat(RETAIN_COMMENT_CAP.saturating_mul(2_usize));
     {
-        let parsed = storage
-            .parse(ParserSource::from(many_comments.as_str()))
+        let parsed = parse_validated(&mut storage, ParserSource::from(many_comments.as_str()))
             .expect("many comments parse");
         assert!(usize::from(parsed.extra.comment_count) > RETAIN_COMMENT_CAP);
     }
@@ -540,13 +575,12 @@ fn scalar_flags_and_flag_bits_match_raw_breaks_and_escapes_exhaustively() {
     );
     let mut storage = Storage::empty();
     {
-        let _parsed = storage
-            .parse(ParserSource::from(yaml))
+        let _parsed = parse_validated(&mut storage, ParserSource::from(yaml))
             .expect("exhaustive scalar fixture must parse");
     }
     let view = storage.view();
     let mut checked_scalars = 0_usize;
-    for (raw_idx, &flat) in view.tree.as_slice().iter().enumerate() {
+    for (raw_idx, &flat) in view.tree.nodes.iter().enumerate() {
         let idx = NodeIndex::try_from(u32::try_from(raw_idx).expect("u32")).expect("node idx");
         let flags = syntax::lookup_node_flag(view.node_flags, idx);
         let bit = syntax::has_node_flag(view.node_flag_bits, idx);
@@ -556,14 +590,10 @@ fn scalar_flags_and_flag_bits_match_raw_breaks_and_escapes_exhaustively() {
             NodeFlagState::Flagged
         };
         assert_eq!(bit, expected_bit, "flag bit mismatch at node {raw_idx}");
-        let lo = flat
-            .start()
-            .to_byte_offset()
-            .map(usize::from)
-            .expect("start");
-        let hi = flat.end().to_byte_offset().map(usize::from).expect("end");
+        let lo = usize::try_from(u32::from(flat.start)).expect("start");
+        let hi = usize::try_from(u32::from(flat.end)).expect("end");
         let raw = yaml.get(lo..hi).expect("valid utf8 slice");
-        checked_scalars += assert_scalar_flag_parity(flat.kind(), raw, flags);
+        checked_scalars += assert_scalar_flag_parity(flat.kind, raw, flags);
     }
     assert!(
         checked_scalars >= 50_usize,

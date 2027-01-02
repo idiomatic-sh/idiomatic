@@ -4,6 +4,7 @@
 
 use super::super::harness::fixtures as harness;
 use ryo_language::ProviderCapabilities;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
@@ -13,21 +14,17 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_EMPTY;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_UNBOUND_NAME;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING;
-use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
-    SemanticEdge, SemanticSummaryMask, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
-    TokenKindMasks, TokenSelection, WalkDecision,
+    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
+    SEMANTIC_SUMMARY_EMPTY, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
+    SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN, SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
+    SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING, SEMANTIC_SUMMARY_HAS_UNBOUND_NAME,
+    SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW, SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
+    SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING, SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING,
+    ScopedDirectiveList, SemanticEdge, SemanticSummaryMask, SiblingEdges, SyntaxFactBytes,
+    SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection, UNSUPPORTED_TOKEN_KIND_MASKS,
+    WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -215,7 +212,7 @@ impl<'t> SyntaxTreeServicePort for SemTree<'t> {
         AbsentNodeMask::Unsupported
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     fn fact(&self, node: Self::Node, property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         let item = &self.nodes[node.0];
@@ -451,7 +448,7 @@ impl SyntaxTreeProviderServicePort for SemProvider {
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
@@ -539,16 +536,18 @@ pub(super) fn build_rich_semantic_tree() -> (Vec<SemNode>, SemanticSummaryMask) 
     let mut n10_two_reads = SemNode::base(1, 54, 59);
     n10_two_reads.reads = Some(2);
 
-    let full_mask = SEMANTIC_SUMMARY_EMPTY
-        | SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING
-        | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING
-        | SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING
-        | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME
-        | SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING
-        | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING
-        | SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ
-        | SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW
-        | SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN;
+    let full_mask = SemanticSummaryMask(
+        SEMANTIC_SUMMARY_EMPTY.0
+            | SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING.0
+            | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING.0
+            | SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING.0
+            | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME.0
+            | SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING.0
+            | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0
+            | SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ.0
+            | SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0
+            | SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0,
+    );
 
     let nodes = vec![
         root,

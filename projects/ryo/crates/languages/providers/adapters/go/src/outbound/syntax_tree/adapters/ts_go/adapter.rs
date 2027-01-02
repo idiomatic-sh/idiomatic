@@ -22,6 +22,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    MaskAvailability,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
     SemanticEdge, SemanticSummaryMask, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
@@ -36,6 +37,7 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
 use ryo_parser::tree::errors::ParseError;
 use ryo_parser::tree::schema::NodeIndex;
 use ryo_parser::tree::types::{FlatNode, ParserSource};
@@ -186,14 +188,17 @@ where
         };
 
         self.storage.reset_all();
+        let validator = self.consumer.flat_tree_validator();
+        let parser_source = ParserSource::from(full_text);
         let parse_res = self
             .adapter
             .instruments
             .measure(TsGoPoint::Parse.into(), || {
-                self.storage
-                    .parser
-                    .parse(ParserSource::from(full_text))
-                    .map(|parsed| parsed.extra)
+                let parsed = self.storage.parser.parse(parser_source)?;
+                validator
+                    .validate_flat_tree(parsed.tree, parser_source)
+                    .map_err(ParseError::InvalidTree)?;
+                Ok(parsed.extra)
             });
 
         let summary = match parse_res {
@@ -234,13 +239,13 @@ where
                 self.storage.reset_all();
                 return Err(WalkError::Library);
             };
-            let Ok(&root_node) = tree.root() else {
+            let Some(&root_node) = tree.nodes.first() else {
                 *self.storage = local_storage;
                 self.storage.reset_all();
                 return Err(WalkError::Library);
             };
             let view = self.view(TsGoViewSpec {
-                nodes: tree.as_slice(),
+                nodes: tree.nodes,
                 root_node,
                 parents: local_storage.parser.parents(),
                 operators: local_storage.parser.operators(),
@@ -296,9 +301,9 @@ where
                 continue;
             }
             let Some(&flat) = nodes.get(idx) else { break };
-            let kind = schemas::flat_kind_bits(flat.kind());
-            let leaf = schemas::flat_is_leaf(flat.kind());
-            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
+            let kind = schemas::flat_kind_bits(flat.kind);
+            let leaf = schemas::flat_is_leaf(flat.kind);
+            let end = schemas::u32_to_usize(u32::from(flat.subtree_end))
                 .clamp(idx.saturating_add(1_usize), nodes.len());
             let interest = if struct_depth > 0_usize {
                 self.visitor.structural_interest(kind)
@@ -481,7 +486,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        schemas::flat_kind_bits(schemas::require_node(self.nodes, node, self.root_node).kind())
+        schemas::flat_kind_bits(schemas::require_node(self.nodes, node, self.root_node).kind)
     }
 
     #[inline]
@@ -531,13 +536,13 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        schemas::flat_is_leaf(schemas::require_node(self.nodes, node, self.root_node).kind())
+        schemas::flat_is_leaf(schemas::require_node(self.nodes, node, self.root_node).kind)
     }
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
         schemas::sibling_edges_of(
-            schemas::require_node(self.nodes, node, self.root_node).sibling_position(),
+            schemas::require_node(self.nodes, node, self.root_node).sibling_position,
         )
     }
 
@@ -660,7 +665,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
 
     #[inline]
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::supported(self.token_kinds, self.token_kinds)
+        TokenKindMasks { availability: MaskAvailability::Supported, present: self.token_kinds, adjacent: self.token_kinds }
     }
 
     #[inline]

@@ -100,7 +100,7 @@ impl CanonicalWriter<'_, '_> {
         node: YamlNode,
         flat: FlatNode<NodeKind, Field>,
     ) -> Result<(), FactMiss> {
-        match flat.kind() {
+        match flat.kind {
             NodeKind::DoubleQuoteScalar
             | NodeKind::SingleQuoteScalar
             | NodeKind::BlockScalar
@@ -208,8 +208,8 @@ impl CanonicalWriter<'_, '_> {
         let Some(&flat) = self.nodes.get(schemas::u32_to_usize(node.0)) else {
             return Err(FactMiss::Invariant);
         };
-        let end = YamlNode(u32::from(flat.subtree_end()));
-        match flat.kind() {
+        let end = YamlNode(u32::from(flat.subtree_end));
+        match flat.kind {
             NodeKind::BlockValue | NodeKind::FlowValue => self.emit_wrapper(node),
             NodeKind::PlainScalar => match schemas::first_value_child(self.nodes, node) {
                 ChildHit::Found {
@@ -365,17 +365,17 @@ impl CanonicalWriter<'_, '_> {
             return Err(FactMiss::Invariant);
         };
         self.stack.push(CanonicalStep::MapNext {
-            child: YamlNode(u32::from(child_flat.subtree_end())),
+            child: YamlNode(u32::from(child_flat.subtree_end)),
             subtree_end,
             out_start,
             entry_base,
         });
         self.stack.push(CanonicalStep::FinishEntry {
             out_start,
-            source_start: YamlBytePos(u32::from(child_flat.start())),
+            source_start: YamlBytePos(u32::from(child_flat.start)),
         });
         if matches!(
-            child_flat.kind(),
+            child_flat.kind,
             NodeKind::BlockMappingPair | NodeKind::FlowPair
         ) {
             match schemas::pair_field_child(self.nodes, child, Field::Value) {
@@ -460,7 +460,7 @@ impl CanonicalWriter<'_, '_> {
                             self.scratch.out.0.push(',');
                         }
                         self.stack.push(CanonicalStep::SeqNext {
-                            child: YamlNode(u32::from(child_flat.subtree_end())),
+                            child: YamlNode(u32::from(child_flat.subtree_end)),
                             subtree_end,
                             pos: SeqPos::Rest,
                         });

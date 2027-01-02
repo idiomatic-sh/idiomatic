@@ -17,7 +17,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken, SyntaxTokenList};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, KindMask, SyntaxToken, SyntaxTokenList};
 use ryo_language::{ByteSpan, Count, Flag};
 use std::mem;
 
@@ -458,7 +458,7 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
                 let owner_kind = input.facts.kind;
                 let proper_anc_mask: KindMask =
                     input.ancestors.iter().map(|anc| anc.kind).collect();
-                let mut seen_kinds = KindMask::EMPTY;
+                let mut seen_kinds = EMPTY_KIND_MASK;
                 let filter_exact_spans = active.has_exact_tok_spans == Flag::Raised;
                 for (ti, &tok) in self.scratch.scratch_tokens.0.iter().enumerate() {
                     let has_prior_same_kind = seen_kinds[tok.kind];

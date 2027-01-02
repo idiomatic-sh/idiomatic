@@ -26,6 +26,7 @@ use crate::settings::Settings;
 use compact_str::CompactString;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
@@ -58,6 +59,8 @@ use ryo_language::{
 };
 use std::fmt::Write as _;
 use std::sync::Arc;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 #[derive(Clone)]
 struct LazyCountingKit {
@@ -142,7 +145,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for PythonAdapterP
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("module"));
         vocab
     }
@@ -316,6 +319,15 @@ impl TreeWalkServicePort for NoopLex {
 }
 
 impl TreeConsumerServicePort for SemanticQueryConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -445,6 +457,15 @@ impl<'a, T> From<(&'a mut BindingTargetConsumer, &'a T)> for BindingTargetWalk<'
 }
 
 impl TreeConsumerServicePort for BindingTargetConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -557,6 +578,15 @@ impl<'a, T> From<(&'a mut BindingAuditConsumer, &'a T)> for BindingAuditWalk<'a,
 }
 
 impl TreeConsumerServicePort for BindingAuditConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -622,15 +652,15 @@ fn assert_python_summary_bits(summary: SemanticSummaryMask) {
         SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
         SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
     ] {
-        assert_eq!(summary & bit, bit, "expected bit {bit:?}");
+        assert_eq!(summary.0 & bit.0, bit.0, "expected bit {bit:?}");
     }
     assert_ne!(
-        summary & SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
-        SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW
+        summary.0 & SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0,
+        SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0
     );
     assert_ne!(
-        summary & SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN,
-        SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN
+        summary.0 & SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0,
+        SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0
     );
 }
 

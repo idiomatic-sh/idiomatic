@@ -233,7 +233,7 @@ pub(in super::super) fn static_name_str<'ast>(
 ) -> Result<HsText<'ast>, FactMiss> {
     let flat = schemas::require_node(nodes, node);
     let text = if matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::Variable
             | NodeKind::Constructor
             | NodeKind::Operator
@@ -247,14 +247,14 @@ pub(in super::super) fn static_name_str<'ast>(
             | NodeKind::Namespace
     ) {
         schemas::flat_text(flat, source)
-    } else if flat.kind() == NodeKind::Qualified {
+    } else if flat.kind == NodeKind::Qualified {
         let NodeSlot::Present(id_node) = schemas::child_by_field(nodes, node, ParserField::Id)
         else {
             return Err(FactMiss::Inapplicable);
         };
         schemas::node_text(nodes, id_node, source)
     } else if matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::Function
             | NodeKind::Bind
             | NodeKind::Signature
@@ -273,7 +273,7 @@ pub(in super::super) fn static_name_str<'ast>(
         };
         schemas::node_text(nodes, name_node, source)
     } else if matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::Import | NodeKind::Header | NodeKind::ModuleExport
     ) {
         let NodeSlot::Present(mod_node) = schemas::child_by_field(nodes, node, ParserField::Module)
@@ -281,7 +281,7 @@ pub(in super::super) fn static_name_str<'ast>(
             return Err(FactMiss::Inapplicable);
         };
         schemas::node_text(nodes, mod_node, source)
-    } else if flat.kind() == NodeKind::Pragma {
+    } else if flat.kind == NodeKind::Pragma {
         pragma_head(schemas::flat_text(flat, source))
     } else {
         return Err(FactMiss::Inapplicable);
@@ -300,7 +300,7 @@ pub(in super::super) fn string_raw_str<'ast>(
 ) -> Result<HsText<'ast>, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(flat.kind(), NodeKind::String | NodeKind::Char) {
+    if !matches!(flat.kind, NodeKind::String | NodeKind::Char) {
         return Err(FactMiss::Inapplicable);
     }
     Ok(schemas::flat_text(flat, source))
@@ -314,7 +314,7 @@ pub(in super::super) fn numeric_digits_str<'ast>(
 ) -> Result<HsText<'ast>, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(flat.kind(), NodeKind::Integer | NodeKind::Float) {
+    if !matches!(flat.kind, NodeKind::Integer | NodeKind::Float) {
         return Err(FactMiss::Inapplicable);
     }
     Ok(schemas::flat_text(flat, source))
@@ -366,7 +366,7 @@ fn decode_haskell_quoted(raw: HsText<'_>) -> HsDecodedText {
 
 /// Unwrap a `NodeKind::Literal` wrapper to its inner `Integer`/`Float`/`String`/`Char` child.
 fn unwrap_literal(nodes: &[FlatNode<NodeKind, ParserField>], node: HsNode) -> HsNode {
-    if schemas::require_node(nodes, node).kind() == NodeKind::Literal
+    if schemas::require_node(nodes, node).kind == NodeKind::Literal
         && let NodeSlot::Present(inner) = schemas::first_child(nodes, node)
     {
         return inner;
@@ -383,7 +383,7 @@ fn string_fact(
 ) -> Result<SyntaxValue, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(flat.kind(), NodeKind::String | NodeKind::Char) {
+    if !matches!(flat.kind, NodeKind::String | NodeKind::Char) {
         return Err(FactMiss::Inapplicable);
     }
     let raw = schemas::flat_text(flat, source);
@@ -458,7 +458,7 @@ fn numeric_order(
     let mut sign = NumSign::NonNegative;
     loop {
         let flat = schemas::require_node(nodes, node);
-        if flat.kind() == NodeKind::Negation {
+        if flat.kind == NodeKind::Negation {
             sign = sign.toggle();
             let next = match schemas::child_by_field(nodes, node, ParserField::Number) {
                 NodeSlot::Present(child) => NodeSlot::Present(child),
@@ -469,7 +469,7 @@ fn numeric_order(
             } else {
                 return Err(FactMiss::Inapplicable);
             }
-        } else if flat.kind() == NodeKind::Parens {
+        } else if flat.kind == NodeKind::Parens {
             if let NodeSlot::Present(child) =
                 schemas::child_by_field(nodes, node, ParserField::Expression)
             {
@@ -477,7 +477,7 @@ fn numeric_order(
             } else {
                 return Err(FactMiss::Inapplicable);
             }
-        } else if flat.kind() == NodeKind::Literal {
+        } else if flat.kind == NodeKind::Literal {
             if let NodeSlot::Present(child) = schemas::first_child(nodes, node) {
                 node = child;
             } else {
@@ -488,7 +488,7 @@ fn numeric_order(
         }
     }
     let flat = schemas::require_node(nodes, node);
-    if flat.kind() == NodeKind::Integer {
+    if flat.kind == NodeKind::Integer {
         let parsed = parse_haskell_int(schemas::flat_text(flat, source))?;
         let negative = if sign == NumSign::Negative {
             Flag::Raised
@@ -503,7 +503,7 @@ fn numeric_order(
             },
             magnitude: parsed.value.0,
         }))
-    } else if flat.kind() == NodeKind::Float {
+    } else if flat.kind == NodeKind::Float {
         let clean: String = schemas::flat_text(flat, source)
             .0
             .trim_end_matches('#')
@@ -533,19 +533,19 @@ fn numeric_fact(
 ) -> Result<SyntaxValue, FactMiss> {
     let inner = unwrap_literal(nodes, node);
     let flat = schemas::require_node(nodes, inner);
-    if !matches!(flat.kind(), NodeKind::Integer | NodeKind::Float) {
+    if !matches!(flat.kind, NodeKind::Integer | NodeKind::Float) {
         return Err(FactMiss::Inapplicable);
     }
     let raw = schemas::flat_text(flat, source);
     if property == SyntaxProperty::NumericFloat {
         return Ok(SyntaxValue::Number(
-            i64::from(flat.kind() == NodeKind::Float).into(),
+            i64::from(flat.kind == NodeKind::Float).into(),
         ));
     }
     if property == SyntaxProperty::NumericDigits {
         return Ok(SyntaxValue::Text(raw.0.into()));
     }
-    if flat.kind() != NodeKind::Integer {
+    if flat.kind != NodeKind::Integer {
         return Err(FactMiss::Inapplicable);
     }
     let parsed = parse_haskell_int(raw)?;

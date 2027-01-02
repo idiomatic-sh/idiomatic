@@ -18,7 +18,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeList, NodeLookup, SemanticEdge, SyntaxTokenList, TokenSelection,
+    EMPTY_KIND_MASK, KindMask, NodeList, NodeLookup, SemanticEdge, SyntaxTokenList, TokenSelection,
     TokenSignificance,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -29,6 +29,8 @@ use ryo_language::{
 };
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
@@ -50,6 +52,15 @@ impl<'a, 's, T> From<(&'a mut DiffTokenConsumer<'s>, &'a T)> for DiffTokenWalk<'
 }
 
 impl<'s> TreeConsumerServicePort for DiffTokenConsumer<'s> {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -78,7 +89,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffTokenWalk<'_, '_, T> 
             Kind::Token(Token::RegularExpression),
             Kind::Token(Token::PrivateIdentifier),
         ];
-        let mut union_mask = KindMask::EMPTY;
+        let mut union_mask = EMPTY_KIND_MASK;
         let mut seen_spans: HashSet<(u32, u32)> = HashSet::new();
         let mut all_toks = SyntaxTokenList(Vec::new());
         let mut filtered_toks = SyntaxTokenList(Vec::new());
@@ -119,7 +130,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for DiffTokenWalk<'_, '_, T> 
             );
             for kind in check_kinds {
                 let bits = syntax_types::kind_bits(kind);
-                let mut only_mask = KindMask::EMPTY;
+                let mut only_mask = EMPTY_KIND_MASK;
                 only_mask.extend([bits]);
                 filtered_toks.0.clear();
                 self.1
@@ -158,6 +169,15 @@ impl<'a, T> From<(&'a mut ShorthandFieldConsumer, &'a T)> for ShorthandFieldWalk
 }
 
 impl TreeConsumerServicePort for ShorthandFieldConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -228,6 +248,15 @@ impl<'a, T> From<(&'a mut MappedConsumer, &'a T)> for MappedWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for MappedConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -290,6 +319,15 @@ impl<'a, T> From<(&'a mut ChainConsumer, &'a T)> for ChainWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for ChainConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -353,6 +391,15 @@ impl<'a, T> From<(&'a mut PurityConsumer, &'a T)> for PurityWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for PurityConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -468,7 +515,7 @@ fn run_round3_token_masks_and_shorthand() -> Result<Value, Failure> {
     for (file, src) in fixtures {
         let mut consumer = DiffTokenConsumer {
             src,
-            mask: KindMask::EMPTY,
+            mask: EMPTY_KIND_MASK,
             tokens: Vec::new(),
         };
         assert_eq!(

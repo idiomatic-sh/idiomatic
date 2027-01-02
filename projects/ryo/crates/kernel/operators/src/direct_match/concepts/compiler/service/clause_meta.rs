@@ -16,7 +16,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 };
 use crate::direct_match::schema::{CompiledCondition, CompiledOrGroup};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, EMPTY_KIND_MASK};
 use ryo_language::{Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, EdgeKey, EdgePath, EmissionPolicy, MatchClause, MatchElement,
@@ -515,7 +515,7 @@ pub(super) fn mark_keyed_order_guards(shape: &mut CompiledShape, conds: &[Compil
 
 /// Intersects an existing `KindMask` with a slice of allowed kinds.
 fn intersect_kind_mask(existing: KindMask, kinds: &[KindBits]) -> KindMask {
-    let mut next = KindMask::EMPTY;
+    let mut next = EMPTY_KIND_MASK;
     for &kind in kinds {
         if existing[kind] == Flag::Raised {
             next.extend([kind]);
@@ -534,7 +534,7 @@ fn find_proper_anc_kinds(edges: &[CompiledEdge]) -> ProperAncKinds {
             )
             && !sub.target.kinds.is_empty()
         {
-            let mut mask = KindMask::EMPTY;
+            let mut mask = EMPTY_KIND_MASK;
             mask.extend(sub.target.kinds.iter().copied());
             return ProperAncKinds::Found(mask);
         }
@@ -544,11 +544,11 @@ fn find_proper_anc_kinds(edges: &[CompiledEdge]) -> ProperAncKinds {
 
 /// Derives owner and ancestor kind masks for a token-rooted clause.
 fn collect_token_root_anc_masks(root: &CompiledShape) -> TokenRootAncMasks {
-    let mut owner_kinds = KindMask::EMPTY;
+    let mut owner_kinds = EMPTY_KIND_MASK;
     let mut has_owner_kinds = Flag::Lowered;
-    let mut req_anc_kinds = KindMask::EMPTY;
+    let mut req_anc_kinds = EMPTY_KIND_MASK;
     let mut has_req_anc = Flag::Lowered;
-    let mut req_proper_anc_kinds = KindMask::EMPTY;
+    let mut req_proper_anc_kinds = EMPTY_KIND_MASK;
     let mut has_req_proper_anc = Flag::Lowered;
     for edge in &root.edges {
         if classify::pos_seal(edge.seal) != Flag::Raised

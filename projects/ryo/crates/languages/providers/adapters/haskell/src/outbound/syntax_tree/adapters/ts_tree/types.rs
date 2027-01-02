@@ -6,7 +6,6 @@ use super::constants::{
 };
 use core::borrow::Borrow;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
-use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::BuiltinStatus;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
@@ -279,26 +278,8 @@ pub(super) struct HsBindings<S> {
     pub(super) anchors: FxHashMap<ByteSpan, HsNode>,
 }
 
-/// Per-file parse outputs passed to `SyntaxTreeViewServicePort::view`.
-pub(super) struct TsTreeViewSpec<'ast> {
-    /// Validated flat preorder Haskell AST nodes for this file.
-    pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
-    /// Pre-lexed Haskell tokens for this file.
-    pub(super) tokens: &'ast [LexToken],
-    /// Comment, haddock, pragma, and CPP spans in byte order.
-    pub(super) comment_spans: &'ast [CommentSpan],
-    /// Exact lexical token-kind bitset accumulated during lexing.
-    pub(super) token_kinds: KindMask,
-    /// Validated UTF-8 source text.
-    pub(super) source: SourceText<'ast>,
-    /// Source byte length.
-    pub(super) source_len: Offset,
-    /// Borrowed worker-local comments buffer populated lazily on demand.
-    pub(super) comments: &'ast mut Vec<RawComment>,
-}
-
 /// Input bundle for constructing a `TsTreeService` via `From`.
-pub(super) struct TsTreeInput<'ast, I, G, F, S> {
+pub(super) struct TsTreeInput<'ast, I, G, B> {
     /// Validated flat preorder Haskell AST nodes for this file.
     pub(super) nodes: &'ast [FlatNode<NodeKind, Field>],
     /// Pre-lexed Haskell tokens for this file.
@@ -315,12 +296,10 @@ pub(super) struct TsTreeInput<'ast, I, G, F, S> {
     pub(super) nodes_port: &'ast G,
     /// Exclusive measurement instruments.
     pub(super) instruments: &'ast I,
-    /// Shared lexical scope service factory closure.
-    pub(super) scope_factory: &'ast F,
+    /// Shared lexical scope service opening per-file sessions.
+    pub(super) scopes: &'ast B,
     /// Borrowed worker-local comments buffer populated lazily on demand.
     pub(super) comments: &'ast mut Vec<RawComment>,
-    /// Marker tying the concrete `LexicalScopeServicePort` type.
-    pub(super) scope_marker: PhantomData<fn() -> S>,
 }
 
 /// Internal reason a node-local language fact does not apply to a given node.

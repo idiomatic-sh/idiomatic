@@ -279,7 +279,7 @@ impl AccessCounts {
 
 /// Compute one symbol's reference-based summary bits in a bounded single scan.
 fn symbol_reference_bits(scoping: &Scoping, sym: SymbolId) -> SemanticSummaryMask {
-    let mut bits = SEMANTIC_SUMMARY_EMPTY;
+    let mut bits = SEMANTIC_SUMMARY_EMPTY.0;
     let mut reads = 0_u32;
     let mut value_reads = 0_u32;
     let mut writes = 0_u32;
@@ -295,19 +295,19 @@ fn symbol_reference_bits(scoping: &Scoping, sym: SymbolId) -> SemanticSummaryMas
         }
     }
     if reads == 0_u32 {
-        bits = bits | SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING;
+        bits |= SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING.0;
         if writes > 0_u32 {
-            bits = bits | SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
+            bits |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ.0;
         }
     } else if reads == 1_u32 {
-        bits = bits | SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING;
+        bits |= SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING.0;
     } else {
         // Two or more reads.
     }
     if value_reads == 0_u32 {
-        bits = bits | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
+        bits |= SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING.0;
     }
-    bits
+    SemanticSummaryMask(bits)
 }
 
 /// Whether `sym` has at least one non-type value read reference in `scoping`.
@@ -342,17 +342,18 @@ fn is_symbol_shadowed(scoping: &Scoping, sym: SymbolId) -> Flag {
 /// Conservatively raises `HAS_UNREACHABLE_FLOW` and `HAS_IMPLICIT_RETURN` so CFG construction
 /// remains strictly lazy on demand.
 pub(in super::super) fn compute_semantic_summary(scoping: &Scoping) -> SemanticSummaryMask {
-    let mut summary = SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW | SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN;
+    let mut summary =
+        SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0 | SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN.0;
     for sym in scoping.symbol_ids() {
-        summary = summary | symbol_reference_bits(scoping, sym);
+        summary |= symbol_reference_bits(scoping, sym).0;
         if !scoping.symbol_redeclarations(sym).is_empty() {
-            summary = summary | SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING;
+            summary |= SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING.0;
         }
-        if (summary & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING)
-            != SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING
+        if (summary & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0)
+            != SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0
             && is_symbol_shadowed(scoping, sym) == Flag::Raised
         {
-            summary = summary | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
+            summary |= SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0;
         }
     }
     if scoping
@@ -360,7 +361,7 @@ pub(in super::super) fn compute_semantic_summary(scoping: &Scoping) -> SemanticS
         .keys()
         .any(|name| BUILTINS.binary_search(&name.as_str()).is_err())
     {
-        summary = summary | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME;
+        summary |= SEMANTIC_SUMMARY_HAS_UNBOUND_NAME.0;
     }
-    summary
+    SemanticSummaryMask(summary)
 }

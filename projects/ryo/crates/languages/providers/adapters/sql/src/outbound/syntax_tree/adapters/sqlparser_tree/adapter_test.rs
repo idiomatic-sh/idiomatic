@@ -13,10 +13,10 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
@@ -48,6 +48,11 @@ use sqlparser::dialect::GenericDialect;
 use sqlparser::parser::Parser;
 use std::sync::Arc;
 use std::thread::Builder as ThreadBuilder;
+use ryo_language::walk::concepts::lexical_scope::interface_test::{
+    NoopLexicalScopeService, ScopedTestConsumer,
+};
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
+use ryo_operators::lexical_scope::factory as lexical_scope_factory;
 
 #[derive(Default)]
 struct InspectConsumer {
@@ -176,6 +181,15 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
 }
 
 impl TreeConsumerServicePort for InspectConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         let ByteSpan { .. } = span;
@@ -269,6 +283,15 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CountVisitor<'_> {
 }
 
 impl TreeConsumerServicePort for CountConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         let ByteSpan { .. } = span;
@@ -360,7 +383,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for SqlAdapterProv
         self.0.storage()
     }
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("script"));
         vocab
     }
@@ -431,10 +454,11 @@ fn open_inspect<P: SyntaxTreeOutboundPort>(
     source: &str,
 ) -> Result<SyntaxAcceptance, WalkError> {
     let mut storage = adapter.storage();
+    let mut scoped = ScopedTestConsumer::from((consumer, lexical_scope_factory::new(QuietKit)));
     let mut session = P::Session::from((
         adapter,
         TreeSessionContext {
-            consumer,
+            consumer: &mut scoped,
             storage: &mut storage,
         },
     ));
@@ -464,9 +488,7 @@ fn open_count<P: SyntaxTreeOutboundPort>(
 }
 
 fn make_adapter() -> impl SyntaxTreeOutboundPort {
-    super::factory::new(QuietKit, |kit: QuietKit, root_span: ByteSpan| {
-        lexical_scope_factory::new(kit, root_span)
-    })
+    super::factory::new(QuietKit)
 }
 
 fn check_capabilities_match_token_fact() {
@@ -603,12 +625,7 @@ fn check_nested_subqueries_not_swallowed() {
 fn check_probed_laziness_and_bounded_storage() {
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
     let kit = LazyCountingKit(Arc::clone(&lazy_calls));
-    let adapter = SyntaxTreeSqlparserTreeAdapter::new(
-        kit,
-        |scope_kit: LazyCountingKit, root_span: ByteSpan| {
-            lexical_scope_factory::new(scope_kit, root_span)
-        },
-    );
+    let adapter = SyntaxTreeSqlparserTreeAdapter::new(kit);
     let provider = SqlAdapterProvider(adapter);
     let cap_bytes = SOFT_CAP_NODES
         .saturating_mul(size_of::<SqlNodeRecord>())

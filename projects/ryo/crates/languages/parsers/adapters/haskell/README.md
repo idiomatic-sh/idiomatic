@@ -12,25 +12,37 @@ Standalone, zero-Ryo-kernel-dep pure-Rust strictly iterative O(1)-call-stack fla
 - **Haskell 2010 + GHC lexical & syntactic fidelity**:
   - Full Haskell 2010 §10.3 offside layout rule (tab expansion to 8-column stops, implicit & explicit blocks) and UTF-8 BOM + `#!` shebang + CPP directive handling.
   - String gaps (`\ ... \`), GHC 9.10 multiline strings (`"""..."""`), `MagicHash` (`#`/`##`), Unicode operators/identifiers, Template Haskell quotes (`[|...|]`, `[||...||]`), quasiquotes (`[q|...|]`), and nested block comments (`{- {- ... -} -}`) + GHC pragmas (`{-# ... #-}`).
-  - Pre-lend `ryo_parser::validate_flat_tree` verification on every accepted parse plus monotonic UTF-8 comment span validation.
-- **Stateless `ParserServicePort` with bounded worker reuse**: callers allocate one `Storage` per worker thread, bind `HaskellParserSession::from((&HaskellParser, &mut storage))`, and reuse bounded scratch buffers across files.
+  - Flat-tree and monotonic UTF-8 comment-span invariants verified via `FlatTreeValidatorServicePort` (`FlatTreeValidatorService` in Ryo or `ReferenceFlatTreeValidator` in tests) before walking.
+- **Bounded worker storage reuse**: callers allocate one `Storage` per worker thread, call `Storage::parse`, validate via `FlatTreeValidatorServicePort`, and reuse bounded scratch buffers across files.
 
 ## Usage Example
 
 ```rust
-use ryo_parser::tree::schema::NodeIndex;
-use ryo_parser::tree::types::ParserSource;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
+use ryo_parser::tree::schema::NODE_INDEX_ROOT;
+use ryo_parser::tree::types::{ParserSource, SourceSpan};
 use ryo_parser_haskell::{NodeKind, Storage};
 
 let mut storage = Storage::empty();
 let source = ParserSource::from("module Demo where\n\nadd :: Int -> Int -> Int\nadd a b = a + b\n");
-
 {
     let parsed = storage.parse(source).expect("valid Haskell parses");
-    let root = parsed.tree.root().expect("non-empty flat tree");
-    assert_eq!(root.kind(), NodeKind::Haskell);
-    assert_eq!(parsed.tree.get_node(NodeIndex::ROOT), Ok(root));
+    ReferenceFlatTreeValidator
+        .validate_flat_tree(parsed.tree, source)
+        .expect("flat tree invariants hold");
+    let root = parsed.tree.nodes[usize::try_from(u32::from(NODE_INDEX_ROOT)).expect("root")];
+    assert_eq!(root.kind, NodeKind::Haskell);
 }
+ReferenceFlatTreeValidator
+    .validate_monotonic_spans(
+        source,
+        storage.comment_spans().iter().map(|c| SourceSpan {
+            start: c.start,
+            end: c.end,
+        }),
+    )
+    .expect("comment spans are monotonic");
 
 assert!(!storage.tokens().is_empty());
 storage.reset_storage();

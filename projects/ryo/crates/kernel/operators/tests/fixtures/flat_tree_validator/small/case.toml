@@ -1,0 +1,34 @@
+format = 1
+corpus = "Single-node validated flat preorder tree"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Exercise profiled iterative flat-tree structural, span, and UTF-8 invariant validation."
+producer = "Handwritten operators flat_tree_validator fixture."
+
+[components]
+"operators.flat_tree_validator" = "src/flat_tree_validator/service.rs"
+
+[entry_clocks]
+"operators.flat_tree_validator" = "ryo_operators::flat_tree_validator::service::FlatTreeValidatorService.validate_flat_tree"
+
+[operations]
+"operators.flat_tree_validator" = 1
+
+[expected_outputs]
+"operators.flat_tree_validator" = ["node-count"]
+
+[[points]]
+operation = "operators.flat_tree_validator"
+point = "ryo_operators::flat_tree_validator::service::FlatTreeValidatorService.validate_flat_tree"
+calls = 1
+counts = {}
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "fc4b5fd6816f75a7c81fc8eaa9499d6a299bd803397166e8c4cf9280b801d62c"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"

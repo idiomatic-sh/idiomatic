@@ -19,12 +19,12 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
     SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
-use ryo_language::walk::concepts::token_collector::factory as token_collector_factory;
-use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
+use crate::direct_walk::schema_test as token_collector;
 use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset, SyntaxProperty};
 use std::cell::Cell;
 
@@ -175,20 +175,11 @@ impl SyntaxTreeServicePort for CountingTree {
         selection: TokenSelection,
         out: &mut SyntaxTokenList,
     ) {
-        TokenCollectorServicePort::collect_span_tokens(
-            &token_collector_factory::new(Off, self),
-            node,
-            selection,
-            out,
-        );
+        token_collector::collect_span_tokens(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        TokenCollectorServicePort::collect_file_tokens(
-            &token_collector_factory::new(Off, self),
-            selection,
-            out,
-        );
+        token_collector::collect_file_tokens(self, selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {
@@ -196,7 +187,7 @@ impl SyntaxTreeServicePort for CountingTree {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {

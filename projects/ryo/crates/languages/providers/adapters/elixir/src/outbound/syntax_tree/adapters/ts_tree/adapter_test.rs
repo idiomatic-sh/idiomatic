@@ -8,7 +8,6 @@ use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingAccess, BindingState, SyntaxValue,
 };
@@ -27,6 +26,11 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::walk::concepts::lexical_scope::interface_test::{
+    NoopLexicalScopeService, ScopedTestConsumer,
+};
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
+use ryo_operators::lexical_scope::factory as lexical_scope_factory;
 
 struct FactReport {
     static_names: Vec<String>,
@@ -146,6 +150,15 @@ where
 }
 
 impl TreeConsumerServicePort for FactReport {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -185,10 +198,11 @@ where
     P: SyntaxTreeProviderServicePort,
 {
     let mut storage = provider.storage();
+    let mut scoped = ScopedTestConsumer::from((report, lexical_scope_factory::new(QuietKit)));
     let mut session = P::Session::from((
         provider,
         TreeSessionContext {
-            consumer: report,
+            consumer: &mut scoped,
             storage: &mut storage,
         },
     ));
@@ -340,6 +354,15 @@ where
 }
 
 impl<'s> TreeConsumerServicePort for RangeReport<'s> {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -485,6 +508,15 @@ impl<'a, T> From<(&'a mut ExWsReport, &'a T)> for ExWsWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for ExWsReport {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -610,7 +642,6 @@ fn subject(scenario: Input) -> Value {
 fn succeeds() {
     crate::outbound::syntax_tree::fixtures::contract::check(&super::factory::new(
         QuietKit,
-        |kit, root_span| lexical_scope_factory::new(kit, root_span),
     ));
     cases::run(CASES, Word::Succeeds, |given| Ok(subject(given)));
 }

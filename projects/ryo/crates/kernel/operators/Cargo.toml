@@ -23,6 +23,7 @@ regex.workspace = true
 regex-syntax.workspace = true
 rustc-hash.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/providers/interface", version = "0.6.0" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../languages/parsers/interface", version = "0.6.0" }
 ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../plan", version = "0.6.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.6.0" }
 thiserror.workspace = true
@@ -31,6 +32,7 @@ thiserror.workspace = true
 dhat.workspace = true
 divan.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.1", features = ["recording"] }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../languages/parsers/interface", version = "0.6.0", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
 
 [[test]]

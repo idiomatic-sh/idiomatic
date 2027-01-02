@@ -3,7 +3,6 @@
 use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::lexical_scope::schema::{
     BuiltinStatus, DeclPlacement, NamespaceId,
@@ -378,26 +377,8 @@ pub(super) struct BashBindings<S> {
     pub(super) anchors: FxHashMap<ByteSpan, BashNode>,
 }
 
-/// Borrowed parsed flat Bash tree passed to `SyntaxTreeViewOutboundPort::view`.
-pub(super) struct FlatParseView<'ast> {
-    /// Validated flat preorder Bash AST nodes.
-    pub(super) nodes: &'ast [FlatBashNode],
-    /// Direct lexical tokens in source byte order.
-    pub(super) tokens: &'ast [FlatToken],
-    /// `#` comment spans captured during parsing.
-    pub(super) comment_spans: &'ast [CommentSpan],
-    /// Exact lexical token-kind bitset accumulated during parsing.
-    pub(super) token_kinds: KindMask,
-    /// Validated UTF-8 source text.
-    pub(super) source: SourceText<'ast>,
-    /// Source byte length.
-    pub(super) source_len: Offset,
-    /// Borrowed worker-local comments buffer populated lazily on demand.
-    pub(super) comments: &'ast mut Vec<RawComment>,
-}
-
 /// Input bundle for constructing a `FlatTreeReader` via `From`.
-pub(super) struct FlatTreeInput<'ast, I, F, S> {
+pub(super) struct FlatTreeInput<'ast, I, B> {
     /// Validated flat preorder Bash AST nodes.
     pub(super) nodes: &'ast [FlatBashNode],
     /// Direct lexical tokens in source byte order.
@@ -412,12 +393,10 @@ pub(super) struct FlatTreeInput<'ast, I, F, S> {
     pub(super) source_len: Offset,
     /// Exclusive measurement instruments.
     pub(super) instruments: &'ast I,
-    /// Shared lexical scope factory closure.
-    pub(super) scope_factory: &'ast F,
+    /// Shared lexical scope service opening per-file sessions.
+    pub(super) scopes: &'ast B,
     /// Borrowed worker-local comments buffer populated lazily on demand.
     pub(super) comments: &'ast mut Vec<RawComment>,
-    /// Marker tying the concrete `LexicalScopeServicePort` output type.
-    pub(super) scope_marker: PhantomData<fn() -> S>,
 }
 
 /// Internal reason a node-local language fact does not apply to a given node.

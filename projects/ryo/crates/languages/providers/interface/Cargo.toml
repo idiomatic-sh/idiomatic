@@ -1,6 +1,6 @@
 [package]
 name = "idiomatic-sh-ryo-language"
-description = "The language contract, author library, and linked language port for Ryo."
+description = "Pure language provider contract, shared syntax vocabulary, and linked language interface for Ryo."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,32 +15,17 @@ categories = ["development-tools"]
 name = "ryo_language"
 
 [features]
-testing = []
+testing = ["ryo_parser/testing"]
 
 [dependencies]
 compact_str.workspace = true
 idiomatic-instrumentation = { path = "../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
 idiomatic-sh-ryo-relations = { path = "../../../kernel/relations", version = "0.6.0" }
-rustc-hash.workspace = true
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../parsers/interface", version = "0.6.0" }
 thiserror.workspace = true
 
 [dev-dependencies]
-dhat.workspace = true
-idiomatic-sh-ryo-replay = { path = "../../../../../../tools/perf/runners/replay" }
-
-[[test]]
-name = "contracts"
-path = "tests/contracts.rs"
-
-[[test]]
-name = "allocations"
-path = "tests/allocations.rs"
-harness = false
-
-[[bench]]
-name = "performance"
-path = "benches/performance.rs"
-harness = false
+ryo_parser = { package = "idiomatic-sh-ryo-parser", path = "../../parsers/interface", version = "0.6.0", features = ["testing"] }
 
 [lints]
 workspace = true

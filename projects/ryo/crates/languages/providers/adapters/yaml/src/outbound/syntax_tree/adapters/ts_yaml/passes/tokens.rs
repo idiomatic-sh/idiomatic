@@ -114,9 +114,9 @@ impl DirectTokenSink<'_> {
         if !has_start && !has_end {
             return;
         }
-        let flat_start = u32::from(flat.start());
-        let flat_end = u32::from(flat.end());
-        let subtree_end = u32::from(flat.subtree_end());
+        let flat_start = u32::from(flat.start);
+        let flat_end = u32::from(flat.end);
+        let subtree_end = u32::from(flat.subtree_end);
         let mut search_start = flat_start;
         let mut body_start = flat_end;
         let mut last_child_end = flat_start;
@@ -125,10 +125,10 @@ impl DirectTokenSink<'_> {
             let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            let child_start = u32::from(child_flat.start());
-            let child_end = u32::from(child_flat.end());
+            let child_start = u32::from(child_flat.start);
+            let child_end = u32::from(child_flat.end);
             if matches!(
-                child_flat.kind(),
+                child_flat.kind,
                 NodeKind::YamlDirective | NodeKind::TagDirective | NodeKind::ReservedDirective
             ) {
                 search_start = child_end;
@@ -138,7 +138,7 @@ impl DirectTokenSink<'_> {
                 // Additional child after body.
             }
             last_child_end = child_end;
-            child = u32::from(child_flat.subtree_end());
+            child = u32::from(child_flat.subtree_end);
         }
         if has_start
             && let FieldChild::Single(pos) = token_bits::find_marker_outside_comments(
@@ -188,8 +188,8 @@ impl DirectTokenSink<'_> {
         if !want_open && !want_close && !want_comma {
             return;
         }
-        let flat_start = u32::from(flat.start());
-        let flat_end = u32::from(flat.end());
+        let flat_start = u32::from(flat.start);
+        let flat_end = u32::from(flat.end);
         if flat_end <= flat_start {
             return;
         }
@@ -216,13 +216,13 @@ impl DirectTokenSink<'_> {
         }
         let mut cursor = open_end;
         let mut child = node.0.saturating_add(1_u32);
-        let subtree_end = u32::from(flat.subtree_end());
+        let subtree_end = u32::from(flat.subtree_end);
         while child < subtree_end {
             let Some(&child_flat) = self.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            let child_start = u32::from(child_flat.start());
-            let child_end = u32::from(child_flat.end());
+            let child_start = u32::from(child_flat.start);
+            let child_end = u32::from(child_flat.end);
             if child_start > cursor
                 && cursor < self.range.end.0
                 && child_start > self.range.start.0
@@ -251,7 +251,7 @@ impl DirectTokenSink<'_> {
             if cursor >= self.range.end.0 {
                 return;
             }
-            child = u32::from(child_flat.subtree_end());
+            child = u32::from(child_flat.subtree_end);
         }
         if cursor < close_start
             && cursor < self.range.end.0
@@ -290,12 +290,12 @@ impl DirectTokenSink<'_> {
             FieldChild::Single(node) => self.nodes.get(schemas::u32_to_usize(node.0)).copied(),
             FieldChild::Absent | FieldChild::Multiple => None,
         };
-        let flat_start = u32::from(flat.start());
-        let flat_end = u32::from(flat.end());
+        let flat_start = u32::from(flat.start);
+        let flat_end = u32::from(flat.end);
         let mut colon_lo = flat_start;
         let start_byte = self.bytes.0.get(schemas::u32_to_usize(flat_start)).copied();
         if start_byte == Some(b'?')
-            && key_span.is_none_or(|key| u32::from(key.start()) > flat_start)
+            && key_span.is_none_or(|key| u32::from(key.start) > flat_start)
         {
             if want_q {
                 self.push_tok(
@@ -311,10 +311,10 @@ impl DirectTokenSink<'_> {
             return;
         }
         if let Some(key) = key_span {
-            colon_lo = u32::from(key.end());
+            colon_lo = u32::from(key.end);
         }
         let colon_hi = match val_span {
-            Some(val) => u32::from(val.start()),
+            Some(val) => u32::from(val.start),
             None => flat_end,
         };
         if colon_lo < colon_hi
@@ -337,9 +337,9 @@ impl DirectTokenSink<'_> {
 
     /// Emit single-byte prefix or quote-pair tokens for leaf-like YAML constructs.
     fn collect_indicator_tokens(&mut self, flat: FlatNode<NodeKind, Field>) {
-        let flat_start = u32::from(flat.start());
-        let flat_end = u32::from(flat.end());
-        match flat.kind() {
+        let flat_start = u32::from(flat.start);
+        let flat_end = u32::from(flat.end);
+        match flat.kind {
             NodeKind::BlockSequenceItem if flat_end > flat_start => {
                 self.push_tok(
                     YamlBytePos(flat_start),
@@ -381,7 +381,7 @@ impl DirectTokenSink<'_> {
             NodeKind::SingleQuoteScalar | NodeKind::DoubleQuoteScalar
                 if flat_end >= flat_start.saturating_add(2_u32) =>
             {
-                let quote = if flat.kind() == NodeKind::SingleQuoteScalar {
+                let quote = if flat.kind == NodeKind::SingleQuoteScalar {
                     Token::SingleQuote
                 } else {
                     Token::DoubleQuote
@@ -439,7 +439,7 @@ impl DirectTokenSink<'_> {
     /// Emit direct tokens contributed by flat node `node`.
     #[inline]
     fn collect_node_tokens(&mut self, node: YamlNode, flat: FlatNode<NodeKind, Field>) {
-        match flat.kind() {
+        match flat.kind {
             NodeKind::Document => self.collect_document_tokens(node, flat),
             NodeKind::FlowMapping => {
                 self.collect_flow_collection_tokens(node, flat, Token::LBrace, Token::RBrace);
@@ -498,9 +498,9 @@ pub(in super::super) fn direct_tokens(
     let Some(&flat) = view.nodes.get(schemas::u32_to_usize(node.0)) else {
         return;
     };
-    let start_local = u32::from(flat.start());
-    let end_local = u32::from(flat.end());
-    let subtree_end = u32::from(flat.subtree_end());
+    let start_local = u32::from(flat.start);
+    let end_local = u32::from(flat.end);
+    let subtree_end = u32::from(flat.subtree_end);
     let out_start = EntryIndex(out.len());
     let mut sink = DirectTokenSink {
         bytes: YamlBytes(view.source.0.as_bytes()),
@@ -524,13 +524,13 @@ pub(in super::super) fn direct_tokens(
             let Some(&child_flat) = view.nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            let child_start = u32::from(child_flat.start());
-            let child_end = u32::from(child_flat.end());
+            let child_start = u32::from(child_flat.start);
+            let child_end = u32::from(child_flat.end);
             if child_start > cursor {
                 sink.emit_comments_in(YamlBytePos(cursor), YamlBytePos(child_start.min(end_local)));
             }
             cursor = cursor.max(child_end);
-            child = u32::from(child_flat.subtree_end());
+            child = u32::from(child_flat.subtree_end);
         }
         if cursor < end_local {
             sink.emit_comments_in(YamlBytePos(cursor), YamlBytePos(end_local));
@@ -573,12 +573,12 @@ pub(in super::super) fn span_tokens(
     if filter.intersects(TokenBits::SIGNIFICANT) == Flag::Raised {
         let (mut idx, limit) = match view.nodes.get(schemas::u32_to_usize(node.0)) {
             Some(&node_flat)
-                if u32::from(node_flat.start()) <= target_start
-                    && target_end <= u32::from(node_flat.end()) =>
+                if u32::from(node_flat.start) <= target_start
+                    && target_end <= u32::from(node_flat.end) =>
             {
                 (
                     schemas::u32_to_usize(node.0),
-                    schemas::u32_to_usize(u32::from(node_flat.subtree_end())).min(view.nodes.len()),
+                    schemas::u32_to_usize(u32::from(node_flat.subtree_end)).min(view.nodes.len()),
                 )
             }
             _ => (0_usize, view.nodes.len()),
@@ -587,10 +587,10 @@ pub(in super::super) fn span_tokens(
             let Some(&flat) = view.nodes.get(idx) else {
                 break;
             };
-            let flat_start = u32::from(flat.start());
-            let flat_end = u32::from(flat.end());
+            let flat_start = u32::from(flat.start);
+            let flat_end = u32::from(flat.end);
             if flat_end <= target_start || flat_start >= target_end {
-                let next = schemas::u32_to_usize(u32::from(flat.subtree_end()));
+                let next = schemas::u32_to_usize(u32::from(flat.subtree_end));
                 idx = if next > idx {
                     next
                 } else {

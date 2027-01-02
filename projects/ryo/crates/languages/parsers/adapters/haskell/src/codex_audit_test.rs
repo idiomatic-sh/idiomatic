@@ -9,22 +9,45 @@ use crate::{
     Field, LexFlag, LexFlags, LexKind, LexToken, MAX_RETAINED_CAPACITY, NodeKind, ParseSummary,
     Storage, Token, VisualCol,
 };
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
 use ryo_parser::tree::errors::{InvariantError, ParseError};
-use ryo_parser::tree::schema::SourceOffset;
-use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser::tree::schema::{SOURCE_OFFSET_ZERO, SourceOffset};
+use ryo_parser::tree::types::{FlatNode, ParsedTree, ParserSource, SourceSpan};
+
+fn parse_validated<'a>(
+    storage: &'a mut Storage,
+    source: ParserSource<'a>,
+) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
+    let parsed = storage.parse(source)?;
+    ReferenceFlatTreeValidator
+        .validate_flat_tree(parsed.tree, source)
+        .map_err(ParseError::InvalidTree)?;
+    let extra = parsed.extra;
+    ReferenceFlatTreeValidator
+        .validate_monotonic_spans(
+            source,
+            storage.comment_spans().iter().map(|comment| SourceSpan {
+                start: comment.start,
+                end: comment.end,
+            }),
+        )
+        .map_err(ParseError::InvalidTree)?;
+    let tree = storage.tree()?;
+    Ok(ParsedTree { tree, extra })
+}
 
 /// Parse `src` into `storage` and return `(nodes, summary)` for structural CST assertions.
 fn parse_nodes(src: &str, storage: &mut Storage) -> (Vec<FlatNode<NodeKind, Field>>, ParseSummary) {
-    let parsed = storage
-        .parse(ParserSource::from(src))
+    let parsed = parse_validated(storage, ParserSource::from(src))
         .expect("expected valid Haskell parse");
-    (parsed.tree.as_slice().to_vec(), parsed.extra)
+    (parsed.tree.nodes.to_vec(), parsed.extra)
 }
 
 /// Extract source slice of a flat node.
 fn node_slice(src: &str, node: FlatNode<NodeKind, Field>) -> &str {
-    let start = usize::try_from(u32::from(node.start())).expect("u32 fits usize");
-    let end = usize::try_from(u32::from(node.end())).expect("u32 fits usize");
+    let start = usize::try_from(u32::from(node.start)).expect("u32 fits usize");
+    let end = usize::try_from(u32::from(node.end)).expect("u32 fits usize");
     src.get(start..end).expect("valid UTF-8 node slice")
 }
 
@@ -32,11 +55,11 @@ fn node_slice(src: &str, node: FlatNode<NodeKind, Field>) -> &str {
 fn direct_children(nodes: &[FlatNode<NodeKind, Field>], parent_idx: usize) -> Vec<usize> {
     let mut out = Vec::new();
     let parent = nodes[parent_idx];
-    let end = usize::try_from(u32::from(parent.subtree_end())).expect("u32 fits usize");
+    let end = usize::try_from(u32::from(parent.subtree_end)).expect("u32 fits usize");
     let mut cursor = parent_idx.saturating_add(1_usize);
     while cursor < end {
         out.push(cursor);
-        cursor = usize::try_from(u32::from(nodes[cursor].subtree_end())).expect("u32 fits usize");
+        cursor = usize::try_from(u32::from(nodes[cursor].subtree_end)).expect("u32 fits usize");
     }
     out
 }
@@ -44,24 +67,24 @@ fn direct_children(nodes: &[FlatNode<NodeKind, Field>], parent_idx: usize) -> Ve
 fn assert_type_instance_and_equations(src: &str, nodes: &[FlatNode<NodeKind, Field>]) {
     let ti_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::TypeInstance)
+        .position(|node| node.kind == NodeKind::TypeInstance)
         .expect("TypeInstance node");
     let ti_children = direct_children(nodes, ti_idx);
     assert!(
         ti_children.iter().any(|&idx| {
-            nodes[idx].field() == Field::Type && nodes[idx].kind() == NodeKind::Apply
+            nodes[idx].field == Field::Type && nodes[idx].kind == NodeKind::Apply
         })
     );
     assert!(
         ti_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Result && node_slice(src, nodes[idx]) == "a")
+            .any(|&idx| nodes[idx].field == Field::Result && node_slice(src, nodes[idx]) == "a")
     );
 
     let eqs: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter_map(|(idx, node)| (node.kind() == NodeKind::Equation).then_some(idx))
+        .filter_map(|(idx, node)| (node.kind == NodeKind::Equation).then_some(idx))
         .collect();
     assert_eq!(eqs.len(), 2_usize);
     for eq_idx in eqs {
@@ -69,12 +92,12 @@ fn assert_type_instance_and_equations(src: &str, nodes: &[FlatNode<NodeKind, Fie
         assert!(
             eq_children
                 .iter()
-                .any(|&idx| nodes[idx].field() == Field::Type)
+                .any(|&idx| nodes[idx].field == Field::Type)
         );
         assert!(
             eq_children
                 .iter()
-                .any(|&idx| nodes[idx].field() == Field::Result)
+                .any(|&idx| nodes[idx].field == Field::Result)
         );
     }
 }
@@ -99,52 +122,52 @@ fn np03_data_family_gadt_role_and_type_family_declarations() {
 
     let df_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::DataFamily)
+        .position(|node| node.kind == NodeKind::DataFamily)
         .expect("DataFamily node");
     let df_children = direct_children(&nodes, df_idx);
     assert!(
         df_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Name && node_slice(src, nodes[idx]) == "Key")
+            .any(|&idx| nodes[idx].field == Field::Name && node_slice(src, nodes[idx]) == "Key")
     );
     assert!(df_children.iter().any(|&idx| {
-        nodes[idx].field() == Field::Kind && nodes[idx].kind() == NodeKind::Function
+        nodes[idx].field == Field::Kind && nodes[idx].kind == NodeKind::Function
     }));
 
     let gadt_cons: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter_map(|(idx, node)| (node.kind() == NodeKind::GadtConstructor).then_some(idx))
+        .filter_map(|(idx, node)| (node.kind == NodeKind::GadtConstructor).then_some(idx))
         .collect();
     assert_eq!(gadt_cons.len(), 2_usize);
     let leaf_children = direct_children(&nodes, gadt_cons[0]);
     assert!(
         leaf_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Name && node_slice(src, nodes[idx]) == "Leaf")
+            .any(|&idx| nodes[idx].field == Field::Name && node_slice(src, nodes[idx]) == "Leaf")
     );
     assert!(leaf_children.iter().any(|&idx| {
-        nodes[idx].field() == Field::Type && nodes[idx].kind() == NodeKind::Function
+        nodes[idx].field == Field::Type && nodes[idx].kind == NodeKind::Function
     }));
     let node_children = direct_children(&nodes, gadt_cons[1]);
     assert!(
         node_children
             .iter()
-            .any(|&idx| nodes[idx].kind() == NodeKind::Record)
+            .any(|&idx| nodes[idx].kind == NodeKind::Record)
     );
     assert!(
         node_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Result)
+            .any(|&idx| nodes[idx].field == Field::Result)
     );
 
     let role_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::RoleAnnotation)
+        .position(|node| node.kind == NodeKind::RoleAnnotation)
         .expect("RoleAnnotation node");
     let roles: Vec<&str> = direct_children(&nodes, role_idx)
         .into_iter()
-        .filter(|&idx| nodes[idx].kind() == NodeKind::TypeRole)
+        .filter(|&idx| nodes[idx].kind == NodeKind::TypeRole)
         .map(|idx| node_slice(src, nodes[idx]))
         .collect();
     assert_eq!(roles, vec!["nominal", "representational"]);
@@ -153,7 +176,7 @@ fn np03_data_family_gadt_role_and_type_family_declarations() {
 
     let bad_role = "module Bad where\ntype role Foo bogusRole\n";
     assert!(matches!(
-        storage.parse(ParserSource::from(bad_role)),
+        parse_validated(&mut storage, ParserSource::from(bad_role)),
         Err(ParseError::Syntax { .. })
     ));
 }
@@ -177,23 +200,23 @@ fn np03_standalone_deriving_default_and_foreign_declarations() {
     let der_insts: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter_map(|(idx, node)| (node.kind() == NodeKind::DerivingInstance).then_some(idx))
+        .filter_map(|(idx, node)| (node.kind == NodeKind::DerivingInstance).then_some(idx))
         .collect();
     assert_eq!(der_insts.len(), 2_usize);
     assert!(
         direct_children(&nodes, der_insts[0])
             .iter()
-            .any(|&idx| nodes[idx].kind() == NodeKind::DerivingStrategy)
+            .any(|&idx| nodes[idx].kind == NodeKind::DerivingStrategy)
     );
     assert!(
         direct_children(&nodes, der_insts[1])
             .iter()
-            .any(|&idx| nodes[idx].kind() == NodeKind::Via)
+            .any(|&idx| nodes[idx].kind == NodeKind::Via)
     );
 
     let def_types_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::DefaultTypes)
+        .position(|node| node.kind == NodeKind::DefaultTypes)
         .expect("DefaultTypes node");
     let def_type_names: Vec<&str> = direct_children(&nodes, def_types_idx)
         .into_iter()
@@ -202,36 +225,36 @@ fn np03_standalone_deriving_default_and_foreign_declarations() {
     assert_eq!(def_type_names, vec!["Int", "Double"]);
     let def_sig_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::DefaultSignature)
+        .position(|node| node.kind == NodeKind::DefaultSignature)
         .expect("DefaultSignature node");
     assert!(direct_children(&nodes, def_sig_idx).iter().any(|&idx| {
-        nodes[idx].field() == Field::Type && nodes[idx].kind() == NodeKind::Context
+        nodes[idx].field == Field::Type && nodes[idx].kind == NodeKind::Context
     }));
 
     let fi_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::ForeignImport)
+        .position(|node| node.kind == NodeKind::ForeignImport)
         .expect("ForeignImport node");
     let fi_children = direct_children(&nodes, fi_idx);
     assert!(fi_children.iter().any(|&idx| {
-        nodes[idx].kind() == NodeKind::CallingConvention && node_slice(src, nodes[idx]) == "ccall"
+        nodes[idx].kind == NodeKind::CallingConvention && node_slice(src, nodes[idx]) == "ccall"
     }));
     assert!(fi_children.iter().any(|&idx| {
-        nodes[idx].kind() == NodeKind::Safety && node_slice(src, nodes[idx]) == "unsafe"
+        nodes[idx].kind == NodeKind::Safety && node_slice(src, nodes[idx]) == "unsafe"
     }));
     assert!(fi_children.iter().any(|&idx| {
-        nodes[idx].kind() == NodeKind::Entity && node_slice(src, nodes[idx]) == "\"strlen\""
+        nodes[idx].kind == NodeKind::Entity && node_slice(src, nodes[idx]) == "\"strlen\""
     }));
     let fi_sig = fi_children
         .iter()
         .copied()
-        .find(|&idx| nodes[idx].kind() == NodeKind::Signature)
+        .find(|&idx| nodes[idx].kind == NodeKind::Signature)
         .expect("ForeignImport Signature");
     assert!(direct_children(&nodes, fi_sig).iter().any(|&idx| {
-        nodes[idx].field() == Field::Name && node_slice(src, nodes[idx]) == "c_strlen"
+        nodes[idx].field == Field::Name && node_slice(src, nodes[idx]) == "c_strlen"
     }));
     assert!(direct_children(&nodes, fi_sig).iter().any(|&idx| {
-        nodes[idx].field() == Field::Type && nodes[idx].kind() == NodeKind::Function
+        nodes[idx].field == Field::Type && nodes[idx].kind == NodeKind::Function
     }));
 }
 
@@ -249,54 +272,54 @@ fn np04_constructor_fields_prefix_args_and_infix_operands_preserve_types() {
     let field_decls: Vec<usize> = nodes
         .iter()
         .enumerate()
-        .filter_map(|(idx, node)| (node.kind() == NodeKind::FieldDecl).then_some(idx))
+        .filter_map(|(idx, node)| (node.kind == NodeKind::FieldDecl).then_some(idx))
         .collect();
     assert_eq!(field_decls.len(), 2_usize);
     let f0 = direct_children(&nodes, field_decls[0]);
     assert!(
         f0.iter()
-            .any(|&idx| nodes[idx].field() == Field::Name && node_slice(src, nodes[idx]) == "name")
+            .any(|&idx| nodes[idx].field == Field::Name && node_slice(src, nodes[idx]) == "name")
     );
-    assert!(f0.iter().any(|&idx| nodes[idx].field() == Field::Type
-        && nodes[idx].kind() == NodeKind::Constructor
+    assert!(f0.iter().any(|&idx| nodes[idx].field == Field::Type
+        && nodes[idx].kind == NodeKind::Constructor
         && node_slice(src, nodes[idx]) == "String"));
     let f1 = direct_children(&nodes, field_decls[1]);
     assert!(
         f1.iter()
-            .any(|&idx| nodes[idx].field() == Field::Type && node_slice(src, nodes[idx]) == "Int")
+            .any(|&idx| nodes[idx].field == Field::Type && node_slice(src, nodes[idx]) == "Int")
     );
 
     let inf_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::Infix)
+        .position(|node| node.kind == NodeKind::Infix)
         .expect("Infix constructor");
     let inf_children = direct_children(&nodes, inf_idx);
     assert!(inf_children.iter().any(
-        |&idx| nodes[idx].field() == Field::LeftOperand && node_slice(src, nodes[idx]) == "Int"
+        |&idx| nodes[idx].field == Field::LeftOperand && node_slice(src, nodes[idx]) == "Int"
     ));
     assert!(
         inf_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Operator
+            .any(|&idx| nodes[idx].field == Field::Operator
                 && node_slice(src, nodes[idx]) == ":+:")
     );
     assert!(
         inf_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::RightOperand
+            .any(|&idx| nodes[idx].field == Field::RightOperand
                 && node_slice(src, nodes[idx]) == "Int")
     );
 
     let strict_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::StrictField)
+        .position(|node| node.kind == NodeKind::StrictField)
         .expect("StrictField in Box !(Maybe a)");
     let strict_children = direct_children(&nodes, strict_idx);
     assert_eq!(strict_children.len(), 1_usize);
-    assert_eq!(nodes[strict_children[0]].kind(), NodeKind::Parens);
+    assert_eq!(nodes[strict_children[0]].kind, NodeKind::Parens);
     let parens_children = direct_children(&nodes, strict_children[0]);
     assert_eq!(parens_children.len(), 1_usize);
-    assert_eq!(nodes[parens_children[0]].kind(), NodeKind::Apply);
+    assert_eq!(nodes[parens_children[0]].kind, NodeKind::Apply);
 }
 
 #[test]
@@ -306,12 +329,12 @@ fn np05_type_splices_parse_inner_expressions_and_reject_unterminated_eof() {
     let (nodes, _) = parse_nodes(src, &mut storage);
     let splice_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::Splice)
+        .position(|node| node.kind == NodeKind::Splice)
         .expect("Splice node");
     let children = direct_children(&nodes, splice_idx);
     assert_eq!(children.len(), 1_usize);
-    assert_eq!(nodes[children[0]].field(), Field::Expression);
-    assert_eq!(nodes[children[0]].kind(), NodeKind::Apply);
+    assert_eq!(nodes[children[0]].field, Field::Expression);
+    assert_eq!(nodes[children[0]].kind, NodeKind::Apply);
     assert_eq!(node_slice(src, nodes[children[0]]), "makeType options");
 
     for broken in [
@@ -320,7 +343,7 @@ fn np05_type_splices_parse_inner_expressions_and_reject_unterminated_eof() {
     ] {
         assert!(
             matches!(
-                storage.parse(ParserSource::from(broken)),
+                parse_validated(&mut storage, ParserSource::from(broken)),
                 Err(ParseError::Syntax { .. })
             ),
             "broken splice `{broken}` must fail with Syntax error"
@@ -351,7 +374,7 @@ fn assert_parser_state_token_bounds() {
         ))
     ));
     let oob_tok = LexToken {
-        start: SourceOffset::ZERO,
+        start: SOURCE_OFFSET_ZERO,
         end: SourceOffset::from(100_u32),
         col: VisualCol::FIRST,
         kind: LexKind::VarId,
@@ -372,7 +395,7 @@ fn np06_arena_and_parser_state_fail_loudly_without_silent_fallbacks() {
         &mut draft,
         NodeKind::Haskell,
         Field::None,
-        SourceOffset::ZERO,
+        SOURCE_OFFSET_ZERO,
         SourceOffset::from(1_u32),
     )
     .expect("alloc root");
@@ -380,7 +403,7 @@ fn np06_arena_and_parser_state_fail_loudly_without_silent_fallbacks() {
         &mut draft,
         NodeKind::Variable,
         Field::None,
-        SourceOffset::ZERO,
+        SOURCE_OFFSET_ZERO,
         SourceOffset::from(1_u32),
     )
     .expect("alloc child");
@@ -422,7 +445,7 @@ fn np06_arena_and_parser_state_fail_loudly_without_silent_fallbacks() {
         arena::expand_span(
             &mut draft,
             HsDraftNodeId(99_u32),
-            SourceOffset::ZERO,
+            SOURCE_OFFSET_ZERO,
             SourceOffset::from(1_u32),
         ),
         Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
@@ -453,17 +476,17 @@ fn np16_compact_list_comprehensions_disambiguated_from_quasiquotes() {
     let (nodes, _) = parse_nodes(compact, &mut storage);
     let comp_count = nodes
         .iter()
-        .filter(|node| node.kind() == NodeKind::ListComprehension)
+        .filter(|node| node.kind == NodeKind::ListComprehension)
         .count();
     assert_eq!(comp_count, 3_usize);
-    assert!(nodes.iter().all(|node| node.kind() != NodeKind::Quasiquote));
+    assert!(nodes.iter().all(|node| node.kind != NodeKind::Quasiquote));
 
     let with_qq = "{-# LANGUAGE QuasiQuotes #-}\nmodule Q where\nq = [raw|hello ] world|]\n";
     let (qq_nodes, _) = parse_nodes(with_qq, &mut storage);
     assert!(
         qq_nodes
             .iter()
-            .any(|node| node.kind() == NodeKind::Quasiquote)
+            .any(|node| node.kind == NodeKind::Quasiquote)
     );
 
     let no_qq = "{-# LANGUAGE NoQuasiQuotes #-}\nmodule N where\nf xs = [qq|qq <- xs]\n";
@@ -471,7 +494,7 @@ fn np16_compact_list_comprehensions_disambiguated_from_quasiquotes() {
     assert!(
         no_qq_nodes
             .iter()
-            .any(|node| node.kind() == NodeKind::ListComprehension)
+            .any(|node| node.kind == NodeKind::ListComprehension)
     );
 }
 
@@ -489,37 +512,37 @@ fn np17_class_and_instance_constraints_are_not_declaration_names() {
 
     let cls_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::Class)
+        .position(|node| node.kind == NodeKind::Class)
         .expect("Class node");
     let cls_children = direct_children(&nodes, cls_idx);
     let cls_names: Vec<&str> = cls_children
         .iter()
         .copied()
-        .filter(|&idx| nodes[idx].field() == Field::Name)
+        .filter(|&idx| nodes[idx].field == Field::Name)
         .map(|idx| node_slice(src, nodes[idx]))
         .collect();
     assert_eq!(cls_names, vec!["Ordered"]);
     assert!(
         cls_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Context)
+            .any(|&idx| nodes[idx].field == Field::Context)
     );
 
     let inst_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::Instance)
+        .position(|node| node.kind == NodeKind::Instance)
         .expect("Instance node");
     let inst_children = direct_children(&nodes, inst_idx);
     let inst_name_nodes: Vec<usize> = inst_children
         .iter()
         .copied()
-        .filter(|&idx| nodes[idx].field() == Field::Name)
+        .filter(|&idx| nodes[idx].field == Field::Name)
         .collect();
     assert_eq!(inst_name_nodes.len(), 1_usize);
     assert_eq!(node_slice(src, nodes[inst_name_nodes[0]]), "Show");
     let fat_arrow_pos = src.find("Show a =>").expect("context arrow") + "Show a =>".len();
     let name_start =
-        usize::try_from(u32::from(nodes[inst_name_nodes[0]].start())).expect("u32 fits usize");
+        usize::try_from(u32::from(nodes[inst_name_nodes[0]].start)).expect("u32 fits usize");
     assert!(
         name_start > fat_arrow_pos,
         "Instance Name must come from the head after `=>`, not the constraint context"
@@ -527,7 +550,7 @@ fn np17_class_and_instance_constraints_are_not_declaration_names() {
     assert!(
         inst_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Context)
+            .any(|&idx| nodes[idx].field == Field::Context)
     );
 }
 
@@ -604,7 +627,7 @@ fn np19_th_quotations_handle_strings_chars_and_nested_comments() {
     let (nodes, _) = parse_nodes(src, &mut storage);
     let quotes: Vec<&str> = nodes
         .iter()
-        .filter(|node| matches!(node.kind(), NodeKind::Quote | NodeKind::TypedQuote))
+        .filter(|node| matches!(node.kind, NodeKind::Quote | NodeKind::TypedQuote))
         .map(|&node| node_slice(src, node))
         .collect();
     assert_eq!(quotes.len(), 4_usize);
@@ -638,7 +661,7 @@ fn np34_np35_mixed_unicode_ops_and_cr_ff_layout_newlines() {
         let (nodes, _) = parse_nodes(&src, &mut storage);
         let binds = nodes
             .iter()
-            .filter(|node| node.kind() == NodeKind::Bind)
+            .filter(|node| node.kind == NodeKind::Bind)
             .count();
         assert_eq!(
             binds, 2_usize,
@@ -654,13 +677,13 @@ fn np23_and_ghc_live_regressions_are_clean_and_bounded() {
     let (nodes, _) = parse_nodes(infix_fn, &mut storage);
     let fn_idx = nodes
         .iter()
-        .position(|node| node.kind() == NodeKind::Function)
+        .position(|node| node.kind == NodeKind::Function)
         .expect("Function node for `x */ y = x`");
     let fn_children = direct_children(&nodes, fn_idx);
     assert!(
         fn_children
             .iter()
-            .any(|&idx| nodes[idx].field() == Field::Name
+            .any(|&idx| nodes[idx].field == Field::Name
                 && node_slice(infix_fn, nodes[idx]) == "*/")
     );
 

@@ -22,6 +22,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK,
     FileSemanticSummary, KindMask, MaskAvailability, SyntaxTokenList, TokenKindMasks,
 };
 use ryo_language::{ByteSpan, Flag, KindBits};
@@ -512,7 +513,7 @@ impl<E: EvaluatorServicePort, I: Instruments, L: LexicalFileServicePort>
             raw_masks
         } else {
             let query_mask = self.scratch.0.collect_lexical_query_kinds(program);
-            let mut present = KindMask::EMPTY;
+            let mut present = EMPTY_KIND_MASK;
             for (word_idx, &word) in query_mask.as_ref().iter().enumerate() {
                 if word != 0 {
                     present = self.merge_lexical_word_kinds(
@@ -522,7 +523,7 @@ impl<E: EvaluatorServicePort, I: Instruments, L: LexicalFileServicePort>
                     );
                 }
             }
-            TokenKindMasks::supported(present, present)
+            TokenKindMasks { availability: MaskAvailability::Supported, present: present, adjacent: present }
         };
         let plan = self
             .scratch

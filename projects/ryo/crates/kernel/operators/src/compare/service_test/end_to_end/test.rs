@@ -342,8 +342,10 @@ fn end_to_end_stage_one_extract_rows_feeds_stage_two_compare() {
             matcher::factory::new(Off),
             decision_dag::factory::new(Off),
             eval,
-            Off,
-        );
+        crate::lexical_scope::factory::new(Off),
+
+        crate::flat_tree_validator::factory::new(Off),
+            Off,);
         let mut dm = direct_factory::new(&provider, runner, Off);
         let mut extracted_batch = ExtractedRowList(Vec::new());
         dm.extract_rows(

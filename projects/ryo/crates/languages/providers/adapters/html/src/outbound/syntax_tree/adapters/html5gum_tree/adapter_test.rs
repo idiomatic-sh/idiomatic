@@ -14,6 +14,7 @@ use core::fmt::Write as _;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use html5gum::Tokenizer;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -21,7 +22,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, MaskAvailability, NodeList, SyntaxToken, SyntaxTokenList, TokenSelection,
+    EMPTY_KIND_MASK, MaskAvailability, NodeList, SyntaxToken, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -42,6 +43,8 @@ use ryo_language::{
 use ryo_language::{ProviderCapabilities, RawNameNormalization};
 use std::sync::Arc;
 use std::thread::Builder as ThreadBuilder;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 #[derive(Default)]
 struct NoopConsumer {
@@ -57,6 +60,15 @@ impl<'a, T> From<(&'a mut NoopConsumer, &'a T)> for NoopWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for NoopConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -98,6 +110,15 @@ impl<'a, T> From<(&'a mut TokenProbe, &'a T)> for TokenProbeWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for TokenProbe {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -152,6 +173,15 @@ impl<'a, T> From<(&'a mut SpanTokenAudit, &'a T)> for SpanWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for SpanTokenAudit {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -173,7 +203,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for SpanWalk<'_, T> {
     fn run(&mut self) -> Result<(), WalkError> {
         let elem_kind = syntax_types::kind_bits(Kind::Node(Node::Element));
         let start_tag = syntax_types::kind_bits(Kind::Token(Token::StartTag));
-        let mut only_start = KindMask::EMPTY;
+        let mut only_start = EMPTY_KIND_MASK;
         only_start.extend([start_tag]);
 
         let mut file_all = SyntaxTokenList(core::mem::take(&mut self.0.file_all));
@@ -274,7 +304,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for HtmlAdapterPro
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("document"));
         vocab
     }

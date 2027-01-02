@@ -302,7 +302,7 @@ impl<'ast> BindingWalker<'ast, '_> {
     /// Hoist top-level package declarations (Go package-block decls are mutually visible).
     fn hoist_file_declarations(&mut self) {
         for entry in go_scope::children(self.nodes, GoNode(0_u32)) {
-            let kind = entry.flat.kind();
+            let kind = entry.flat.kind;
             if kind == NodeKind::ImportDeclaration {
                 self.hoist_import_decl(entry.node);
             } else if kind == NodeKind::FunctionDeclaration {
@@ -425,7 +425,7 @@ impl<'ast> BindingWalker<'ast, '_> {
             None => GoScopeId(0_u32),
         };
         for entry in go_scope::children(nodes, lhs) {
-            if entry.flat.kind() != NodeKind::Identifier {
+            if entry.flat.kind != NodeKind::Identifier {
                 self.work.push(VisitAction::Visit(entry.node));
                 continue;
             }

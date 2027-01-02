@@ -14,10 +14,10 @@ use crate::settings::Settings;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
@@ -37,6 +37,8 @@ use ryo_language::{
     ByteSpan, Instruments, MeasurementCount, NameText, OutcomeName, PointName, SyntaxAcceptance,
 };
 use std::sync::Arc;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 #[derive(Clone)]
 struct LazyCountingKit(Arc<AtomicUsize>);
@@ -105,7 +107,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for BashAdapterPro
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("program"));
         vocab
     }
@@ -211,6 +213,15 @@ impl<'a, T> From<(&'a mut CommentQueryConsumer, &'a T)> for CommentQueryWalk<'a,
 }
 
 impl TreeConsumerServicePort for CommentQueryConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -236,11 +247,8 @@ fn run_probed_laziness_and_bounded_storage() -> Result<&'static str, WalkError> 
     let nodes = node_factory::new(kit.clone());
     let adapter = SyntaxTreeFlatTreeAdapter::new(
         Settings::latest(),
-        kit,
+        kit.clone(),
         nodes,
-        |scope_kit: LazyCountingKit, root_span: ByteSpan| {
-            lexical_scope_factory::new(scope_kit, root_span)
-        },
     );
     let provider = BashAdapterProvider(adapter);
     let cap_bytes = storage_cap_bytes();

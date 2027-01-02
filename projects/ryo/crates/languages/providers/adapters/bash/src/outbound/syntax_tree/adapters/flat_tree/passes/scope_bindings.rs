@@ -3,7 +3,7 @@
 use super::super::constants::{CAT_EXPORT, CAT_FUNCTION, CAT_LOCAL, CAT_READONLY, CAT_VARIABLE};
 use super::super::types::{BashBindings, BashNode, BindingCategory, ScopeAction, SymbolName};
 use super::bindings_steps::NAMESPACE_VAR;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::ScopeSessionServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
     AnchorSpan, BuiltinStatus, DeclOutcome, DeclPlacement, DeclSpec, RefSpec, ScopeId,
     SemanticAnchorQuery, SymbolResolution,
@@ -46,7 +46,7 @@ struct RefOrDeclare<'ast> {
 
 impl<S> BashBindings<S>
 where
-    S: LexicalScopeServicePort,
+    S: ScopeSessionServicePort,
 {
     /// Record a `RefOrDeclare` action into `self.scope`, preserving primary anchors.
     fn apply_ref_or_declare(&mut self, req: &RefOrDeclare<'_>) {

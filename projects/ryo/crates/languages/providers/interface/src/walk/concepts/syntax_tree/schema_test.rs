@@ -7,17 +7,17 @@ use super::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, TokenSignificance, WalkDecision,
+    TokenSelection, TokenSignificance, UNSUPPORTED_TOKEN_KIND_MASKS, WalkDecision,
 };
 #[cfg(test)]
 use super::schema::{
-    DirectiveEffect, DirectiveTarget, KindMask, MaskAvailability, SEMANTIC_SUMMARY_EMPTY,
+    DirectiveEffect, DirectiveTarget, EMPTY_KIND_MASK, MaskAvailability, SEMANTIC_SUMMARY_EMPTY,
     SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING, SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN,
     SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING,
     SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
     SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ, SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING,
-    SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING, ScopedDirective, SyntaxFactBytesView,
-    SyntaxFactOwnedBytes, TokenProbe,
+    SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING, ScopedDirective, SemanticSummaryMask,
+    SyntaxFactBytesView, SyntaxFactOwnedBytes, TokenProbe,
 };
 use crate::author::types::ByteSlice;
 use crate::connection::errors::WalkError;
@@ -68,15 +68,20 @@ fn node_facts_and_syntax_token_preserve_typed_fields() {
     assert_eq!(trivia.significance, TokenSignificance::Trivia);
     assert_eq!(AbsentNodeMask::Unsupported, AbsentNodeMask::Unsupported);
     assert_ne!(
-        AbsentNodeMask::Supported(KindMask::EMPTY),
+        AbsentNodeMask::Supported(EMPTY_KIND_MASK),
         AbsentNodeMask::Unsupported
     );
     assert_eq!(
-        TokenKindMasks::UNSUPPORTED.availability,
+        UNSUPPORTED_TOKEN_KIND_MASKS.availability,
         MaskAvailability::Unsupported
     );
     assert_eq!(
-        TokenKindMasks::supported(KindMask::EMPTY, KindMask::EMPTY).availability,
+        TokenKindMasks {
+            availability: MaskAvailability::Supported,
+            present: EMPTY_KIND_MASK,
+            adjacent: EMPTY_KIND_MASK,
+        }
+        .availability,
         MaskAvailability::Supported
     );
 }
@@ -85,7 +90,7 @@ fn node_facts_and_syntax_token_preserve_typed_fields() {
 fn token_selection_accepts_filters_by_kind_and_significance() {
     let ident = KindBits(3);
     let comment = KindBits(12);
-    let mut mask = KindMask::EMPTY;
+    let mut mask = EMPTY_KIND_MASK;
     mask.extend([comment]);
 
     assert_eq!(
@@ -160,29 +165,30 @@ fn scoped_directives_and_semantic_summary_contracts() {
         (SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN, 1_u32 << 7_u32),
         (SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ, 1_u32 << 8_u32),
     ];
-    let mut combined = SEMANTIC_SUMMARY_EMPTY;
+    let mut combined = SEMANTIC_SUMMARY_EMPTY.0;
     for (flag, expected_bit) in all_flags {
         assert_eq!(u32::from(flag), expected_bit);
         assert_ne!(flag, SEMANTIC_SUMMARY_EMPTY);
-        combined |= flag;
+        combined |= flag.0;
     }
-    assert_eq!(u32::from(combined), (1_u32 << 9_u32) - 1_u32);
-    let pair = SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING | SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW;
-    assert_eq!(combined & pair, pair);
+    assert_eq!(combined, (1_u32 << 9_u32) - 1_u32);
+    let pair = SemanticSummaryMask(
+        SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING.0 | SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0,
+    );
+    assert_eq!(combined & pair.0, pair.0);
     assert_ne!(
-        pair & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
-        SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING
+        pair.0 & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0,
+        SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0
     );
     assert_ne!(
-        pair & SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW,
-        SEMANTIC_SUMMARY_EMPTY
+        pair.0 & SEMANTIC_SUMMARY_HAS_UNREACHABLE_FLOW.0,
+        SEMANTIC_SUMMARY_EMPTY.0
     );
     assert_eq!(
-        pair & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
-        SEMANTIC_SUMMARY_EMPTY
+        pair.0 & SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0,
+        SEMANTIC_SUMMARY_EMPTY.0
     );
-    let mut narrowed = combined;
-    narrowed &= pair;
+    let narrowed = SemanticSummaryMask(combined & pair.0);
     assert_eq!(narrowed, pair);
 
     assert_ne!(
@@ -513,7 +519,7 @@ impl SyntaxTreeServicePort for FakeSyntaxTree {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {

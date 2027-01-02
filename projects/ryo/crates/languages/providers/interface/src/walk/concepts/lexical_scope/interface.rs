@@ -8,8 +8,17 @@ use crate::SyntaxProperty;
 use crate::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_relations::table::types::ByteSpan;
 
-/// Arena-backed lexical scope and binding service answering `Binding*`, `ScopeId`, and `SemanticEdge`.
-pub trait LexicalScopeServicePort {
+/// Reusable per-provider service opening fresh [`ScopeSessionServicePort`] handles per file.
+pub trait LexicalScopeServicePort: Clone + Send + Sync + 'static {
+    /// Concrete per-file lexical scope table handle opened by this service.
+    type Session: ScopeSessionServicePort + 'static;
+
+    /// Open a fresh lexical scope table initialized with root scope `0` covering `root_span`.
+    fn open(&self, root_span: ByteSpan) -> Self::Session;
+}
+
+/// Arena-backed lexical scope and binding handle answering `Binding*`, `ScopeId`, and `SemanticEdge`.
+pub trait ScopeSessionServicePort {
     /// Currently active lexical scope.
     fn current_scope(&self) -> ScopeId;
 

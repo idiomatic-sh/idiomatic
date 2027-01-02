@@ -13,7 +13,7 @@ use crate::schema::{ExprNest, GoDraftNodeId, GoPrec, GoSyntaxMsg};
 use crate::syntax::{Field, LexFlag, NodeKind};
 use crate::tokens::LexKind;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::schema::{SOURCE_OFFSET_ZERO, SourceOffset};
 
 /// Whether `kind` is a pure Go type node that converts via `TypeConversionExpression` on `(...)`.
 #[inline]
@@ -376,7 +376,7 @@ pub(super) fn step_finish_type_conversion(
     }
     parser.xnest = saved_xnest;
     let rp = parser.expect(LexKind::Rparen)?;
-    let start = parser.draft_start_or(ty, SourceOffset::ZERO);
+    let start = parser.draft_start_or(ty, SOURCE_OFFSET_ZERO);
     let conv = parser.alloc_node(NodeKind::TypeConversionExpression, start, rp.end);
     let after_ty = parser.append_child(conv, GoDraftNodeId::NONE, ty, Field::Type);
     parser.append_final_child(conv, after_ty, operand, Field::Operand);
@@ -395,7 +395,7 @@ pub(super) fn step_finish_index(
     let index = parser.pop_val()?;
     parser.xnest = saved_xnest;
     let rb = parser.expect(LexKind::Rbrack)?;
-    let start = parser.draft_start_or(operand, SourceOffset::ZERO);
+    let start = parser.draft_start_or(operand, SOURCE_OFFSET_ZERO);
     let node = parser.alloc_node(NodeKind::IndexExpression, start, rb.end);
     let after_op = parser.append_child(node, GoDraftNodeId::NONE, operand, Field::Operand);
     parser.append_final_child(node, after_op, index, Field::Index);
@@ -512,7 +512,7 @@ pub(super) fn step_generic_after_args(
     base: GoDraftNodeId,
 ) -> Result<(), ParseError> {
     let args = parser.pop_val()?;
-    let start = parser.draft_start_or(base, SourceOffset::ZERO);
+    let start = parser.draft_start_or(base, SOURCE_OFFSET_ZERO);
     let generic = parser.alloc_node(NodeKind::GenericType, start, start);
     let after_base = parser.append_child(generic, GoDraftNodeId::NONE, base, Field::Type);
     parser.append_final_child(generic, after_base, args, Field::TypeArguments);

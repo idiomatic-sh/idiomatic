@@ -16,7 +16,7 @@ use crate::schema::{
 use crate::syntax::{LexFlag, WhitespacePresence};
 use crate::tokens::{LexKind, LexToken, Mask, ParseSummary, Token};
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::schema::{SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::ParserSource;
 
 /// Outcome of lexing a `{` byte (either `{` delimiter or `{}:` keyword key).
@@ -36,7 +36,7 @@ impl ElixirLexOutputs<'_> {
         let (bom_len, start_pos) = if text.starts_with(ELIXIR_BOM) {
             (SourceOffset::from(3_u32), ExBytePos(3_usize))
         } else {
-            (SourceOffset::ZERO, ExBytePos::ZERO)
+            (SOURCE_OFFSET_ZERO, ExBytePos::ZERO)
         };
         let est_tokens = text
             .len()

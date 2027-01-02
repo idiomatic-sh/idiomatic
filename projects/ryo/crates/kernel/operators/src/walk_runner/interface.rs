@@ -7,15 +7,23 @@ use ryo_language::Flag;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
 
 /// Stateless walk runner composing pass execution, matcher, trie dispatch, and evaluator.
 pub trait WalkRunnerServicePort {
     /// Instrumentation kit retained by this runner for per-file consumer/walk timing.
     type Kit: Instruments;
+
+    /// Lexical scope resolver supplied to syntax-tree providers via `TreeConsumerServicePort`.
+    type Scopes: LexicalScopeServicePort;
+
+    /// Flat-tree invariant validator supplied to syntax-tree providers via `TreeConsumerServicePort`.
+    type FlatTreeValidator: FlatTreeValidatorServicePort;
 
     /// Single-file `TreeConsumerServicePort` borrowing `&'a Self`, `&'a mut RunnerScratch`,
     /// and `WalkRunInput<'a, 'p, F>`.
@@ -60,6 +68,12 @@ pub trait WalkRunnerServicePort {
 
     /// Borrow the injected instrumentation kit for per-file consumer and walk timing.
     fn runner_kit(&self) -> &Self::Kit;
+
+    /// Clone a lightweight handle to the injected lexical scope resolver.
+    fn runner_scopes(&self) -> Self::Scopes;
+
+    /// Clone a lightweight handle to the injected flat-tree invariant validator.
+    fn runner_flat_tree_validator(&self) -> Self::FlatTreeValidator;
 
     /// Allocate fresh reusable per-worker walk-runner scratch buffers.
     fn new_scratch(&self) -> RunnerScratch;

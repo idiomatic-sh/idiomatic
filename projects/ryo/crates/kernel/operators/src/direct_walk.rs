@@ -3,4 +3,4 @@
 pub mod schema;
 
 #[cfg(test)]
-mod schema_test;
+pub(crate) mod schema_test;

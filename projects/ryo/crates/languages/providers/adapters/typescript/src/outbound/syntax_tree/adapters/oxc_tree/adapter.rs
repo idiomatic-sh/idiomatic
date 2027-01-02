@@ -27,7 +27,7 @@ use core::cell::{OnceCell, RefCell};
 use oxc_allocator::Allocator;
 use oxc_parser::{Parser, ParserReturn};
 use ryo_language::ProviderCapabilities;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
+use crate::domain::decoded::interface::DecodedServicePort;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -36,7 +36,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
+    KindMask, MaskAvailability, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator,
+    ScopedDirectiveList,
     SemanticEdge, SemanticSummaryMask, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
     TokenKindMasks, TokenSelection,
 };
@@ -658,7 +659,11 @@ where
     #[inline]
     fn token_kind_masks(&self) -> TokenKindMasks {
         let present = *self.token_kind_mask();
-        TokenKindMasks::supported(present, present)
+        TokenKindMasks {
+            availability: MaskAvailability::Supported,
+            present,
+            adjacent: present,
+        }
     }
 
     fn has_token_kind(&self, kind: KindBits) -> Flag {

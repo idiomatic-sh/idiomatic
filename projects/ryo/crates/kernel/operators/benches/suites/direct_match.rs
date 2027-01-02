@@ -227,8 +227,10 @@ pub(crate) fn verify_surface() -> Result<(), ReplayError> {
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut exec = ryo_operators::factory::new(&provider, runner, Off);
     if DirectMatchServicePort::enter_directory(&exec, &program, NameText::from("src"))
         .map_err(|error| ReplayError::new(error.to_string()))?
@@ -350,8 +352,10 @@ where
         matcher::factory::new(kits.matcher),
         decision_dag::factory::new(kits.trie),
         eval,
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut exec = ryo_operators::factory::new(&provider, runner, kits.direct);
     let outcome = DirectMatchServicePort::execute(
         &mut exec,

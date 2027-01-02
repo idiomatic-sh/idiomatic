@@ -24,7 +24,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection,
+    TokenSelection, UNSUPPORTED_TOKEN_KIND_MASKS,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -80,7 +80,7 @@ impl SyntaxTreeServicePort for DemoTree {
     fn span_tokens(&self, _node: Self::Node, _span: ByteSpan, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
     fn absent_node_mask(&self) -> AbsentNodeMask { AbsentNodeMask::Unsupported }
-    fn token_kind_masks(&self) -> TokenKindMasks { TokenKindMasks::UNSUPPORTED }
+    fn token_kind_masks(&self) -> TokenKindMasks { UNSUPPORTED_TOKEN_KIND_MASKS }
     fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn semantic_edge_with_ancestors(&self, _node: Self::Node, _edge: SemanticEdge, _anc: &mut NodeList<Self::Node>) -> NodeLookup<Self::Node> { NodeLookup::Absent }
     fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag { Flag::Lowered }

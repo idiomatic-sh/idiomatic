@@ -2,6 +2,7 @@
 
 use crate::direct_match::concepts::vm_ir::schema::ClauseId;
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK,
     BindingNodeFilter, KindMask, SEMANTIC_SUMMARY_EMPTY, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
     SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING, SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING,
     SEMANTIC_SUMMARY_HAS_UNBOUND_NAME, SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
@@ -24,7 +25,7 @@ impl From<&[KindBits]> for RootKindCheck {
         match kinds {
             [only] => Self::Single(*only),
             many => {
-                let mut mask = KindMask::EMPTY;
+                let mut mask = EMPTY_KIND_MASK;
                 mask.extend(many.iter().copied());
                 Self::Mask(mask)
             }

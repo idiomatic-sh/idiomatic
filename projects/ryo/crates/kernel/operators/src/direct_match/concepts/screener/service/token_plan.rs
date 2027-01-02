@@ -15,6 +15,7 @@ use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use crate::direct_match::schema::DirectProgram;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK,
     KindMask, MaskAvailability, TokenKindMasks, TokenSelection, TokenSignificance,
 };
 use ryo_language::{Flag, KindBits};
@@ -32,16 +33,16 @@ const WORD_MASK: usize = 63;
 const fn empty_plan_state() -> PlanState {
     PlanState {
         check_tokens: Flag::Lowered,
-        tok_mask: KindMask::EMPTY,
+        tok_mask: EMPTY_KIND_MASK,
         tok_whole: Flag::Lowered,
         owner_kind_words: OwnerKindWords([0_u64; 16]),
         all_owners_eligible: Flag::Lowered,
         has_flat: Flag::Lowered,
-        flat_mask: KindMask::EMPTY,
+        flat_mask: EMPTY_KIND_MASK,
         flat_whole: Flag::Lowered,
-        precheck_mask: KindMask::EMPTY,
-        non_adj_precheck_mask: KindMask::EMPTY,
-        prior_adj_mask: KindMask::EMPTY,
+        precheck_mask: EMPTY_KIND_MASK,
+        non_adj_precheck_mask: EMPTY_KIND_MASK,
+        prior_adj_mask: EMPTY_KIND_MASK,
         any_prior_adj: Flag::Lowered,
         any_prev_adj: Flag::Lowered,
         any_non_adj: Flag::Lowered,
@@ -447,7 +448,7 @@ impl TokenPlanBuilder<'_> {
             self.scratch.has_exact_tok_spans = Flag::Raised;
         }
         let mut owner_mask = OwnerMaskBuilder {
-            mask: KindMask::EMPTY,
+            mask: EMPTY_KIND_MASK,
         };
         for (word_idx, word) in self.state.owner_kind_words.0.into_iter().enumerate() {
             if word != 0 {
@@ -498,7 +499,7 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
             return;
         }
         let mut active = Flag::Lowered;
-        let mut matched_mask = KindMask::EMPTY;
+        let mut matched_mask = EMPTY_KIND_MASK;
         if meta.kinds.is_empty() {
             active = Flag::Raised;
         } else {

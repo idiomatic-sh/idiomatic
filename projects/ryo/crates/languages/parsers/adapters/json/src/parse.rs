@@ -14,8 +14,8 @@ use crate::types::{
     NodeKind,
 };
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
-use ryo_parser::tree::types::{BufferCapacity, BuilderCapacity, ParsedTree, ParserSource};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, SOURCE_OFFSET_ZERO, SourceOffset};
+use ryo_parser::tree::types::{BufferCapacity, BuilderCapacity, ParserSource};
 
 /// Active state of the iterative JSON/JSONC parser state machine.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -180,39 +180,34 @@ impl JsonArena {
         let estimated = (text.len() / BYTES_PER_NODE_ESTIMATE).max(MIN_NODE_CAP);
         self.builder.reserve_nodes(BufferCapacity::from(estimated));
         self.builder
-            .open_node(NodeKind::JsonText, Field::None, SourceOffset::ZERO)
+            .open_node(NodeKind::JsonText, Field::None, SOURCE_OFFSET_ZERO)
     }
 
-    /// Close root `JsonText`, validate flat-tree invariants, and lend the validated tree.
+    /// Close root `JsonText` and check flat-tree builder framing invariants.
     #[inline]
-    fn finish_document<'a>(
-        &'a mut self,
-        source: ParserSource<'a>,
+    fn finish_document(
+        &mut self,
         root_handle: JsonOpenHandle,
         total_end: SourceOffset,
-    ) -> Result<ParsedTree<'a, NodeKind, Field, ()>, ParseError> {
+    ) -> Result<(), ParseError> {
         match self.builder.close_node(root_handle, total_end) {
             Ok(closed) => {
-                debug_assert_eq!(closed, NodeIndex::ROOT, "root handle must close index 0");
+                debug_assert_eq!(closed, NODE_INDEX_ROOT, "root handle must close index 0");
             }
             Err(err) => {
                 self.reset_storage();
                 return Err(err);
             }
         }
-        if let Err(err) = self.builder.validate_finished(source) {
+        if let Err(err) = self.builder.validate_finished() {
             self.reset_storage();
             return Err(err);
         }
-        let tree = self.builder.finish()?;
-        Ok(ParsedTree { tree, extra: () })
+        Ok(())
     }
 
-    /// Parse strict RFC 8259 JSON into `self` and lend a validated flat preorder tree.
-    pub(crate) fn parse_strict<'a>(
-        &'a mut self,
-        source: ParserSource<'a>,
-    ) -> Result<ParsedTree<'a, NodeKind, Field, ()>, ParseError> {
+    /// Parse strict RFC 8259 JSON into `self` before pre-lend flat-tree invariant validation.
+    pub(crate) fn parse_strict_into(&mut self, source: ParserSource<'_>) -> Result<(), ParseError> {
         let total_end = SourceOffset::try_from(source.as_ref().len())?;
         let root_handle = self.begin_document(source)?;
         let outcome = {
@@ -274,14 +269,11 @@ impl JsonArena {
             self.reset_storage();
             return Err(err);
         }
-        self.finish_document(source, root_handle, total_end)
+        self.finish_document(root_handle, total_end)
     }
 
-    /// Parse JSON with comments and trailing commas (JSONC) into `self` and lend a validated flat preorder tree.
-    pub(crate) fn parse_jsonc<'a>(
-        &'a mut self,
-        source: ParserSource<'a>,
-    ) -> Result<ParsedTree<'a, NodeKind, Field, ()>, ParseError> {
+    /// Parse JSONC into `self` before pre-lend flat-tree invariant validation.
+    pub(crate) fn parse_jsonc_into(&mut self, source: ParserSource<'_>) -> Result<(), ParseError> {
         let total_end = SourceOffset::try_from(source.as_ref().len())?;
         let root_handle = self.begin_document(source)?;
         let outcome = {
@@ -341,7 +333,7 @@ impl JsonArena {
             self.reset_storage();
             return Err(err);
         }
-        self.finish_document(source, root_handle, total_end)
+        self.finish_document(root_handle, total_end)
     }
 }
 
@@ -409,7 +401,7 @@ impl JsonParseWork<'_, '_> {
                 .builder
                 .push_leaf(scalar.kind, value_field(expect), scalar.span)?;
         debug_assert!(
-            leaf_idx > NodeIndex::ROOT,
+            leaf_idx > NODE_INDEX_ROOT,
             "scalar leaf must follow root JsonText"
         );
         self.arena.finish_value(scalar.span.end)

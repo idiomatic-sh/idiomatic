@@ -19,7 +19,9 @@ use crate::direct_match::interface::DirectMatchServicePort as _;
 use crate::direct_match::schema::FileContext;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::syntax_tree::schema::{AbsentNodeMask, KindMask, OperatorTag};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    AbsentNodeMask, EMPTY_KIND_MASK, OperatorTag,
+};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort as _;
 use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::MatchPlan;
@@ -418,7 +420,7 @@ fn prepare_tables_delta_cache_reuses_tables_across_unrelated_clause_flips_and_pr
     let program = comp.compile_with_capabilities(&[], harness::test_caps(), &plans)?;
     let src = b"abcd";
 
-    let mut absent = KindMask::EMPTY;
+    let mut absent = EMPTY_KIND_MASK;
     absent.extend([KindBits(25)]);
     let provider_absent = CountingProvider::with_absent_nodes(
         vec![

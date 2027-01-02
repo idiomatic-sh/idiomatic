@@ -16,7 +16,7 @@ use crate::schema::{ExprNest, GoDraftNodeId, GoPrec, GoSyntaxMsg, GoTokPos};
 use crate::syntax::{Field, LexFlag, NodeKind};
 use crate::tokens::{LexKind, Operator, Token};
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NodeIndex, SOURCE_OFFSET_ZERO};
 
 /// Binary operator precedence (1..=5) and vocabulary [`Token`] for Go expressions.
 #[derive(Clone, Copy)]
@@ -251,7 +251,7 @@ pub(super) fn step_finish_or_postfix(
     match frame {
         GoExprFrame::FinishBinary { lhs, op } => {
             let rhs = parser.pop_val()?;
-            let start = parser.draft_start_or(lhs, SourceOffset::ZERO);
+            let start = parser.draft_start_or(lhs, SOURCE_OFFSET_ZERO);
             let end = parser.draft_end_or(rhs, start);
             let bin = parser.alloc_node(NodeKind::BinaryExpression, start, end);
             parser.set_operator(bin, op);
@@ -288,7 +288,7 @@ pub(super) fn step_finish_or_postfix(
             let ty = parser.pop_val()?;
             parser.xnest = saved_xnest;
             let rp = parser.expect(LexKind::Rparen)?;
-            let start = parser.draft_start_or(operand, SourceOffset::ZERO);
+            let start = parser.draft_start_or(operand, SOURCE_OFFSET_ZERO);
             let assertion = parser.alloc_node(NodeKind::TypeAssertionExpression, start, rp.end);
             let after_op =
                 parser.append_child(assertion, GoDraftNodeId::NONE, operand, Field::Operand);

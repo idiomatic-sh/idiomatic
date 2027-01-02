@@ -8,18 +8,21 @@ roles = ["expected"]
 sha256 = "d3549ecf0868da243492a24bcb28bb81e92edb2e3eaccb27cf13dea2e2671bbe"
 
 [components]
+"decoded.exact_digits" = "src/domain/decoded/service.rs"
 "fields.names" = "src/domain/fields/service.rs"
 "syntax.vocabulary" = "src/domain/syntax/service.rs"
 "walk.open_tree" = "src/inbound/use_cases/walk/use_case.rs"
 "oxc_tree.open_tree" = "src/outbound/syntax_tree/adapters/oxc_tree/adapter.rs"
 
 [operations]
+"decoded.exact_digits" = 1
 "fields.names" = 1
 "syntax.vocabulary" = 1
 "walk.open_tree" = 1
 "oxc_tree.open_tree" = 1
 
 [expected_outputs]
+"decoded.exact_digits" = ["expected.txt"]
 "fields.names" = ["expected.txt"]
 "syntax.vocabulary" = ["expected.txt"]
 "walk.open_tree" = ["expected.txt"]

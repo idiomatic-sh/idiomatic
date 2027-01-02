@@ -33,6 +33,8 @@ use ryo_language::{
 };
 use ryo_language::{MultiValuedFields, RawNameNormalization, SyntaxPropertyMask};
 use std::sync::{Arc, Mutex};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Build a production `ruff_tree` adapter wired with Python's field-code service.
 fn make_adapter<I>(kit: I) -> impl SyntaxTreeOutboundPort
@@ -86,6 +88,15 @@ impl<'a, T> From<(&'a mut DormancyConsumer, &'a T)> for DormancyWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for DormancyConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -135,6 +146,15 @@ impl<'a, T> From<(&'a mut FactCollector, &'a T)> for FactWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for FactCollector {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -190,6 +210,15 @@ impl<'a, T> From<(&'a mut TreeCapture, &'a T)> for TreeCaptureWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for TreeCapture {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -248,6 +277,15 @@ impl<'a, T> From<(&'a mut TokenPresenceChecker, &'a T)> for TokenPresenceWalk<'a
 }
 
 impl TreeConsumerServicePort for TokenPresenceChecker {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -312,6 +350,15 @@ impl<'a, T> From<(&'a mut OpCollector, &'a T)> for OpWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for OpCollector {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {

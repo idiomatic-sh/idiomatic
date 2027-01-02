@@ -149,8 +149,10 @@ fn run_extract(program: &ExtractProgram, provider: &MiniProvider, src: &str) -> 
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        Off,
-    );
+        crate::lexical_scope::factory::new(Off),
+
+        crate::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut dm = direct_factory::new(provider, runner, Off);
     let mut rows = ExtractedRowList(Vec::new());
     dm.extract_rows(

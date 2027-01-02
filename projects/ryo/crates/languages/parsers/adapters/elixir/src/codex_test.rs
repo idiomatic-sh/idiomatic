@@ -5,21 +5,44 @@ use crate::constants::{DRAFT_RETAIN_CAP, FRAMES_RETAIN_CAP, MAX_RETAINED_CAPACIT
 use crate::draft_arena::ElixirDraftArena;
 use crate::parser_state::ElixirParserState;
 use crate::schema::{ExDraftNodeId, ExTokPos};
-use crate::{Field, NodeKind, Operator, Storage};
+use crate::{Field, NodeKind, Operator, ParseSummary, Storage};
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
 use ryo_parser::tree::errors::{InvariantError, ParseError};
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
-use ryo_parser::tree::types::{BufferCapacity, FlatTree, ParserSource, SiblingLink};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, NodeIndex, SOURCE_OFFSET_ZERO};
+use ryo_parser::tree::types::{BufferCapacity, FlatTree, ParsedTree, ParserSource, SourceSpan};
+
+fn parse_validated<'a>(
+    storage: &'a mut Storage,
+    source: ParserSource<'a>,
+) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
+    let parsed = storage.parse(source)?;
+    ReferenceFlatTreeValidator
+        .validate_flat_tree(parsed.tree, source)
+        .map_err(ParseError::InvalidTree)?;
+    let extra = parsed.extra;
+    ReferenceFlatTreeValidator
+        .validate_monotonic_spans(
+            source,
+            storage.comment_spans().iter().map(|comment| SourceSpan {
+                start: comment.start,
+                end: comment.end,
+            }),
+        )
+        .map_err(ParseError::InvalidTree)?;
+    let tree = storage.tree()?;
+    Ok(ParsedTree { tree, extra })
+}
 
 fn parse_ok(storage: &mut Storage, src: &str) {
-    let parsed = storage
-        .parse(ParserSource::from(src))
+    let parsed = parse_validated(storage, ParserSource::from(src))
         .unwrap_or_else(|err| panic!("expected `{src}` to parse, got {err}"));
-    assert!(usize::from(parsed.tree.node_count()) >= 1_usize);
+    assert!(!parsed.tree.nodes.is_empty());
 }
 
 fn assert_syntax_err(src: &str) {
     let mut storage = Storage::empty();
-    let res = storage.parse(ParserSource::from(src));
+    let res = parse_validated(&mut storage, ParserSource::from(src));
     match res {
         Err(ParseError::Syntax { start, end, .. }) => {
             let start_u = usize::try_from(start).expect("start");
@@ -39,12 +62,21 @@ fn assert_syntax_err(src: &str) {
 
 fn direct_children(tree: FlatTree<'_, NodeKind, Field>, parent: NodeIndex) -> Vec<NodeIndex> {
     let mut out = Vec::new();
-    let mut cur = tree.first_child(parent).expect("first_child");
-    while let SiblingLink::Node(idx) = cur {
-        out.push(idx);
-        cur = tree.next_sibling(idx).expect("next_sibling");
+    let parent_pos = usize::try_from(u32::from(parent)).expect("parent");
+    let end = usize::try_from(u32::from(tree.nodes[parent_pos].subtree_end)).expect("end");
+    let mut cur = parent_pos + 1_usize;
+    while cur < end {
+        out.push(NodeIndex::try_from(cur).expect("idx"));
+        cur = usize::try_from(u32::from(tree.nodes[cur].subtree_end)).expect("next");
     }
     out
+}
+
+fn slice_node<'a>(tree: FlatTree<'_, NodeKind, Field>, idx: NodeIndex, src: &'a str) -> &'a str {
+    let node = tree.nodes[usize::try_from(u32::from(idx)).expect("idx")];
+    let lo = usize::try_from(u32::from(node.start)).expect("start");
+    let hi = usize::try_from(u32::from(node.end)).expect("end");
+    src.get(lo..hi).expect("valid utf8 slice")
 }
 
 fn node_op(storage: &Storage, idx: NodeIndex) -> Operator {
@@ -53,7 +85,7 @@ fn node_op(storage: &Storage, idx: NodeIndex) -> Operator {
 }
 
 fn first_root_expr(storage: &Storage) -> NodeIndex {
-    let kids = direct_children(storage.tree().expect("tree"), NodeIndex::ROOT);
+    let kids = direct_children(storage.tree().expect("tree"), NODE_INDEX_ROOT);
     assert_eq!(kids.len(), 1_usize, "expected one root expression");
     kids[0]
 }
@@ -64,8 +96,8 @@ fn assert_binary_op(
     expected_op: Operator,
 ) -> (NodeIndex, NodeIndex) {
     let tree = storage.tree().expect("tree");
-    let node = tree.get_node(idx).expect("node");
-    assert_eq!(node.kind(), NodeKind::BinaryOperator);
+    let node = tree.nodes[usize::try_from(u32::from(idx)).expect("idx")];
+    assert_eq!(node.kind, NodeKind::BinaryOperator);
     assert_eq!(node_op(storage, idx), expected_op);
     let kids = direct_children(tree, idx);
     assert_eq!(
@@ -84,43 +116,28 @@ fn np13_when_binds_tighter_than_generator_and_default_ops() {
     let src = "for x when is_integer(x) <- xs, do: x";
     parse_ok(&mut storage, src);
     let tree = storage.tree().expect("tree");
-    let root_kids = direct_children(tree, NodeIndex::ROOT);
+    let root_kids = direct_children(tree, NODE_INDEX_ROOT);
     assert_eq!(root_kids.len(), 1_usize);
     let call_kids = direct_children(tree, root_kids[0]);
     let args = call_kids[1];
     assert_eq!(
-        tree.get_node(args).expect("args").kind(),
+        tree.nodes[usize::try_from(u32::from(args)).expect("args")].kind,
         NodeKind::Arguments
     );
     let arg_kids = direct_children(tree, args);
     assert_eq!(arg_kids.len(), 2_usize);
     let (gen_left, gen_right) = assert_binary_op(&storage, arg_kids[0], Operator::LeftArrow);
     let (when_left, when_right) = assert_binary_op(&storage, gen_left, Operator::When);
-    assert_eq!(
-        tree.slice_text(when_left, ParserSource::from(src))
-            .expect("lhs")
-            .as_ref(),
-        "x"
-    );
-    assert_eq!(
-        tree.slice_text(when_right, ParserSource::from(src))
-            .expect("guard")
-            .as_ref(),
-        "is_integer(x)"
-    );
-    assert_eq!(
-        tree.slice_text(gen_right, ParserSource::from(src))
-            .expect("rhs")
-            .as_ref(),
-        "xs"
-    );
+    assert_eq!(slice_node(tree, when_left, src), "x");
+    assert_eq!(slice_node(tree, when_right, src), "is_integer(x)");
+    assert_eq!(slice_node(tree, gen_right, src), "xs");
 
     // `a when b \\ c` => `\\(when(a, b), c)`.
     parse_ok(&mut storage, "a when b \\\\ c");
     let (def_left, _) = assert_binary_op(&storage, first_root_expr(&storage), Operator::Default);
     assert_ne!(
         assert_binary_op(&storage, def_left, Operator::When).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     // `a \\ b when c` => `\\(a, when(b, c))`.
@@ -128,7 +145,7 @@ fn np13_when_binds_tighter_than_generator_and_default_ops() {
     let (_, def_right) = assert_binary_op(&storage, first_root_expr(&storage), Operator::Default);
     assert_ne!(
         assert_binary_op(&storage, def_right, Operator::When).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     // `a :: b when c` => `when(::(a, b), c)`.
@@ -136,7 +153,7 @@ fn np13_when_binds_tighter_than_generator_and_default_ops() {
     let (when_l, _) = assert_binary_op(&storage, first_root_expr(&storage), Operator::When);
     assert_ne!(
         assert_binary_op(&storage, when_l, Operator::DoubleColon).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     // `a | b :: c` => `::(|(a, b), c)`.
@@ -144,7 +161,7 @@ fn np13_when_binds_tighter_than_generator_and_default_ops() {
     let (dc_l, _) = assert_binary_op(&storage, first_root_expr(&storage), Operator::DoubleColon);
     assert_ne!(
         assert_binary_op(&storage, dc_l, Operator::Bar).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     // `a when b when c` => right-associative `when(a, when(b, c))`.
@@ -152,7 +169,7 @@ fn np13_when_binds_tighter_than_generator_and_default_ops() {
     let (_, w_r) = assert_binary_op(&storage, first_root_expr(&storage), Operator::When);
     assert_ne!(
         assert_binary_op(&storage, w_r, Operator::When).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     // `a <- b <- c` => left-associative `<-(<-(a, b), c)`.
@@ -160,7 +177,7 @@ fn np13_when_binds_tighter_than_generator_and_default_ops() {
     let (la_l, _) = assert_binary_op(&storage, first_root_expr(&storage), Operator::LeftArrow);
     assert_ne!(
         assert_binary_op(&storage, la_l, Operator::LeftArrow).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     // Guarded stab clauses and default args inside `fn` and `case`.
@@ -254,18 +271,18 @@ fn np28_standalone_step_operator_is_rejected_and_range_step_accepted() {
     let (range_a, _) = assert_binary_op(&storage, first_root_expr(&storage), Operator::Step);
     assert_ne!(
         assert_binary_op(&storage, range_a, Operator::Range).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     parse_ok(&mut storage, "1..10//2 + 1");
     let (range_b, step_b) = assert_binary_op(&storage, first_root_expr(&storage), Operator::Step);
     assert_ne!(
         assert_binary_op(&storage, range_b, Operator::Range).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
     assert_ne!(
         assert_binary_op(&storage, step_b, Operator::Plus).0,
-        NodeIndex::ROOT
+        NODE_INDEX_ROOT
     );
 
     for good in ["1..10//-1", "(1..10)//2", "1..10 + 1//2", "x in 1..10//2"] {
@@ -312,14 +329,9 @@ fn np30_unicode_identifier_predicates_match_elixir_spec() {
     let combined = "x\u{0301} = 1";
     parse_ok(&mut storage, combined);
     let tree = storage.tree().expect("tree");
-    let root_kids = direct_children(tree, NodeIndex::ROOT);
+    let root_kids = direct_children(tree, NODE_INDEX_ROOT);
     let (lhs, _) = assert_binary_op(&storage, root_kids[0], Operator::Match);
-    assert_eq!(
-        tree.slice_text(lhs, ParserSource::from(combined))
-            .expect("lhs")
-            .as_ref(),
-        "x\u{0301}"
-    );
+    assert_eq!(slice_node(tree, lhs, combined), "x\u{0301}");
     for good in [
         "δ = 2",
         "é = 1",
@@ -407,7 +419,7 @@ fn np33_draft_violations_report_concrete_bounds_errors_without_fabricated_nodes(
     let mut frames = Vec::new();
     let mut values = Vec::new();
     let mut state = ElixirParserState {
-        src_len: SourceOffset::ZERO,
+        src_len: SOURCE_OFFSET_ZERO,
         tokens: &[],
         matching_delim: &[],
         pos: ExTokPos::ZERO,
@@ -425,7 +437,7 @@ fn np33_draft_violations_report_concrete_bounds_errors_without_fabricated_nodes(
         Err(expected_err)
     );
     assert_eq!(
-        state.set_end(ExDraftNodeId(999_u32), SourceOffset::ZERO),
+        state.set_end(ExDraftNodeId(999_u32), SOURCE_OFFSET_ZERO),
         Err(expected_err)
     );
     assert_eq!(state.pop_value(), Err(ParseError::EmptyTree));
@@ -443,10 +455,9 @@ fn np23_and_low_rss_transient_scratch_shrunk_before_returning_tree() {
 
     let mut storage = Storage::empty();
     {
-        let parsed = storage
-            .parse(ParserSource::from(huge.as_str()))
+        let parsed = parse_validated(&mut storage, ParserSource::from(huge.as_str()))
             .expect("huge module parses");
-        assert!(usize::from(parsed.tree.node_count()) > 10_000_usize);
+        assert!(parsed.tree.nodes.len() > 10_000_usize);
     }
     // Transient draft & frames MUST already be cleared and shrink-capped BEFORE reset_storage()!
     assert!(

@@ -12,7 +12,7 @@ use crate::domain::tokens::types::Token;
 use oxc_ast::ast::{Comment, Program};
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, KindMask};
 use ryo_language::{Flag, Offset};
 
 /// Packed 17-bit lexical kind presence mask.
@@ -352,7 +352,7 @@ pub(in super::super) fn collect_token_kinds<'ast>(
     };
     scanner.walk(schemas::root_node(&parsed.program, source_len));
     scanner.scan_all_gaps(OxcBytePos(u32::from(source_len)));
-    let mut mask = KindMask::EMPTY;
+    let mut mask = EMPTY_KIND_MASK;
     let mut remaining = scanner.bits.0;
     while remaining != 0 {
         if let Ok(idx) = usize::try_from(remaining.trailing_zeros())

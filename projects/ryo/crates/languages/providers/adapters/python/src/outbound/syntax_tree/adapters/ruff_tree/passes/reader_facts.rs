@@ -244,7 +244,7 @@ fn mask_matches_filter(mask: SemanticSummaryMask, required_bit: SemanticSummaryM
     if required_bit == SEMANTIC_SUMMARY_EMPTY {
         Flag::Raised
     } else {
-        if (mask & required_bit) == required_bit {
+        if (mask.0 & required_bit.0) == required_bit.0 {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -301,7 +301,9 @@ pub(in super::super) fn collect_binding_nodes<'ast>(
         BindingNodeFilter::WriteWithoutRead => SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ,
         BindingNodeFilter::AllBindings => SEMANTIC_SUMMARY_EMPTY,
     };
-    if required_bit != SEMANTIC_SUMMARY_EMPTY && (sem.summary & required_bit) != required_bit {
+    if required_bit != SEMANTIC_SUMMARY_EMPTY
+        && (sem.summary.0 & required_bit.0) != required_bit.0
+    {
         return;
     }
     let prune_main = if annotations.entries.is_empty() {

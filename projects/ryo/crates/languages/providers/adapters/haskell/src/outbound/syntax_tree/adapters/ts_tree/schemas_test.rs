@@ -4,7 +4,7 @@ use super::super::schemas;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 use ryo_parser::tree::errors::SiblingPosition;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, NodeIndex, SourceOffset};
 use ryo_parser::tree::types::{FlatNode, FlatNodeParts, SourceSpan};
 use ryo_parser_haskell::{Field, NodeKind};
 
@@ -64,8 +64,8 @@ fn subject(input: Given) -> Seen {
         Given::FlatSpan => Seen::Span(schemas::flat_span(FlatNode::from(FlatNodeParts {
             kind: NodeKind::Variable,
             field: Field::None,
-            span: SourceSpan::range(SourceOffset::from(4_u32), SourceOffset::from(9_u32)),
-            subtree_end: NodeIndex::try_from(1_u32).unwrap_or(NodeIndex::ROOT),
+            span: SourceSpan { start: SourceOffset::from(4_u32), end: SourceOffset::from(9_u32) },
+            subtree_end: NodeIndex::try_from(1_u32).unwrap_or(NODE_INDEX_ROOT),
             sibling_position: SiblingPosition::Only,
         }))),
         Given::OperatorFieldRoundtrip => Seen::FieldCode(schemas::flat_field_code(Field::Operator)),

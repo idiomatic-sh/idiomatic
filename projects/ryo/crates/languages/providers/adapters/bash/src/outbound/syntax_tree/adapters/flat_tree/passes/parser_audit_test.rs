@@ -20,15 +20,19 @@ use crate::settings::{Settings, Version};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeList, SiblingEdges, SyntaxToken, SyntaxTokenList, TokenSelection,
+    EMPTY_KIND_MASK, NodeList, SiblingEdges, SyntaxToken, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::lexical_scope::interface_test::{
+    NoopLexicalScopeService, ScopedTestConsumer,
+};
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
+use ryo_operators::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -62,6 +66,15 @@ impl<'a, T> From<(&'a mut SnapConsumer, &'a T)> for SnapWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for SnapConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -124,7 +137,14 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
+    let mut scoped = ScopedTestConsumer::from((consumer, lexical_scope_factory::new(QuietKit)));
+    let mut session = P::Session::from((
+        adapter,
+        TreeSessionContext {
+            consumer: &mut scoped,
+            storage,
+        },
+    ));
     session.open_tree(file, source)
 }
 
@@ -136,7 +156,6 @@ fn parse_with_version(
         Settings::new(version),
         QuietKit,
         node_factory::new(QuietKit),
-        lexical_scope_factory::new,
     );
     let mut storage = adapter.storage();
     let mut consumer = SnapConsumer {
@@ -201,7 +220,7 @@ fn run_np02() -> Result<&'static str, WalkError> {
         &mut out,
         &[],
         BashBytePos(4_u32),
-        KindMask::EMPTY,
+        EMPTY_KIND_MASK,
     );
     assert_eq!(res, Err(ParseFailure::Library));
 
@@ -211,7 +230,7 @@ fn run_np02() -> Result<&'static str, WalkError> {
         &mut out,
         &[],
         BashBytePos(4_u32),
-        KindMask::EMPTY,
+        EMPTY_KIND_MASK,
     );
     assert_eq!(bad_root, Err(ParseFailure::Library));
 

@@ -36,6 +36,12 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, MeasurementCount, NameText, Offset,
     OutcomeName, PointName, SyntaxAcceptance, SyntaxProperty,
 };
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::{
+    RejectingValidatorConsumer, TestFlatTreeValidator,
+};
+use ryo_parser::flat_tree_validator::interface_test::RejectingFlatTreeValidator;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
 use ryo_parser::tree::types::ParserSource;
 use ryo_parser_go::Storage;
 use std::panic::{self, AssertUnwindSafe};
@@ -136,6 +142,15 @@ impl<'a, T> From<(&'a mut FactsConsumer, &'a T)> for FactsWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for FactsConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -393,6 +408,15 @@ impl<'a, T> From<(&'a mut DormancyConsumer, &'a T)> for DormancyWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for DormancyConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -439,6 +463,15 @@ impl<'a, T> From<(&'a mut IndexCallCheck, &'a T)> for IndexCallWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for IndexCallCheck {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -581,13 +614,16 @@ fn run_invalid_node_lookup_panics() -> Result<&'static str, WalkError> {
     let src = "package p\n";
     let mut parser_storage = Storage::empty();
     let summary = {
-        parser_storage
+        let parsed = parser_storage
             .parse(ParserSource::from(src))
-            .expect("parse valid Go source")
-            .extra
+            .expect("parse valid Go source");
+        TestFlatTreeValidator
+            .validate_flat_tree(parsed.tree, ParserSource::from(src))
+            .expect("valid Go tree");
+        parsed.extra
     };
     let flat_tree = parser_storage.tree().expect("valid flat tree");
-    let nodes = flat_tree.as_slice();
+    let nodes = flat_tree.nodes;
     let root_node = nodes[0];
     let kit = QuietKit;
     let mut bindings = super::passes::bindings_scope::new_bindings_buf();
@@ -658,6 +694,36 @@ fn run_syntax_error() -> Result<&'static str, WalkError> {
     Ok("unexpected")
 }
 
+fn run_validator_rejection_aborts_before_walk() -> Result<&'static str, WalkError> {
+    let adapter = make_adapter(QuietKit);
+    let mut storage = adapter.storage();
+    let mut consumer = RejectingValidatorConsumer {
+        mode: RejectingFlatTreeValidator::RejectTree,
+        walk_calls: 0_usize,
+    };
+    let status = open_outbound(
+        &adapter,
+        &mut consumer,
+        &mut storage,
+        NameText::from("checked.go"),
+        ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
+    );
+    assert_eq!(
+        status,
+        Err(WalkError::Library),
+        "rejecting DIP validator must abort with WalkError::Library"
+    );
+    assert_eq!(
+        consumer.walk_calls, 0_usize,
+        "rejecting DIP validator must abort before walking"
+    );
+    assert!(
+        storage.parser.tokens().is_empty() && storage.comments.is_empty(),
+        "rejecting DIP validator must reset parser storage"
+    );
+    Ok("validator_rejected")
+}
+
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("satisfies_shared_syntax_tree_contract"),
@@ -694,6 +760,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || run_index_call_value_reads,
         expect: Expect::Value("index_call_ok"),
+    },
+    Case {
+        name: CaseName("rejecting_dip_validator_aborts_before_walk_and_resets_storage"),
+        word: Word::Succeeds,
+        input: || run_validator_rejection_aborts_before_walk,
+        expect: Expect::Value("validator_rejected"),
     },
     Case {
         name: CaseName("rejects_malformed_go_syntax"),

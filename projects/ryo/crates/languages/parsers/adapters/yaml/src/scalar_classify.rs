@@ -217,7 +217,7 @@ pub(crate) fn double_quote_escape_len(body: YamlByteSlice<'_>, rel: YamlScanPos)
 /// Check whether `source[offset..]` contains only ASCII line breaks or spaces up to EOF.
 #[inline]
 pub(crate) fn tail_is_eof_whitespace(source: YamlSource<'_>, offset: SourceOffset) -> YamlMatch {
-    let Ok(start) = offset.to_byte_offset().map(usize::from) else {
+    let Ok(start) = usize::try_from(u32::from(offset)) else {
         return YamlMatch::Unmatched;
     };
     let Some(tail) = source.0.as_bytes().get(start..) else {

@@ -7,7 +7,7 @@ use crate::types::{
     YamlDocStartMark, YamlOptionalNode, YamlScanTokenKind, YamlSource, YamlTreeBuffer,
 };
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, NodeIndex, SourceOffset};
 use ryo_parser::tree::types::FlatNode;
 
 /// Whether a YAML document ended with an explicit `...` marker.
@@ -123,35 +123,40 @@ pub(crate) const fn doc_marker_flags(start: YamlDocStartMark, end: YamlDocEndMar
     }
 }
 
+#[inline]
+fn next_node_index(index: NodeIndex) -> Result<NodeIndex, ParseError> {
+    NodeIndex::try_from(u32::from(index).saturating_add(1_u32))
+}
+
 /// Look up the direct `Field::Value` child of a mapping pair node in O(1).
 #[inline]
 fn pair_value_child(nodes: &[FlatNode<NodeKind, Field>], pair_idx: NodeIndex) -> YamlOptionalNode {
-    let Ok(pair_pos) = pair_idx.to_count().map(usize::from) else {
+    let Ok(pair_pos) = usize::try_from(u32::from(pair_idx)) else {
         return YamlOptionalNode::Absent;
     };
     let Some(&pair_flat) = nodes.get(pair_pos) else {
         return YamlOptionalNode::Absent;
     };
-    let Ok(first_idx) = pair_idx.checked_next() else {
+    let Ok(first_idx) = NodeIndex::try_from(u32::from(pair_idx).saturating_add(1_u32)) else {
         return YamlOptionalNode::Absent;
     };
-    if first_idx >= pair_flat.subtree_end() {
+    if first_idx >= pair_flat.subtree_end {
         return YamlOptionalNode::Absent;
     }
-    let Ok(first_pos) = first_idx.to_count().map(usize::from) else {
+    let Ok(first_pos) = usize::try_from(u32::from(first_idx)) else {
         return YamlOptionalNode::Absent;
     };
     let Some(&first_flat) = nodes.get(first_pos) else {
         return YamlOptionalNode::Absent;
     };
-    if first_flat.field() == Field::Value {
+    if first_flat.field == Field::Value {
         return YamlOptionalNode::At(first_idx);
     }
-    let second_idx = first_flat.subtree_end();
-    if second_idx < pair_flat.subtree_end()
-        && let Ok(second_pos) = second_idx.to_count().map(usize::from)
+    let second_idx = first_flat.subtree_end;
+    if second_idx < pair_flat.subtree_end
+        && let Ok(second_pos) = usize::try_from(u32::from(second_idx))
         && let Some(&second_flat) = nodes.get(second_pos)
-        && second_flat.field() == Field::Value
+        && second_flat.field == Field::Value
     {
         return YamlOptionalNode::At(second_idx);
     }
@@ -165,13 +170,13 @@ fn item_trailing_child(
     item_idx: NodeIndex,
     item: FlatNode<NodeKind, Field>,
 ) -> YamlOptionalNode {
-    if item.kind() == NodeKind::BlockMappingPair {
+    if item.kind == NodeKind::BlockMappingPair {
         pair_value_child(nodes, item_idx)
-    } else if item.kind() == NodeKind::BlockSequenceItem {
-        let Ok(first_child) = item_idx.checked_next() else {
+    } else if item.kind == NodeKind::BlockSequenceItem {
+        let Ok(first_child) = next_node_index(item_idx) else {
             return YamlOptionalNode::Absent;
         };
-        if first_child < item.subtree_end() {
+        if first_child < item.subtree_end {
             YamlOptionalNode::At(first_child)
         } else {
             YamlOptionalNode::Absent
@@ -197,15 +202,15 @@ impl YamlEofExtender<'_> {
     ) -> Result<YamlEofPhase, ParseError> {
         let nodes = self.builder.nodes();
         if child_idx < stream_end {
-            let pos = child_idx.to_count().map(usize::from)?;
+            let pos = usize::try_from(u32::from(child_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
             let Some(&flat) = nodes.get(pos) else {
                 return Ok(YamlEofPhase::Done);
             };
-            if flat.subtree_end() <= child_idx {
+            if flat.subtree_end <= child_idx {
                 return Ok(YamlEofPhase::Done);
             }
             return Ok(YamlEofPhase::LastDoc {
-                child_idx: flat.subtree_end(),
+                child_idx: flat.subtree_end,
                 stream_end,
                 last_doc: YamlOptionalNode::At(child_idx),
             });
@@ -213,22 +218,22 @@ impl YamlEofExtender<'_> {
         let YamlOptionalNode::At(doc_idx) = last_doc else {
             return Ok(YamlEofPhase::Done);
         };
-        let doc_pos = doc_idx.to_count().map(usize::from)?;
+        let doc_pos = usize::try_from(u32::from(doc_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&doc) = nodes.get(doc_pos) else {
             return Ok(YamlEofPhase::Done);
         };
         let doc_flags = syntax::lookup_node_flag(self.node_flags, doc_idx);
-        if doc.kind() != NodeKind::Document
+        if doc.kind != NodeKind::Document
             || matches!(doc_flags, NodeFlags::DocHasEnd | NodeFlags::DocHasBoth)
-            || scalar_classify::tail_is_eof_whitespace(self.source, doc.end())
+            || scalar_classify::tail_is_eof_whitespace(self.source, doc.end)
                 == YamlMatch::Unmatched
         {
             return Ok(YamlEofPhase::Done);
         }
         Ok(YamlEofPhase::DocBody {
             doc_idx,
-            child_idx: doc_idx.checked_next()?,
-            doc_end: doc.subtree_end(),
+            child_idx: next_node_index(doc_idx)?,
+            doc_end: doc.subtree_end,
             last_body: YamlOptionalNode::Absent,
         })
     }
@@ -242,16 +247,16 @@ impl YamlEofExtender<'_> {
         last_body: YamlOptionalNode,
     ) -> Result<YamlEofPhase, ParseError> {
         if child_idx < doc_end {
-            let pos = child_idx.to_count().map(usize::from)?;
+            let pos = usize::try_from(u32::from(child_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
             let Some(&flat) = self.builder.nodes().get(pos) else {
                 return Ok(YamlEofPhase::Done);
             };
-            if flat.subtree_end() <= child_idx {
+            if flat.subtree_end <= child_idx {
                 return Ok(YamlEofPhase::Done);
             }
             return Ok(YamlEofPhase::DocBody {
                 doc_idx,
-                child_idx: flat.subtree_end(),
+                child_idx: flat.subtree_end,
                 doc_end,
                 last_body: YamlOptionalNode::At(child_idx),
             });
@@ -259,18 +264,18 @@ impl YamlEofExtender<'_> {
         let YamlOptionalNode::At(body_idx) = last_body else {
             return Ok(YamlEofPhase::Done);
         };
-        let body_pos = body_idx.to_count().map(usize::from)?;
+        let body_pos = usize::try_from(u32::from(body_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&body) = self.builder.nodes().get(body_pos) else {
             return Ok(YamlEofPhase::Done);
         };
-        if body.kind() != NodeKind::BlockValue {
+        if body.kind != NodeKind::BlockValue {
             return Ok(YamlEofPhase::Done);
         }
         self.extend_node(doc_idx)?;
         Ok(YamlEofPhase::WrapperContent {
             wrap_idx: body_idx,
-            wrap_end: body.subtree_end(),
-            child_idx: body_idx.checked_next()?,
+            wrap_end: body.subtree_end,
+            child_idx: next_node_index(body_idx)?,
             pending_item: YamlOptionalNode::Absent,
         })
     }
@@ -286,23 +291,23 @@ impl YamlEofExtender<'_> {
         if child_idx >= wrap_end {
             return Ok(YamlEofPhase::Done);
         }
-        let child_pos = child_idx.to_count().map(usize::from)?;
+        let child_pos = usize::try_from(u32::from(child_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&child_flat) = self.builder.nodes().get(child_pos) else {
             return Ok(YamlEofPhase::Done);
         };
-        if matches!(child_flat.kind(), NodeKind::Anchor | NodeKind::Tag) {
-            if child_flat.subtree_end() <= child_idx {
+        if matches!(child_flat.kind, NodeKind::Anchor | NodeKind::Tag) {
+            if child_flat.subtree_end <= child_idx {
                 return Ok(YamlEofPhase::Done);
             }
             return Ok(YamlEofPhase::WrapperContent {
                 wrap_idx,
                 wrap_end,
-                child_idx: child_flat.subtree_end(),
+                child_idx: child_flat.subtree_end,
                 pending_item,
             });
         }
         if !matches!(
-            child_flat.kind(),
+            child_flat.kind,
             NodeKind::BlockMapping | NodeKind::BlockSequence
         ) {
             return Ok(YamlEofPhase::Done);
@@ -314,8 +319,8 @@ impl YamlEofExtender<'_> {
         self.extend_node(child_idx)?;
         Ok(YamlEofPhase::LastItem {
             wrap_end,
-            child_idx: child_idx.checked_next()?,
-            content_end: child_flat.subtree_end(),
+            child_idx: next_node_index(child_idx)?,
+            content_end: child_flat.subtree_end,
             last_item: YamlOptionalNode::Absent,
         })
     }
@@ -330,16 +335,16 @@ impl YamlEofExtender<'_> {
     ) -> Result<YamlEofPhase, ParseError> {
         let nodes = self.builder.nodes();
         if child_idx < content_end {
-            let pos = child_idx.to_count().map(usize::from)?;
+            let pos = usize::try_from(u32::from(child_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
             let Some(&flat) = nodes.get(pos) else {
                 return Ok(YamlEofPhase::Done);
             };
-            if flat.subtree_end() <= child_idx {
+            if flat.subtree_end <= child_idx {
                 return Ok(YamlEofPhase::Done);
             }
             return Ok(YamlEofPhase::LastItem {
                 wrap_end,
-                child_idx: flat.subtree_end(),
+                child_idx: flat.subtree_end,
                 content_end,
                 last_item: YamlOptionalNode::At(child_idx),
             });
@@ -347,7 +352,7 @@ impl YamlEofExtender<'_> {
         let YamlOptionalNode::At(item_idx) = last_item else {
             return Ok(YamlEofPhase::Done);
         };
-        let item_pos = item_idx.to_count().map(usize::from)?;
+        let item_pos = usize::try_from(u32::from(item_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&item_flat) = nodes.get(item_pos) else {
             return Ok(YamlEofPhase::Done);
         };
@@ -358,14 +363,14 @@ impl YamlEofExtender<'_> {
         if wrap_end <= next_wrap_idx {
             return Ok(YamlEofPhase::Done);
         }
-        let next_wrap_pos = next_wrap_idx.to_count().map(usize::from)?;
+        let next_wrap_pos = usize::try_from(u32::from(next_wrap_idx)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&next_wrap) = nodes.get(next_wrap_pos) else {
             return Ok(YamlEofPhase::Done);
         };
         Ok(YamlEofPhase::WrapperContent {
             wrap_idx: next_wrap_idx,
-            wrap_end: next_wrap.subtree_end(),
-            child_idx: next_wrap_idx.checked_next()?,
+            wrap_end: next_wrap.subtree_end,
+            child_idx: next_node_index(next_wrap_idx)?,
             pending_item: YamlOptionalNode::At(item_idx),
         })
     }
@@ -381,7 +386,7 @@ pub(crate) fn extend_eof_block_spans(
     let Some(&stream) = builder.nodes().first() else {
         return Ok(());
     };
-    let root_end = stream.subtree_end();
+    let root_end = stream.subtree_end;
     let mut extender = YamlEofExtender {
         source,
         builder,
@@ -389,7 +394,7 @@ pub(crate) fn extend_eof_block_spans(
         source_len,
     };
     let mut phase = YamlEofPhase::LastDoc {
-        child_idx: NodeIndex::ROOT.checked_next()?,
+        child_idx: next_node_index(NODE_INDEX_ROOT)?,
         stream_end: root_end,
         last_doc: YamlOptionalNode::Absent,
     };

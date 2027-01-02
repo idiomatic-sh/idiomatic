@@ -134,8 +134,7 @@ pub trait SyntaxTreeServicePort {
     /// matching `selection` into `out`.
     ///
     /// Adapters with a flat token buffer implement this in O(log T + k) without walking
-    /// descendant AST productions; other adapters delegate to
-    /// `walk::concepts::token_collector`.
+    /// descendant AST productions.
     fn span_tokens(
         &self,
         node: Self::Node,
@@ -146,8 +145,7 @@ pub trait SyntaxTreeServicePort {
 
     /// Append all lexical tokens and trivia in the file matching `selection` into `out`.
     ///
-    /// Adapters with a flat token buffer implement this in O(T) without walking the AST;
-    /// other adapters delegate to `walk::concepts::token_collector`.
+    /// Adapters with a flat token buffer implement this in O(T) without walking the AST.
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList);
 
     /// Resolve a language fact for `node` lazily on demand.

@@ -314,7 +314,8 @@ impl PySemantic {
         let mut spans = Vec::with_capacity(self.occurrences.len());
         for (&target, &occ) in &self.occurrences {
             let mask = classify_occ(&self.symbols, &self.site_reads, &self.site_value_reads, occ);
-            let include = required_bit == SEMANTIC_SUMMARY_EMPTY || mask | required_bit == mask;
+            let include =
+                required_bit == SEMANTIC_SUMMARY_EMPTY || (mask.0 | required_bit.0) == mask.0;
             if include {
                 spans.push(ByteSpan {
                     start: target.span.span.start,
@@ -347,14 +348,14 @@ impl PySemantic {
 
     /// Populate `self.summary` across all recorded occurrences once semantic tables are built.
     fn compute_summary(&mut self, recorded: &[RecordedEntry]) {
-        let mut summary = SEMANTIC_SUMMARY_EMPTY;
+        let mut summary = SEMANTIC_SUMMARY_EMPTY.0;
         for &RecordedEntry { target: key, .. } in recorded {
             if let Some(&occ) = self.occurrences.get(&key) {
-                summary = summary
-                    | classify_occ(&self.symbols, &self.site_reads, &self.site_value_reads, occ);
+                summary |=
+                    classify_occ(&self.symbols, &self.site_reads, &self.site_value_reads, occ).0;
             }
         }
-        self.summary = summary;
+        self.summary = SemanticSummaryMask(summary);
     }
 
     /// Pure `&self` lookup of `FinalOcc` for `target` in `self.occurrences`.
@@ -622,18 +623,18 @@ fn classify_occ(
     site_value_reads: &[AccessCount],
     occ: FinalOcc,
 ) -> SemanticSummaryMask {
-    let mut mask = SEMANTIC_SUMMARY_EMPTY;
+    let mut mask = SEMANTIC_SUMMARY_EMPTY.0;
     if occ.res_kind == FinalResKind::Unbound {
-        return mask | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME;
+        return SemanticSummaryMask(mask | SEMANTIC_SUMMARY_HAS_UNBOUND_NAME.0);
     }
     if occ.res_kind != FinalResKind::Symbol {
-        return mask;
+        return SemanticSummaryMask(mask);
     }
     let Ok(sym_pos) = usize::try_from(occ.symbol.0) else {
-        return mask;
+        return SemanticSummaryMask(mask);
     };
     let Some(sym) = symbols.get(sym_pos) else {
-        return mask;
+        return SemanticSummaryMask(mask);
     };
     let reads = if occ.use_site_reads == Flag::Raised && occ.bid != NO_BINDING_IDX {
         match usize::try_from(occ.bid.0) {
@@ -653,12 +654,12 @@ fn classify_occ(
     };
     if let Some(count) = reads {
         if count.0 == 0_u32 {
-            mask = mask | SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING;
+            mask |= SEMANTIC_SUMMARY_HAS_ZERO_READ_BINDING.0;
             if sym.writes.0 > 0_u32 {
-                mask = mask | SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ;
+                mask |= SEMANTIC_SUMMARY_HAS_WRITE_WITHOUT_READ.0;
             }
         } else if count.0 == 1_u32 {
-            mask = mask | SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING;
+            mask |= SEMANTIC_SUMMARY_HAS_SINGLE_READ_BINDING.0;
         } else {
             // Two or more reads.
         }
@@ -666,15 +667,15 @@ fn classify_occ(
     if let Some(count) = value_reads
         && count.0 == 0_u32
     {
-        mask = mask | SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING;
+        mask |= SEMANTIC_SUMMARY_HAS_ZERO_VALUE_READ_BINDING.0;
     }
     if sym.additional_len.0 > 0_u32 {
-        mask = mask | SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING;
+        mask |= SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING.0;
     }
     if matches!(sym.shadowed_node, SemanticAnchor::Found(_)) {
-        mask = mask | SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING;
+        mask |= SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING.0;
     }
-    mask
+    SemanticSummaryMask(mask)
 }
 
 /// Answer a `Binding*` property for an external `global` without a static module binding.

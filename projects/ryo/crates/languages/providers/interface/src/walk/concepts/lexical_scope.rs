@@ -1,12 +1,7 @@
-//! Language-neutral arena-indexed lexical scope & binding table service.
-//!
-//! Shared across parser-only language adapters (Go, Haskell, Bash, SQL, etc.) so no adapter
-//! hand-rolls scope frames, symbol tables, read/write counters, or `Declaration`/`Shadowed` edges.
+//! Language-neutral lexical scope contract, schemas, tag constants, and test-only fake.
 
 pub mod constants;
-pub mod factory;
 pub mod interface;
+#[cfg(any(test, feature = "testing"))]
+pub mod interface_test;
 pub mod schema;
-mod service;
-#[cfg(test)]
-mod service_test;

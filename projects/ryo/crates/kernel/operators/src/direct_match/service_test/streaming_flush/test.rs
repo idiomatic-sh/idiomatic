@@ -34,6 +34,7 @@ use crate::walk_runner::concepts::walk_pass::interface::{
 use crate::walk_runner::concepts::walk_pass::types::{PassInput, PassSessionBind};
 use crate::walk_runner::types::WalkPhase;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
@@ -912,7 +913,7 @@ impl SyntaxTreeProviderServicePort for LateRejectProvider {
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        WalkVocabulary::empty()
+        EMPTY_WALK_VOCABULARY
     }
 
     fn capabilities(&self) -> ProviderCapabilities {

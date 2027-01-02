@@ -23,6 +23,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, KindBits, NameText, SyntaxAcceptance, SyntaxProperty};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Consumer that checks root kind, node visits, comments, and pure language facts.
 struct InspectConsumer {
@@ -87,6 +89,15 @@ where
 }
 
 impl TreeConsumerServicePort for InspectConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
 
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
@@ -148,7 +159,10 @@ where
 fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkError> {
     let sample = b"{-# LANGUAGE OverloadedStrings #-}\nmodule Sample where\nimport qualified Data.List as L\n-- comment\nfoo xs = L.sort (map id xs)\n";
     for settings in [Settings::latest(), Settings::new(Edition::Ghc2021)] {
-        let provider = crate::factory::new(QuietKit, settings);
+        let provider = crate::factory::new(
+            QuietKit,
+            settings,
+        );
         let cloned = provider.clone();
         let grammar = cloned.grammar();
         assert_eq!(
@@ -217,7 +231,10 @@ fn factory_constructs_cloneable_provider_and_parses_module() -> Result<(), WalkE
 }
 
 fn syntax_error_is_rejected() {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -234,7 +251,10 @@ fn syntax_error_is_rejected() {
 }
 
 fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     let mut consumer = InspectConsumer {
         root_kind: None,
         visited_nodes: 0_usize,
@@ -247,7 +267,10 @@ fn consumer_error_propagates_through_session() -> Result<(), WalkError> {
 }
 
 fn check_provider_invariants_case() {
-    let provider = crate::factory::new(QuietKit, Settings::latest());
+    let provider = crate::factory::new(
+        QuietKit,
+        Settings::latest(),
+    );
     provider_contract::check_provider_invariants(
         &provider,
         ProviderContractSpec {

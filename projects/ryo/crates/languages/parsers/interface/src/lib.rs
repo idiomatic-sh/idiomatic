@@ -1,17 +1,13 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-pub use instrumentation::Instruments;
-
-/// Reusable O(1)-stack linked draft AST arena and iterative preorder flattener.
-pub mod draft;
-/// Public crate factory constructing the top-level parser contract verification service.
-pub mod factory;
+/// Pure flat-tree and auxiliary-span invariant validation port.
+pub mod flat_tree_validator;
 /// Standalone flat-preorder parser service and session port contracts.
 pub mod parser;
-/// Compact flat preorder AST representation, read views, checked builder, and structural validation.
+/// Compact flat preorder AST node schema, types, and invariant errors.
 pub mod tree;
-/// Reusable parser contract verification harness and measured invariant service.
+/// Shared parser contract sample types, depth/stack schemas, and error definitions.
 pub mod verification;
-/// Strictly iterative O(1)-call-stack preorder traversal over flat preorder trees.
+/// Strictly iterative preorder visitor contract, control types, and walk errors.
 pub mod walk;

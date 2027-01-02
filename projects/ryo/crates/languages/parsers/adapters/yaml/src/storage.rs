@@ -11,7 +11,7 @@ use crate::syntax::{
 use crate::types::{NodeFlagBitSlice, YamlArena, YamlOptionalNode, YamlSource};
 use ryo_parser::tree::errors::{InvariantError, ParseError};
 use ryo_parser::tree::types::{
-    BufferCapacity, FlatNode, FlatTree, NodeCount, ParsedTree, ParserSource, SourceSpan,
+    BufferCapacity, FlatNode, FlatTree, NodeCount, ParsedTree, ParserSource,
 };
 
 /// Passive reusable worker-local scanner, iterative parser, and flat-preorder YAML AST storage.
@@ -37,11 +37,10 @@ impl Storage {
         self.state.reset_all();
     }
 
-    /// Parse `source` into `self`, validate flat-tree and YAML side-tables, and lend it.
+    /// Parse one YAML 1.2 document stream into this reusable storage and return its flat preorder tree.
     ///
     /// # Errors
-    /// Returns [`ParseError`] when `source` violates YAML 1.2 syntax, exceeds 32-bit bounds, or
-    /// fails structural validation.
+    /// Returns [`ParseError`] if scanning, parsing, auxiliary checks, or structural validation fails.
     pub fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
@@ -61,7 +60,7 @@ impl Storage {
             block_scalar_count: NodeCount::from(self.state.block_scalars.len()),
             comment_count: NodeCount::from(self.state.scanner.comment_spans.len()),
         };
-        if let Err(err) = self.state.builder.validate_finished(source) {
+        if let Err(err) = self.state.builder.validate_finished() {
             self.reset_storage();
             return Err(err);
         }
@@ -158,15 +157,7 @@ impl Storage {
             NodeFlagBitSlice(self.state.node_flag_bits.0.as_slice()),
         )?;
         validate_block_scalars(nodes, self.state.block_scalars.as_slice(), raw)?;
-        source
-            .validate_monotonic_spans(
-                self.state
-                    .scanner
-                    .comment_spans
-                    .iter()
-                    .map(|comment| SourceSpan::range(comment.start, comment.end)),
-            )
-            .map_err(ParseError::from)
+        Ok(())
     }
 }
 
@@ -187,7 +178,7 @@ fn validate_node_flags(
                 len: nodes.len(),
             }));
         }
-        let pos = entry.node_index.to_count().map(usize::from)?;
+        let pos = usize::try_from(u32::from(entry.node_index)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         if nodes.get(pos).is_none() {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(entry.node_index),
@@ -243,28 +234,28 @@ fn validate_block_scalars(
                 len: nodes.len(),
             }));
         }
-        let pos = info.node_index.to_count().map(usize::from)?;
+        let pos = usize::try_from(u32::from(info.node_index)).map_err(|_| ParseError::NodeIndexOverflow { index: usize::MAX })?;
         let Some(&flat) = nodes.get(pos) else {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(info.node_index),
                 len: nodes.len(),
             }));
         };
-        if flat.kind() != NodeKind::BlockScalar {
+        if flat.kind != NodeKind::BlockScalar {
             return Err(ParseError::InvalidTree(InvariantError::NodeOutOfBounds {
                 index: u32::from(info.node_index),
                 len: nodes.len(),
             }));
         }
-        if info.content_start > info.content_end || info.content_end > flat.end() {
+        if info.content_start > info.content_end || info.content_end > flat.end {
             return Err(ParseError::InvalidTree(InvariantError::InvertedSpan {
                 index: u32::from(info.node_index),
                 start: u32::from(info.content_start),
                 end: u32::from(info.content_end),
             }));
         }
-        let start_usize = info.content_start.to_byte_offset().map(usize::from)?;
-        let end_usize = info.content_end.to_byte_offset().map(usize::from)?;
+        let start_usize = usize::try_from(u32::from(info.content_start)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?;
+        let end_usize = usize::try_from(u32::from(info.content_end)).map_err(|_| ParseError::SourceTooLarge { byte_len: usize::MAX })?;
         if !raw.0.is_char_boundary(start_usize) {
             return Err(ParseError::InvalidTree(InvariantError::NonUtf8Boundary {
                 index: u32::from(info.node_index),

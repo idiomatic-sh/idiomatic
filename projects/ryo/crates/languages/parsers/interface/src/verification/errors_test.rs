@@ -1,12 +1,12 @@
-//! Unit tests verifying display formatting across every `ContractError` variant.
+//! Unit tests verifying display formatting and variant coverage for `ContractError`.
 
 use super::errors::ContractError;
 use crate::tree::errors::{InvariantError, ParseError};
-use crate::tree::schema::{NodeIndex, SourceOffset};
+use crate::tree::schema::{NODE_INDEX_ROOT, SOURCE_OFFSET_ZERO};
 use crate::tree::types::{BufferCapacity, SourceSpan};
 
 #[test]
-fn contract_error_variants_format_cleanly() {
+fn contract_error_variants_format_and_match() {
     let variants = [
         ContractError::EmptyValidSamples,
         ContractError::ValidSampleRejected {
@@ -24,7 +24,7 @@ fn contract_error_variants_format_cleanly() {
         },
         ContractError::NonDeterministicNode {
             sample_index: 0_usize,
-            node_index: NodeIndex::ROOT,
+            node_index: NODE_INDEX_ROOT,
         },
         ContractError::MalformedSampleAccepted {
             sample_index: 0_usize,
@@ -35,7 +35,10 @@ fn contract_error_variants_format_cleanly() {
         },
         ContractError::InvalidErrorSpan {
             sample_index: 0_usize,
-            span: SourceSpan::empty_at(SourceOffset::ZERO),
+            span: SourceSpan {
+                start: SOURCE_OFFSET_ZERO,
+                end: SOURCE_OFFSET_ZERO,
+            },
             source_len: 1_usize,
         },
         ContractError::DeepValidRejected {
@@ -55,7 +58,25 @@ fn contract_error_variants_format_cleanly() {
             case_index: 0_usize,
         },
     ];
+    let mut tags = Vec::new();
     for error in variants {
         assert_ne!(error.to_string(), "");
+        let tag = match error {
+            ContractError::EmptyValidSamples => "empty_valid_samples",
+            ContractError::ValidSampleRejected { .. } => "valid_sample_rejected",
+            ContractError::TreeInvariantFailed { .. } => "tree_invariant_failed",
+            ContractError::NonDeterministicParse { .. } => "non_deterministic_parse",
+            ContractError::NonDeterministicNode { .. } => "non_deterministic_node",
+            ContractError::MalformedSampleAccepted { .. } => "malformed_sample_accepted",
+            ContractError::UnexpectedErrorCategory { .. } => "unexpected_error_category",
+            ContractError::InvalidErrorSpan { .. } => "invalid_error_span",
+            ContractError::DeepValidRejected { .. } => "deep_valid_rejected",
+            ContractError::DeepValidInvalidTree { .. } => "deep_valid_invalid_tree",
+            ContractError::DeepUnclosedAccepted { .. } => "deep_unclosed_accepted",
+            ContractError::UnboundedStorageRetention { .. } => "unbounded_storage_retention",
+            ContractError::ResilienceProbePanicked { .. } => "resilience_probe_panicked",
+        };
+        tags.push(tag);
     }
+    assert_eq!(tags.len(), variants.len());
 }

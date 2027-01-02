@@ -1,0 +1,69 @@
+description = "An interface crate owns no `benches/**`, no `factory.rs`, no `service.rs`/`service/**`, no `view.rs`, no `adapter.rs`, no `use_case.rs`, and every module file `src/<concept>.rs` must match a sibling concept directory."
+why = "Pure interface crates publish only traits, passive data types, schemas, errors, constants, module declarations, and contract tests/fakes. Concrete services, factories, views, adapters, use cases, and benchmarks belong in concrete domain or adapter crates."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let bench-files = select path from files where glob_any(path, "{benches/**,**/benches/**}");
+let bench-f = extend(from=bench-files, values={"problem": "benchmarks (`benches/`) are forbidden in a pure interface crate"});
+
+let nested = capture(from=files, path="path", pattern="{*prefix}/src/{*rel}", captures=["prefix", "rel"]);
+let direct = capture(from=files, path="path", pattern="src/{*rel}", captures=["rel"]);
+let direct-prefixed = extend(from=direct, values={"prefix": "."});
+let all-src = union(left=nested, right=direct-prefixed);
+
+let forbidden-roles = select path from all-src where glob_any(rel, "{factory.rs,**/factory.rs,**/factory/**,service.rs,**/service.rs,**/service/**,service_test.rs,**/service_test.rs,**/service_test/**,view.rs,**/view.rs,view_test.rs,**/view_test.rs,**/view_test/**,adapter.rs,**/adapter.rs,use_case.rs,**/use_case.rs}");
+let forbidden-f = extend(from=forbidden-roles, values={"problem": "implementation/factory/view role is forbidden in a pure interface crate"});
+
+let top-beneath = capture(from=all-src, path="rel", pattern="{stem}/{*rest}", captures=["stem", "rest"]);
+let concept-dirs = project(from=top-beneath, columns=["prefix", "stem"]);
+let top-shells = capture(from=all-src, path="rel", pattern="{concept}.rs", captures=["concept"]);
+let non-root-shells = select path, prefix, concept from top-shells where not glob_any(concept, "{lib,fixtures,factory,service,view,adapter,use_case}");
+let matched-shells = select l.path as path from non-root-shells as l join concept-dirs as r on l.prefix = r.prefix and l.concept = r.stem;
+let unmatched-shells = antijoin(left=non-root-shells, right=matched-shells, left-on=["path"], right-on=["path"]);
+let unmatched-proj = project(from=unmatched-shells, columns=["path"]);
+let unmatched-f = extend(from=unmatched-proj, values={"problem": "module declaration file has no matching concept directory under `src/`"});
+
+let u1 = union(left=bench-f, right=forbidden-f);
+let findings = union(left=u1, right=unmatched-f);
+emit findings subject "path" key("path", "problem");
+'''
+
+[diagnostic]
+primary = "path"
+message = "`{path}`: {problem}"
+help = "Keep only `src/lib.rs`, concept module declarations matching a concept directory, `interface.rs`, `types.rs`, `schema.rs`, `errors.rs`, `constants.rs`, and test/contract files (`*_test.rs`, `fixtures.rs`, `fixtures/**`, `tests/**`) in an interface crate."
+
+[given]
+include = ["**"]
+
+[[scenarios]]
+id = "pure-interface-layout-passes"
+scenario = "Pure interface roles, matching concept module declarations, and fixtures pass."
+given.files.'src/lib.rs' = 'pub mod widget;'
+given.files.'src/widget.rs' = 'pub mod interface; pub mod types;'
+given.files.'src/widget/interface.rs' = 'pub trait WidgetServicePort { fn run(&self); }'
+given.files.'src/widget/types.rs' = 'pub struct Widget;'
+given.files.'src/widget/fixtures.rs' = 'pub mod contract;'
+given.files.'src/widget/fixtures/contract.rs' = 'pub fn check() {}'
+
+[[scenarios]]
+id = "benches-factories-services-views-and-stray-modules-rejected"
+scenario = "Benches, factory.rs, service.rs, view.rs, adapter.rs, use_case.rs, and stray src/*.rs files all fail loudly."
+given.files.'benches/performance.rs' = 'fn main() {}'
+given.files.'src/factory.rs' = 'pub fn new() {}'
+given.files.'src/widget/factory.rs' = 'pub(crate) fn new() {}'
+given.files.'src/widget/service.rs' = 'struct S;'
+given.files.'src/widget/view.rs' = 'impl Widget {}'
+given.files.'src/widget/adapter.rs' = 'struct A;'
+given.files.'src/widget/use_case.rs' = 'struct U;'
+given.files.'src/orphan_mod.rs' = 'pub fn stray() {}'
+then.findings = [
+  { path = 'benches/performance.rs' },
+  { path = 'src/factory.rs' },
+  { path = 'src/widget/factory.rs' },
+  { path = 'src/widget/service.rs' },
+  { path = 'src/widget/view.rs' },
+  { path = 'src/widget/adapter.rs' },
+  { path = 'src/widget/use_case.rs' },
+  { path = 'src/orphan_mod.rs' },
+]

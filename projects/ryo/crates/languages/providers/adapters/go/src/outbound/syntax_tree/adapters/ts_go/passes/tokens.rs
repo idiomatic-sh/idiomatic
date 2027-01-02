@@ -29,14 +29,14 @@ pub(in super::super) fn operator_of(
     let Some(&Operator::Token(op_tok)) = operators.get(idx) else {
         return NodeOperator::Absent;
     };
-    let kind = flat.kind();
+    let kind = flat.kind;
     let kind_bits = syntax_types::kind_bits(Kind::Token(schemas::go_token_to_token(op_tok)));
-    let flat_start = Offset::from(u32::from(flat.start()));
-    let flat_end = Offset::from(u32::from(flat.end()));
+    let flat_start = Offset::from(u32::from(flat.start));
+    let flat_end = Offset::from(u32::from(flat.end));
 
     let span = if kind == NodeKind::UnaryExpression {
         let gap_end = match nodes.get(schemas::u32_to_usize(node.0.saturating_add(1_u32))) {
-            Some(&child) => Offset::from(u32::from(child.start())),
+            Some(&child) => Offset::from(u32::from(child.start)),
             None => flat_end,
         };
         find_op_in_gap(
@@ -49,7 +49,7 @@ pub(in super::super) fn operator_of(
         )
     } else if matches!(kind, NodeKind::IncStatement | NodeKind::DecStatement) {
         let gap_start = match nodes.get(schemas::u32_to_usize(node.0.saturating_add(1_u32))) {
-            Some(&child) => Offset::from(u32::from(child.end())),
+            Some(&child) => Offset::from(u32::from(child.end)),
             None => flat_start,
         };
         find_op_in_gap(
@@ -69,7 +69,7 @@ pub(in super::super) fn operator_of(
             | NodeKind::VarSpec
             | NodeKind::ConstSpec
     ) {
-        let end = u32::from(flat.subtree_end());
+        let end = u32::from(flat.subtree_end);
         let mut cursor = flat_start;
         let mut child = node.0.saturating_add(1_u32);
         let mut found = OpSpan::Absent;
@@ -77,7 +77,7 @@ pub(in super::super) fn operator_of(
             let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
                 break;
             };
-            let c_start = Offset::from(u32::from(cflat.start()));
+            let c_start = Offset::from(u32::from(cflat.start));
             if c_start > cursor
                 && let OpSpan::Found(span) = find_op_in_gap(
                     tokens,
@@ -91,9 +91,9 @@ pub(in super::super) fn operator_of(
                 found = OpSpan::Found(span);
                 break;
             }
-            let c_end = Offset::from(u32::from(cflat.end()));
+            let c_end = Offset::from(u32::from(cflat.end));
             cursor = cursor.max(c_end);
-            child = u32::from(cflat.subtree_end());
+            child = u32::from(cflat.subtree_end);
         }
         if matches!(found, OpSpan::Absent) && flat_end > cursor {
             found = find_op_in_gap(
@@ -322,9 +322,9 @@ impl GapEmitter<'_, '_> {
         parent: GoNode,
         flat: FlatNode<NodeKind, Field>,
     ) {
-        let flat_start = Offset::from(u32::from(flat.start()));
-        let flat_end = Offset::from(u32::from(flat.end()));
-        let subtree_end = u32::from(flat.subtree_end());
+        let flat_start = Offset::from(u32::from(flat.start));
+        let flat_end = Offset::from(u32::from(flat.end));
+        let subtree_end = u32::from(flat.subtree_end);
         let mut child = parent.0.saturating_add(1_u32);
         let mut gap_start = flat_start;
         let mut gap_end = flat_end;
@@ -338,9 +338,9 @@ impl GapEmitter<'_, '_> {
                     let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
                         break;
                     };
-                    let c_start = Offset::from(u32::from(cflat.start()));
-                    let c_end = Offset::from(u32::from(cflat.end()));
-                    child = u32::from(cflat.subtree_end());
+                    let c_start = Offset::from(u32::from(cflat.start));
+                    let c_end = Offset::from(u32::from(cflat.end));
+                    child = u32::from(cflat.subtree_end);
                     if c_start > gap_start {
                         gap_end = c_start;
                         next_cursor = gap_start.max(c_end);
@@ -436,8 +436,8 @@ fn special_leaf_tokens(
     flat: FlatNode<NodeKind, Field>,
     selection: TokenSelection,
 ) -> SpecialLeafTokens {
-    let start = u32::from(flat.start());
-    let end = u32::from(flat.end());
+    let start = u32::from(flat.start);
+    let end = u32::from(flat.end);
     if kind == NodeKind::InterpretedStringLiteral || kind == NodeKind::RawStringLiteral {
         if end >= start.saturating_add(2_u32) {
             let delim = if kind == NodeKind::InterpretedStringLiteral {
@@ -534,7 +534,7 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
     let Some(&flat) = nodes.get(idx) else {
         return;
     };
-    let kind = flat.kind();
+    let kind = flat.kind;
     match special_leaf_tokens(kind, flat, selection) {
         SpecialLeafTokens::Pair(open, close) => {
             out.push(open);
@@ -573,7 +573,7 @@ pub(in super::super) fn direct_tokens(query: DirectTokensQuery<'_>, out: &mut Ve
     } else {
         Operator::None
     };
-    let flat_start_off: SourceOffset = flat.start();
+    let flat_start_off: SourceOffset = flat.start;
     let tok_idx = GoTokenIndex(tokens.partition_point(|tok| tok.start < flat_start_off));
     let com_idx = GoCommentIndex(
         if want_comments == Flag::Raised || want_ws == Flag::Raised {

@@ -114,7 +114,7 @@ pub(in super::super) fn collect_file_imports<'a>(
         file_decls: Vec::with_capacity(16_usize),
     };
     for entry in go_scope::children(nodes, GoNode(0_u32)) {
-        let kind = entry.flat.kind();
+        let kind = entry.flat.kind;
         if kind == NodeKind::ImportDeclaration {
             collector.collect_imports_from_decl(entry.node);
         } else if kind == NodeKind::FunctionDeclaration {
@@ -165,7 +165,7 @@ pub(in super::super) fn resolve_qualified<'s, 'a>(
             member: query.member,
         };
     };
-    let query_byte = Offset::from(u32::from(qflat.start()));
+    let query_byte = Offset::from(u32::from(qflat.start));
     let source = query.source;
 
     let mut child = query.node;
@@ -252,7 +252,7 @@ fn count_scanned_item(state: &QualifiedState<'_>) {
 #[inline]
 fn node_start_or_zero(nodes: &[FlatNode<NodeKind, Field>], node: GoNode) -> Offset {
     match nodes.get(schemas::u32_to_usize(node.0)) {
-        Some(&flat) => Offset::from(u32::from(flat.start())),
+        Some(&flat) => Offset::from(u32::from(flat.start)),
         None => Offset::from(0_u32),
     }
 }
@@ -325,7 +325,7 @@ impl<'a> GoShadowMap<'a, '_> {
     ) {
         for spec_entry in go_scope::type_specs(nodes, decl) {
             let start = match nodes.get(schemas::u32_to_usize(spec_entry.decl.0)) {
-                Some(&flat) => Offset::from(u32::from(flat.start())),
+                Some(&flat) => Offset::from(u32::from(flat.start)),
                 None => Offset::from(0_u32),
             };
             self.record(go_scope::text_of(nodes, spec_entry.name, source), start);
@@ -448,8 +448,8 @@ fn statement_list_shadows<'a>(
     };
     for entry in go_scope::children(nodes, stmt_list) {
         count_scanned_item(state);
-        let kind = entry.flat.kind();
-        let end_byte = Offset::from(u32::from(entry.flat.end()));
+        let kind = entry.flat.kind;
+        let end_byte = Offset::from(u32::from(entry.flat.end));
         if kind == NodeKind::ShortVarDeclaration {
             if let NodeSlot::Present(lhs) = schemas::child_by_field(nodes, entry.node, Field::Left)
             {
@@ -485,9 +485,9 @@ fn spec_list_shadows<'a>(
         found_any: Flag::Lowered,
     };
     for entry in go_scope::children(nodes, list) {
-        if matches!(entry.flat.kind(), NodeKind::VarSpec | NodeKind::ConstSpec) {
+        if matches!(entry.flat.kind, NodeKind::VarSpec | NodeKind::ConstSpec) {
             count_scanned_item(state);
-            let visible_at = Offset::from(u32::from(entry.flat.end()));
+            let visible_at = Offset::from(u32::from(entry.flat.end));
             shadows.record_spec_names(nodes, entry.node, visible_at, source);
         }
     }
@@ -588,7 +588,7 @@ fn for_statement_shadows(
     for entry in go_scope::children(nodes, for_stmt) {
         if entry.node != child
             && matches!(
-                entry.flat.kind(),
+                entry.flat.kind,
                 NodeKind::ForClause | NodeKind::RangeClause
             )
         {

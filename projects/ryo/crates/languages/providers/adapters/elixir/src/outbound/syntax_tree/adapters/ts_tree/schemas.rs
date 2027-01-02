@@ -11,7 +11,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FieldChild, KindMask, NodeFacts, OperatorTag, SiblingEdges,
+    EMPTY_KIND_MASK, FieldChild, KindMask, NodeFacts, OperatorTag, SiblingEdges,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use ryo_parser::tree::errors::SiblingPosition;
@@ -303,8 +303,8 @@ pub(super) fn flat_facts(
     flat: FlatNode<NodeKind, Field>,
 ) -> NodeFacts {
     NodeFacts {
-        kind: flat_kind_bits(flat.kind()),
-        field: flat_field_code(flat.field()),
+        kind: flat_kind_bits(flat.kind),
+        field: flat_field_code(flat.field),
         tag: flat_operator_tag(node_op(operators, node)),
         span: flat_span(flat),
     }
@@ -342,7 +342,7 @@ pub(super) fn node_op(operators: &[Operator], node: ExNode) -> Operator {
 
 /// Project [`ParseSummary`] token bitset and whitespace flag into Ryo's [`KindMask`].
 pub(super) fn token_kinds_mask(summary: ParseSummary) -> KindMask {
-    let mut mask = KindMask::EMPTY;
+    let mut mask = EMPTY_KIND_MASK;
     let mut bits = u128::from(summary.tokens);
     while bits != 0_u128 {
         let bit = bits.trailing_zeros();
@@ -360,8 +360,8 @@ pub(super) fn token_kinds_mask(summary: ParseSummary) -> KindMask {
 /// Borrow source text slice covered by `flat`.
 #[inline]
 pub(super) fn flat_text(flat: FlatNode<NodeKind, Field>, source: ExSourceText<'_>) -> &str {
-    let start = u32_to_usize(u32::from(flat.start()));
-    let end = u32_to_usize(u32::from(flat.end()));
+    let start = u32_to_usize(u32::from(flat.start));
+    let end = u32_to_usize(u32::from(flat.end));
     let Some(slice) = source.0.get(start..end) else {
         return "";
     };
@@ -385,8 +385,8 @@ pub(super) fn node_text<'ast>(
 #[inline]
 pub(super) fn flat_span(flat: FlatNode<NodeKind, Field>) -> ByteSpan {
     ByteSpan {
-        start: Offset::from(u32::from(flat.start())),
-        end: Offset::from(u32::from(flat.end())),
+        start: Offset::from(u32::from(flat.start)),
+        end: Offset::from(u32::from(flat.end)),
     }
 }
 
@@ -412,16 +412,16 @@ pub(super) fn child_by_field(
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return NodeSlot::Absent;
     };
-    let end = u32::from(pflat.subtree_end());
+    let end = u32::from(pflat.subtree_end);
     let mut idx = parent.0.saturating_add(1_u32);
     while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if cflat.field() == field {
+        if cflat.field == field {
             return NodeSlot::Present(ExNode(idx));
         }
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
     NodeSlot::Absent
 }
@@ -436,16 +436,16 @@ pub(super) fn child_by_kind(
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return NodeSlot::Absent;
     };
-    let end = u32::from(pflat.subtree_end());
+    let end = u32::from(pflat.subtree_end);
     let mut idx = parent.0.saturating_add(1_u32);
     while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if cflat.kind() == target_kind {
+        if cflat.kind == target_kind {
             return NodeSlot::Present(ExNode(idx));
         }
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
     NodeSlot::Absent
 }
@@ -457,7 +457,7 @@ pub(super) fn first_child(nodes: &[FlatNode<NodeKind, Field>], parent: ExNode) -
         return NodeSlot::Absent;
     };
     let next = parent.0.saturating_add(1_u32);
-    if next < u32::from(pflat.subtree_end()) {
+    if next < u32::from(pflat.subtree_end) {
         NodeSlot::Present(ExNode(next))
     } else {
         NodeSlot::Absent
@@ -474,14 +474,14 @@ pub(super) fn push_children(
     let Some(&flat) = nodes.get(u32_to_usize(parent.0)) else {
         return;
     };
-    let end = u32::from(flat.subtree_end());
+    let end = u32::from(flat.subtree_end);
     let mut child = parent.0.saturating_add(1_u32);
     while child < end {
         out.push(ExNode(child));
         let Some(&cflat) = nodes.get(u32_to_usize(child)) else {
             break;
         };
-        child = u32::from(cflat.subtree_end());
+        child = u32::from(cflat.subtree_end);
     }
 }
 
@@ -496,16 +496,16 @@ pub(super) fn push_field_children(
     let Some(&flat) = nodes.get(u32_to_usize(parent.0)) else {
         return;
     };
-    let end = u32::from(flat.subtree_end());
+    let end = u32::from(flat.subtree_end);
     let mut child = parent.0.saturating_add(1_u32);
     while child < end {
         let Some(&cflat) = nodes.get(u32_to_usize(child)) else {
             break;
         };
-        if u16::from(cflat.field()) == field.0 {
+        if u16::from(cflat.field) == field.0 {
             out.push(ExNode(child));
         }
-        child = u32::from(cflat.subtree_end());
+        child = u32::from(cflat.subtree_end);
     }
 }
 
@@ -519,20 +519,20 @@ pub(super) fn find_field_child(
     let Some(&pflat) = nodes.get(u32_to_usize(parent.0)) else {
         return FieldChild::Absent;
     };
-    let end = u32::from(pflat.subtree_end());
+    let end = u32::from(pflat.subtree_end);
     let mut found = SingleMatch::Absent;
     let mut idx = parent.0.saturating_add(1_u32);
     while idx < end {
         let Some(&cflat) = nodes.get(u32_to_usize(idx)) else {
             break;
         };
-        if u16::from(cflat.field()) == field.0 {
+        if u16::from(cflat.field) == field.0 {
             match found {
                 SingleMatch::Absent => found = SingleMatch::Single(ExNode(idx)),
                 SingleMatch::Single(_) => return FieldChild::Multiple,
             }
         }
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
     match found {
         SingleMatch::Absent => FieldChild::Absent,

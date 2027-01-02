@@ -24,6 +24,7 @@ strum.workspace = true
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.6.0", features = ["testing"] }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../../../kernel/operators", version = "0.6.0" }
 
 [lints]
 workspace = true

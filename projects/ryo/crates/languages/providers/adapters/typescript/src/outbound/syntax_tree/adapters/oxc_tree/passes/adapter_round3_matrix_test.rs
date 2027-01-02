@@ -30,6 +30,8 @@ use ryo_language::{MultiValuedFields, RawNameNormalization, SyntaxPropertyMask};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
@@ -214,6 +216,15 @@ impl<'a, T> From<(&'a mut MatrixConsumer, &'a T)> for MatrixWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for MatrixConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>

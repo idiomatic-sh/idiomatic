@@ -126,7 +126,7 @@ pub(in super::super) fn static_name_text<'a>(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let kind = flat.kind();
+    let kind = flat.kind;
     if matches!(
         kind,
         NodeKind::Identifier
@@ -167,7 +167,7 @@ pub(in super::super) fn string_decoded_text<'a>(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let kind = flat.kind();
+    let kind = flat.kind;
     if !matches!(
         kind,
         NodeKind::InterpretedStringLiteral | NodeKind::RawStringLiteral
@@ -191,7 +191,7 @@ pub(in super::super) fn numeric_digits_text<'a>(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    if !matches!(flat.kind(), NodeKind::IntLiteral | NodeKind::FloatLiteral) {
+    if !matches!(flat.kind, NodeKind::IntLiteral | NodeKind::FloatLiteral) {
         return Err(FactMiss::Inapplicable);
     }
     Ok(GoFactText::Borrowed(IdentSlice(schemas::flat_text(
@@ -208,7 +208,7 @@ fn static_name(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let kind = flat.kind();
+    let kind = flat.kind;
     let text = schemas::flat_text(flat, source);
     if matches!(
         kind,
@@ -245,7 +245,7 @@ fn string_fact(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let kind = flat.kind();
+    let kind = flat.kind;
     if !matches!(
         kind,
         NodeKind::InterpretedStringLiteral | NodeKind::RawStringLiteral
@@ -387,7 +387,7 @@ fn numeric_fact(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    let kind = flat.kind();
+    let kind = flat.kind;
     if !matches!(kind, NodeKind::IntLiteral | NodeKind::FloatLiteral) {
         return Err(FactMiss::Inapplicable);
     }
@@ -486,7 +486,7 @@ fn numeric_order_fact(
     let (kind, flat) = loop {
         let idx = schemas::u32_to_usize(node.0);
         let flat = *nodes.get(idx).ok_or(FactMiss::Inapplicable)?;
-        let kind = flat.kind();
+        let kind = flat.kind;
         if kind != NodeKind::UnaryExpression {
             break (kind, flat);
         }
@@ -543,7 +543,7 @@ pub(in super::super) fn expression_key_text<'a>(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    if u32::from(flat.subtree_end()) == node.0.saturating_add(1_u32) {
+    if u32::from(flat.subtree_end) == node.0.saturating_add(1_u32) {
         let leaf = schemas::flat_text(flat, source);
         if leaf.is_empty() {
             return Err(FactMiss::Inapplicable);
@@ -559,8 +559,8 @@ fn build_compound_expression_shape(
     tokens: &[LexToken],
     source: SourceText<'_>,
 ) -> Result<DecodedString, FactMiss> {
-    let flat_start = u32::from(flat.start());
-    let flat_end = u32::from(flat.end());
+    let flat_start = u32::from(flat.start);
+    let flat_end = u32::from(flat.end);
     let mut shape = String::with_capacity(
         schemas::u32_to_usize(flat_end.saturating_sub(flat_start)).saturating_add(8_usize),
     );
@@ -606,7 +606,7 @@ fn expression_key(
     let flat = *nodes
         .get(schemas::u32_to_usize(node.0))
         .ok_or(FactMiss::Inapplicable)?;
-    if u32::from(flat.subtree_end()) == node.0.saturating_add(1_u32) {
+    if u32::from(flat.subtree_end) == node.0.saturating_add(1_u32) {
         let leaf = schemas::flat_text(flat, source);
         if leaf.is_empty() {
             return Err(FactMiss::Inapplicable);
@@ -690,13 +690,13 @@ fn expression_pure(
     let Some(&root_flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return SyntaxValue::Number(1_i64.into());
     };
-    let end = schemas::u32_to_usize(u32::from(root_flat.subtree_end()));
+    let end = schemas::u32_to_usize(u32::from(root_flat.subtree_end));
     let mut idx = schemas::u32_to_usize(node.0);
     while idx < end {
         let Some(&flat) = nodes.get(idx) else {
             break;
         };
-        let kind = flat.kind();
+        let kind = flat.kind;
         if matches!(
             kind,
             NodeKind::CallExpression | NodeKind::SendStatement | NodeKind::ReceiveStatement
@@ -709,7 +709,7 @@ fn expression_pure(
             return SyntaxValue::Number(0_i64.into());
         }
         if kind == NodeKind::FuncLiteral {
-            idx = schemas::u32_to_usize(u32::from(flat.subtree_end()));
+            idx = schemas::u32_to_usize(u32::from(flat.subtree_end));
             continue;
         }
         idx = idx.saturating_add(1_usize);

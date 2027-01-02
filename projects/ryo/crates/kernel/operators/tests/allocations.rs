@@ -17,6 +17,8 @@ fn main() -> Result<()> {
     ryo_replay::run_allocations(&[
         suites::compare::allocations::ALLOCATION_CASES,
         suites::direct_match::allocations::ALLOCATION_CASES,
+        suites::flat_tree_validator::allocations::ALLOCATION_CASES,
+        suites::lexical_scope::allocations::ALLOCATION_CASES,
         suites::walk_runner::allocations::ALLOCATION_CASES,
     ])
 }

@@ -24,7 +24,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeFacts, NodeInterest, NodeList, NodeOperator, SyntaxFactBytesView,
+    EMPTY_KIND_MASK, NodeFacts, NodeInterest, NodeList, NodeOperator, SyntaxFactBytesView,
     SyntaxTokenList, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -34,6 +34,8 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, KindBits, NameText, Offset, SyntaxAcceptance, SyntaxProperty,
 };
 use std::thread::{self, Builder};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
@@ -47,6 +49,15 @@ macro_rules! impl_tree_consumer {
             }
         }
         impl TreeConsumerServicePort for $consumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
             fn finish_unreported(&mut self) {}
             fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
             type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -89,7 +100,7 @@ impl<T: SyntaxTreeServicePort> TreeWalkServicePort for OwnershipWalk<'_, T> {
                 let mut all_toks = SyntaxTokenList(Vec::new());
                 self.1.tokens(node, TokenSelection::All, &mut all_toks);
                 assert!(all_toks.0.iter().any(|tok| tok.kind == block_tok));
-                let mut mask = KindMask::EMPTY;
+                let mut mask = EMPTY_KIND_MASK;
                 mask.extend([block_tok]);
                 let mut only_block = SyntaxTokenList(Vec::new());
                 self.1
@@ -255,6 +266,15 @@ impl<'a, T> From<(&'a mut DiagnosticConsumer, &'a T)> for DiagnosticWalk<'a, T> 
 }
 
 impl TreeConsumerServicePort for DiagnosticConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, span: ByteSpan) {
         self.spans.push(span);

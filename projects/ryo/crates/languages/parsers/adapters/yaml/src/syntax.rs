@@ -369,7 +369,7 @@ pub struct ParsedView<'a> {
 #[must_use = "returns whether this preorder index carries a non-Plain YAML node flag"]
 #[inline]
 pub fn has_node_flag(bits: FlagBits<'_>, index: NodeIndex) -> NodeFlagState {
-    let Ok(idx) = index.to_count().map(usize::from) else {
+    let Ok(idx) = usize::try_from(u32::from(index)) else {
         return NodeFlagState::Plain;
     };
     match bits.0.get(idx >> 6_u32) {

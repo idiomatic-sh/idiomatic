@@ -74,8 +74,8 @@ pub(super) fn raw_slice<'a>(
     flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> JsonText<'a> {
-    let start = schemas::u32_to_usize(u32::from(flat.start()));
-    let end = schemas::u32_to_usize(u32::from(flat.end()));
+    let start = schemas::u32_to_usize(u32::from(flat.start));
+    let end = schemas::u32_to_usize(u32::from(flat.end));
     let mut text = EMPTY_TEXT;
     if let Some(sub) = source.0.get(start..end) {
         text = sub;
@@ -89,8 +89,8 @@ pub(super) fn string_inner_slice<'a>(
     flat: FlatNode<NodeKind, ParserField>,
     source: SourceText<'a>,
 ) -> JsonText<'a> {
-    let start = schemas::u32_to_usize(u32::from(flat.start())).saturating_add(1_usize);
-    let end = schemas::u32_to_usize(u32::from(flat.end())).saturating_sub(1_usize);
+    let start = schemas::u32_to_usize(u32::from(flat.start)).saturating_add(1_usize);
+    let end = schemas::u32_to_usize(u32::from(flat.end)).saturating_sub(1_usize);
     let mut text = EMPTY_TEXT;
     if let Some(sub) = source.0.get(start..end) {
         text = sub;
@@ -218,7 +218,7 @@ fn decode_string_node<'a>(
     source: SourceText<'a>,
 ) -> DecodedString<'a> {
     let inner = string_inner_slice(flat, source);
-    match flat.kind().escape_state() {
+    match flat.kind.escape_state() {
         EscapeState::Plain => DecodedString::Borrowed(inner),
         EscapeState::Escaped => {
             let mut out = JsonTextBuf(String::with_capacity(inner.0.len()));
@@ -248,7 +248,7 @@ pub(in super::super) fn static_name_lookup<'a>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return BorrowedFact::Absent;
     };
-    match flat.kind() {
+    match flat.kind {
         NodeKind::Member => {
             let key_idx = schemas::u32_to_usize(node.0.saturating_add(1_u32));
             let Some(&key_flat) = nodes.get(key_idx) else {
@@ -281,7 +281,7 @@ pub(in super::super) fn string_decoded_lookup<'a>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return BorrowedFact::Absent;
     };
-    if matches!(flat.kind(), NodeKind::String | NodeKind::EscapedString) {
+    if matches!(flat.kind, NodeKind::String | NodeKind::EscapedString) {
         string_lookup_flat(flat, source)
     } else {
         BorrowedFact::Absent
@@ -298,7 +298,7 @@ pub(in super::super) fn numeric_digits_lookup<'a>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return BorrowedFact::Absent;
     };
-    if flat.kind() != NodeKind::Number {
+    if flat.kind != NodeKind::Number {
         return BorrowedFact::Absent;
     }
     BorrowedFact::Direct(raw_slice(flat, source))
@@ -311,7 +311,7 @@ fn string_lookup_flat<'a>(
     source: SourceText<'a>,
 ) -> BorrowedFact<'a> {
     let inner = string_inner_slice(flat, source);
-    match flat.kind().escape_state() {
+    match flat.kind.escape_state() {
         EscapeState::Plain => BorrowedFact::Direct(inner),
         EscapeState::Escaped => BorrowedFact::Escaped(inner),
     }
@@ -378,7 +378,7 @@ fn static_name(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    match flat.kind() {
+    match flat.kind {
         NodeKind::Member => {
             let key_idx = schemas::u32_to_usize(node.0.saturating_add(1_u32));
             let Some(&key_flat) = nodes.get(key_idx) else {
@@ -414,7 +414,7 @@ fn string_fact(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    if !matches!(flat.kind(), NodeKind::String | NodeKind::EscapedString) {
+    if !matches!(flat.kind, NodeKind::String | NodeKind::EscapedString) {
         return Err(FactMiss::Inapplicable);
     }
     if property == SyntaxProperty::StringDecoded {
@@ -424,7 +424,7 @@ fn string_fact(
         return Ok(SyntaxValue::Number(0_i64.into()));
     }
     if property == SyntaxProperty::StringEscaped {
-        let is_escaped = matches!(flat.kind().escape_state(), EscapeState::Escaped);
+        let is_escaped = matches!(flat.kind.escape_state(), EscapeState::Escaped);
         return Ok(SyntaxValue::Number(i64::from(is_escaped).into()));
     }
     Err(FactMiss::Inapplicable)
@@ -449,7 +449,7 @@ fn numeric_fact(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(FactMiss::Inapplicable);
     };
-    if flat.kind() != NodeKind::Number {
+    if flat.kind != NodeKind::Number {
         return Err(FactMiss::Inapplicable);
     }
     let raw = raw_slice(flat, source);
@@ -488,8 +488,8 @@ pub(in super::super) fn flat_node_facts(
     source_len: Offset,
 ) -> NodeFacts {
     NodeFacts {
-        kind: schemas::flat_kind_bits(flat.kind()),
-        field: schemas::flat_field_code(flat.field()),
+        kind: schemas::flat_kind_bits(flat.kind),
+        field: schemas::flat_field_code(flat.field),
         tag: OperatorTag::Absent,
         span: schemas::flat_node_span(flat, bom, source_len),
     }
@@ -577,14 +577,14 @@ pub(in super::super) fn push_children(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return;
     };
-    let end_idx = u32::from(flat.subtree_end());
+    let end_idx = u32::from(flat.subtree_end);
     let mut child = node.0.saturating_add(1_u32);
     while child < end_idx {
         out.push(JsonNode(child));
         let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
             break;
         };
-        child = u32::from(child_flat.subtree_end());
+        child = u32::from(child_flat.subtree_end);
     }
 }
 
@@ -600,8 +600,8 @@ pub(in super::super) fn find_field_child(
     };
     let name_code = FieldCode::from(Field::Name);
     let value_code = FieldCode::from(Field::Value);
-    let end_idx = u32::from(flat.subtree_end());
-    match flat.kind() {
+    let end_idx = u32::from(flat.subtree_end);
+    match flat.kind {
         NodeKind::JsonText if field == value_code => {
             if end_idx > 1_u32 {
                 FieldChild::Single(JsonNode(1_u32))

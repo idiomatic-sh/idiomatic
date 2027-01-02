@@ -10,7 +10,7 @@ use jsonc_parser::common::Range;
 use jsonc_parser::tokens::Token as Scanned;
 use ryo_language::walk::concepts::syntax_stream::schema::RawComment;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
+    EMPTY_KIND_MASK, SyntaxToken, TokenProbe, TokenSelection, TokenSignificance,
 };
 use ryo_language::{ByteSpan, FieldCode, Flag, KindBits, Offset};
 use ryo_parser::tree::types::FlatNode;
@@ -38,7 +38,7 @@ pub(in super::super) fn token_kind(token: &Scanned<'_>) -> KindBits {
 /// Lazily scan all lexical tokens and compute their exact `KindMask` in one linear pass.
 pub(in super::super) fn scan_tokens(source: SourceText<'_>, bom: Offset) -> LazyJsonTokens {
     let mut tokens = Vec::with_capacity((source.0.len() / 4_usize).max(8_usize));
-    let mut mask = KindMask::EMPTY;
+    let mut mask = EMPTY_KIND_MASK;
     let mut prev_end = 0_usize;
     let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Ws));
     let mut scanner = Scanner::new(source.0, &schemas::scanner_options());
@@ -121,10 +121,10 @@ pub(in super::super) fn direct_tokens(
     let span = schemas::flat_node_span(flat, bom, source_len);
     let mut cursor = span.start;
     if matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::JsonText | NodeKind::Object | NodeKind::Array | NodeKind::Member
     ) {
-        let end_idx = u32::from(flat.subtree_end());
+        let end_idx = u32::from(flat.subtree_end);
         let mut child = node.0.saturating_add(1_u32);
         while child < end_idx {
             let Some(&child_flat) = nodes.get(schemas::u32_to_usize(child)) else {
@@ -142,7 +142,7 @@ pub(in super::super) fn direct_tokens(
                 ));
             }
             cursor = cursor.max(child_span.end);
-            child = u32::from(child_flat.subtree_end());
+            child = u32::from(child_flat.subtree_end);
         }
     }
     if cursor < span.end {

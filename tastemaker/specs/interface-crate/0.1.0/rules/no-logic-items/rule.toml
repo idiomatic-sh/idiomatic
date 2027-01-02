@@ -1,0 +1,215 @@
+description = "Production files in an interface crate contain zero inherent `impl` blocks, zero business-logic trait `impl`s, zero `impl` blocks in `interface.rs`/`constants.rs`, and zero free or nested `fn` items."
+why = "Every production file in an interface crate (`lib.rs`, `interface.rs`, `types.rs`, `schema.rs`, `errors.rs`, `constants.rs`, and concept shells) defines only pure contracts, passive data shapes, errors, constants, and standard value/conversion/error trait implementations. Banning all `impl` blocks in `interface.rs`/`constants.rs`, restricting trait `impl`s elsewhere to the standard value/conversion/formatting/lifecycle/error allowlist, and banning all inherent `impl` blocks and free/nested `fn` items closes every loophole for smuggling executable logic into an interface crate."
+
+query = '''
+let tree-nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let tree-tokens = select id, kind, file, span, text from "syntax-tree" where text != "";
+let imports = select file, binding, target as resolved from "static-import";
+
+let all-impls = select id, file, span from tree-nodes where kind = "impl";
+let for-kws = select id from tree-tokens where kind = "for-kw";
+let impl-for-raw = select l.parent as id, l.ordinal as for_ord from "syntax-child" as l join for-kws as r on l.child = r.id;
+let trait-impls = select l.id as impl_id, l.file as file, l.span as span, r.for_ord as for_ord from all-impls as l join impl-for-raw as r on l.id = r.id;
+let trait-impl-ids = select impl_id as id from trait-impls;
+
+let no-impl-files = select id, file, span from all-impls where glob_any(file, "{**/interface.rs,interface.rs,**/constants.rs,constants.rs}");
+let no-impl-proj = project(from=no-impl-files, columns=["file", "span"]);
+let no-impl-findings = extend(from=no-impl-proj, values={"problem": "declares an `impl` block in `interface.rs` or `constants.rs`"});
+
+let other-impls = antijoin(left=all-impls, right=no-impl-files, left-on=["id"], right-on=["id"]);
+let inherent-impls-raw = antijoin(left=other-impls, right=trait-impl-ids, left-on=["id"], right-on=["id"]);
+let inherent-proj = project(from=inherent-impls-raw, columns=["file", "span"]);
+let inherent-impls = extend(from=inherent-proj, values={"problem": "declares an inherent `impl` block in a pure interface crate"});
+
+let other-trait-impls = antijoin(left=trait-impls, right=no-impl-files, left-on=["impl_id"], right-on=["id"]);
+let trait-impl-children = select l.impl_id as impl_id, l.file as file, l.span as span, l.for_ord as for_ord, r.child as child, r.ordinal as ord from other-trait-impls as l join "syntax-child" as r on l.impl_id = r.parent;
+let before-for = select impl_id, file, span, child from trait-impl-children where ord < for_ord;
+let path-types = select id from tree-nodes where kind = "path-type";
+let paths = select id from tree-nodes where kind = "path";
+let ptype-edges = select l.id as ptype, r.child as child from path-types as l join "syntax-child" as r on l.id = r.parent;
+let ptype-paths = select l.ptype as ptype, r.id as path from ptype-edges as l join paths as r on l.child = r.id;
+let ptype-refs = select l.ptype as ptype, r.file as file, r.target as target from ptype-paths as l join "reference" as r on l.path = r.occurrence;
+let ptype-imp = select l.ptype as ptype, r.resolved as target from ptype-refs as l join imports as r on l.file = r.file and l.target = r.binding;
+let ptype-unimp = antijoin(left=ptype-refs, right=ptype-imp, left-on=["ptype"], right-on=["ptype"]);
+let ptype-unimp-proj = project(from=ptype-unimp, columns=["ptype", "target"]);
+let ptype-res = union(left=ptype-imp, right=ptype-unimp-proj);
+let ptype-std-path = select ptype, target from ptype-res where matches(target, "^((::)?(core|std|alloc)::.*|[^:]+)$");
+let ptype-leaf = replace(from=ptype-std-path, text="target", pattern="^.*::", replacement="", output="trait_name");
+let impl-traits = select l.impl_id as impl_id, l.file as file, l.span as span, r.trait_name as trait_name from before-for as l join ptype-leaf as r on l.child = r.ptype;
+let allowed-trait-impl-ids = select impl_id as id from impl-traits where glob_any(trait_name, "{From,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync}");
+let disallowed-trait-impls-raw = antijoin(left=other-trait-impls, right=allowed-trait-impl-ids, left-on=["impl_id"], right-on=["id"]);
+let disallowed-trait-proj = project(from=disallowed-trait-impls-raw, columns=["file", "span"]);
+let disallowed-trait-impls = extend(from=disallowed-trait-proj, values={"problem": "declares a non-standard trait `impl` block in a pure interface crate"});
+
+let all-fns = select id, file, span from tree-nodes where kind = "fn";
+let assoc-lists = select id from tree-nodes where kind = "assoc-item-list";
+let blocks = select id from tree-nodes where kind = "block-expr";
+let fns-with-body = select l.parent as id from "syntax-child" as l join blocks as r on l.child = r.id;
+
+let trait-nodes = select id from tree-nodes where kind = "trait" and glob_any(file, "{**/interface.rs,interface.rs}");
+let trait-children = select l.id as owner, r.child as child from trait-nodes as l join "syntax-child" as r on l.id = r.parent;
+let trait-lists = select r.id as list from trait-children as l join assoc-lists as r on l.child = r.id;
+let trait-fn-ids-raw = select r.child as id from trait-lists as l join "syntax-child" as r on l.list = r.parent;
+let trait-fn-ids = antijoin(left=trait-fn-ids-raw, right=fns-with-body, left-on=["id"], right-on=["id"]);
+
+let impl-children = select l.id as owner, r.child as child from allowed-trait-impl-ids as l join "syntax-child" as r on l.id = r.parent;
+let impl-lists = select r.id as list from impl-children as l join assoc-lists as r on l.child = r.id;
+let impl-fn-ids = select r.child as id from impl-lists as l join "syntax-child" as r on l.list = r.parent;
+
+let allowed-fn-ids = union(left=trait-fn-ids, right=impl-fn-ids);
+let free-fns-raw = antijoin(left=all-fns, right=allowed-fn-ids, left-on=["id"], right-on=["id"]);
+let free-proj = project(from=free-fns-raw, columns=["file", "span"]);
+let free-fns = extend(from=free-proj, values={"problem": "declares a free, nested, or default-bodied `fn` in a pure interface crate"});
+
+let impl-issues-a = union(left=no-impl-findings, right=inherent-impls);
+let impl-issues = union(left=impl-issues-a, right=disallowed-trait-impls);
+let findings = union(left=impl-issues, right=free-fns);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{file}` {problem}"
+help = "Pure interface crates permit only trait method signatures in `interface.rs` and standard value/conversion/error trait `impl` methods on passive data types (`types.rs`, `schema.rs`, `errors.rs`). Move executable services, business-logic trait `impl`s, inherent methods, and free functions into a concrete domain or adapter crate."
+
+[given]
+include = ["src/**/*.rs"]
+
+[[scenarios]]
+id = "traits-and-std-trait-impls-pass"
+scenario = "Trait methods in interface.rs and standard trait impls in types.rs, schema.rs, and errors.rs pass (including a `for` loop inside a standard `From` impl)."
+given.files.'src/widget/interface.rs' = '''
+pub trait WidgetServicePort {
+    fn count(&self) -> usize;
+}
+'''
+given.files.'src/widget/types.rs' = '''
+pub struct Widget(pub usize);
+impl From<usize> for Widget {
+    fn from(n: usize) -> Self {
+        let mut acc = 0;
+        for _ in 0..n {
+            acc += 1;
+        }
+        Self(acc)
+    }
+}
+'''
+given.files.'src/widget/errors.rs' = '''
+pub enum WidgetError { Bad }
+impl core::fmt::Display for WidgetError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("bad")
+    }
+}
+'''
+given.files.'src/widget/constants.rs' = '''
+pub const LIMIT: usize = 8;
+'''
+
+[[scenarios]]
+id = "inherent-impl-and-free-fn-across-all-roles-fail"
+scenario = "Inherent impls and free functions in interface.rs, errors.rs, constants.rs, and lib.rs all fail loudly."
+given.files.'src/lib.rs' = '''
+pub fn helper() -> usize { 1 }
+'''
+given.files.'src/widget/interface.rs' = '''
+pub struct Handle;
+impl Handle {
+    pub fn run(&self) {}
+}
+pub fn sneak() {}
+'''
+given.files.'src/widget/errors.rs' = '''
+pub enum WidgetError { Bad }
+impl WidgetError {
+    pub fn code(&self) -> u8 { 1 }
+}
+pub fn make_err() -> WidgetError { WidgetError::Bad }
+'''
+given.files.'src/widget/constants.rs' = '''
+pub struct Tag;
+impl Tag {
+    pub const fn new() -> Self { Self }
+}
+pub const fn limit() -> usize { 8 }
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 1 },
+  { path = 'src/widget/interface.rs', line = 2 },
+  { path = 'src/widget/interface.rs', line = 3 },
+  { path = 'src/widget/interface.rs', line = 5 },
+  { path = 'src/widget/errors.rs', line = 2 },
+  { path = 'src/widget/errors.rs', line = 3 },
+  { path = 'src/widget/errors.rs', line = 5 },
+  { path = 'src/widget/constants.rs', line = 2 },
+  { path = 'src/widget/constants.rs', line = 3 },
+  { path = 'src/widget/constants.rs', line = 5 },
+]
+
+[[scenarios]]
+id = "business-logic-trait-impl-in-interface-and-errors-fail"
+scenario = "Implementing a business-logic service port trait in interface.rs or errors.rs is rejected loudly."
+given.files.'src/widget/interface.rs' = '''
+pub trait WidgetServicePort {
+    fn count(&self) -> usize;
+}
+pub struct DefaultWidgetService;
+impl WidgetServicePort for DefaultWidgetService {
+    fn count(&self) -> usize { 42 }
+}
+'''
+given.files.'src/widget/errors.rs' = '''
+use super::interface::WidgetServicePort;
+pub struct DefaultWidgetService;
+impl WidgetServicePort for DefaultWidgetService {
+    fn count(&self) -> usize { 42 }
+}
+'''
+then.findings = [
+  { path = 'src/widget/interface.rs', line = 5 },
+  { path = 'src/widget/interface.rs', line = 6 },
+  { path = 'src/widget/errors.rs', line = 3 },
+  { path = 'src/widget/errors.rs', line = 4 },
+]
+
+[[scenarios]]
+id = "trait-with-default-body-in-errors-and-constants-fail"
+scenario = "Declaring a trait with a default method body in errors.rs or constants.rs (or a default body in interface.rs) is rejected loudly."
+given.files.'src/widget/errors.rs' = '''
+pub trait HiddenLogic {
+    fn run(&self) -> usize { 7 }
+}
+'''
+given.files.'src/widget/constants.rs' = '''
+pub trait ConstLogic {
+    fn compute() -> usize { 9 }
+}
+'''
+then.findings = [
+  { path = 'src/widget/errors.rs', line = 2 },
+  { path = 'src/widget/constants.rs', line = 2 },
+]
+
+[[scenarios]]
+id = "shadowed-or-local-std-named-trait-impl-fails"
+scenario = "Implementing a local or shadowed trait whose leaf name collides with a standard trait (`my_mod::From` or `super::interface::Error`) is rejected loudly."
+given.files.'src/widget/types.rs' = '''
+pub struct Widget;
+impl my_mod::From for Widget {
+    fn convert(&self) {}
+}
+'''
+given.files.'src/widget/errors.rs' = '''
+use super::interface::Error;
+pub struct Widget;
+impl Error for Widget {
+    fn fail(&self) {}
+}
+'''
+then.findings = [
+  { path = 'src/widget/types.rs', line = 2 },
+  { path = 'src/widget/types.rs', line = 3 },
+  { path = 'src/widget/errors.rs', line = 3 },
+  { path = 'src/widget/errors.rs', line = 4 },
+]

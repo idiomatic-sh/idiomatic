@@ -9,6 +9,8 @@ use suites::direct_match::{
     CompilerReplay, DecisionDagReplay, DirectMatchReplay, EvaluatorReplay, FlowReachabilityReplay,
     MatcherReplay, ScreenerReplay, TokenRootsReplay,
 };
+use suites::flat_tree_validator::FlatTreeValidatorReplay;
+use suites::lexical_scope::LexicalScopeReplay;
 use suites::walk_runner::{WalkPassReplay, WalkRunnerReplay};
 
 /// Assemble fixture providers and sample packs for this external caller.
@@ -24,6 +26,8 @@ fn replay() -> Result<(), ReplayError> {
         .join("fixtures");
     let compare_dir = fixtures.join("compare").join("join");
     let direct_match_dir = fixtures.join("direct_match").join("projection");
+    let flat_tree_validator_dir = fixtures.join("flat_tree_validator").join("small");
+    let lexical_scope_dir = fixtures.join("lexical_scope").join("small");
     let walk_runner_dir = fixtures.join("walk_runner").join("screen_and_walk");
 
     let mut suite = Suite::from_env(io::stdout().lock())?;
@@ -38,11 +42,15 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<MatcherReplay>(Capture::manifest(&direct_match_dir))?;
     suite.run::<EvaluatorReplay>(Capture::manifest(&direct_match_dir))?;
     suite.run::<FlowReachabilityReplay>(Capture::manifest(&direct_match_dir))?;
+    suite.run::<FlatTreeValidatorReplay>(Capture::manifest(&flat_tree_validator_dir))?;
+    suite.run::<LexicalScopeReplay>(Capture::manifest(&lexical_scope_dir))?;
     suite.run::<WalkRunnerReplay>(Capture::manifest(&walk_runner_dir))?;
     suite.run::<WalkPassReplay>(Capture::manifest(&walk_runner_dir))?;
     suite.finish()?;
     suites::compare::verify_surface()?;
     suites::direct_match::verify_surface()?;
+    suites::flat_tree_validator::verify_surface()?;
+    suites::lexical_scope::verify_surface()?;
     suites::walk_runner::verify_surface()?;
     Ok(())
 }

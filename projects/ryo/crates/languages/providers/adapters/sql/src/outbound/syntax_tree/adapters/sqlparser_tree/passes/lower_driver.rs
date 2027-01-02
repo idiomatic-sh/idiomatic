@@ -11,7 +11,9 @@ use super::lower_query_clauses;
 use super::lower_state::{LowerDriver, LowerStep, Lowerer};
 use crate::domain::fields::types::Role;
 use crate::domain::nodes::types::Node;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, NodeOperator};
+use ryo_language::walk::concepts::syntax_tree::schema::{
+    EMPTY_KIND_MASK, KindMask, NodeOperator,
+};
 use ryo_language::{ByteSpan, Offset};
 use sqlparser::ast::Statement;
 
@@ -29,7 +31,7 @@ pub(in super::super) fn lower_script(
         source,
         bom,
         storage,
-        present_nodes: KindMask::EMPTY,
+        present_nodes: EMPTY_KIND_MASK,
         stmt_cursor: bom,
     };
     let script_span = ByteSpan {
@@ -109,7 +111,7 @@ mod tests {
         LowerError, SqlSource, StackCount,
     };
     use ryo_language::Offset;
-    use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+    use ryo_language::walk::concepts::syntax_tree::schema::EMPTY_KIND_MASK;
     use sqlparser::ast::{SetOperator, SetQuantifier};
 
     #[test]
@@ -119,7 +121,7 @@ mod tests {
             source: SqlSource(EMPTY_TEXT),
             bom: Offset::from(0_u32),
             storage: &mut storage,
-            present_nodes: KindMask::EMPTY,
+            present_nodes: EMPTY_KIND_MASK,
             stmt_cursor: Offset::from(0_u32),
         };
 

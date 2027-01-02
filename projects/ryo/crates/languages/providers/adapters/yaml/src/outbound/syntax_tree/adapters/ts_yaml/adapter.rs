@@ -20,6 +20,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxFactOwnedBytes, SyntaxToken,
@@ -34,8 +35,9 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::types::{FlatNode, ParserSource};
+use ryo_parser::tree::types::{FlatNode, ParserSource, SourceSpan};
 use ryo_parser_yaml::{
     BlockScalarInfo, CommentSpan, Field as ParserField, NodeFlagEntry, NodeKind, TokenPresence,
 };
@@ -133,7 +135,7 @@ where
     fn walk_view(&mut self, source: SourceText<'_>) -> Result<(), WalkError> {
         let parsed = self.storage.parser.view();
         let view = <Self as TsYamlViewSelection<I>>::View::from(TsYamlTreeInput {
-            nodes: parsed.tree.as_slice(),
+            nodes: parsed.tree.nodes,
             node_flags: parsed.node_flags,
             node_flag_bits: NodeFlagBits(parsed.node_flag_bits),
             block_scalars: parsed.block_scalars,
@@ -151,6 +153,7 @@ impl<I, C> SyntaxTreeSessionServicePort for TsYamlSessionService<'_, I, C>
 where
     I: Instruments,
     C: TreeConsumerServicePort,
+    Self: TsYamlViewSelection<I>,
 {
     fn open_tree(
         &mut self,
@@ -168,17 +171,38 @@ where
 
         self.storage.parser.reset_storage();
         schemas::reset_storage(self.storage);
+        let validator = self.consumer.flat_tree_validator();
+        let parser_source = ParserSource::from(full_text);
         let parse_res = self
             .adapter
             .instruments
             .measure(TsYamlPoint::Parse.into(), || {
-                self.storage
-                    .parser
-                    .parse(ParserSource::from(full_text))
-                    .map(|parsed| parsed.extra)
+                let parsed = self.storage.parser.parse(parser_source)?;
+                validator
+                    .validate_flat_tree(parsed.tree, parser_source)
+                    .map_err(ParseError::InvalidTree)?;
+                let summary = parsed.extra;
+                validator
+                    .validate_monotonic_spans(
+                        parser_source,
+                        self.storage.parser.comment_spans().iter().map(|comment| {
+                            SourceSpan {
+                                start: comment.start,
+                                end: comment.end,
+                            }
+                        }),
+                    )
+                    .map_err(ParseError::InvalidTree)?;
+                Ok(summary)
             });
-        if let Err(err) = parse_res {
-            match err {
+            let Err(err) = parse_res else {
+                let walk_result = self.walk_view(SourceText(full_text));
+                self.storage.parser.reset_storage();
+                schemas::reset_storage(self.storage);
+                walk_result?;
+                return Ok(SyntaxAcceptance::Accepted);
+            };
+            let result = match err {
                 ParseError::Syntax { start, end, .. } => {
                     self.storage.diagnostics.push(ByteSpan {
                         start: Offset::from(start),
@@ -187,28 +211,18 @@ where
                     for span in &self.storage.diagnostics {
                         self.consumer.syntax_diagnostic(*span);
                     }
-                    self.storage.parser.reset_storage();
-                    schemas::reset_storage(self.storage);
-                    return Err(WalkError::Rejected);
+                    Err(WalkError::Rejected)
                 }
                 ParseError::SourceTooLarge { .. }
                 | ParseError::NodeIndexOverflow { .. }
                 | ParseError::UnbalancedBuilderFrame { .. }
                 | ParseError::UnclosedBuilderFrames { .. }
                 | ParseError::EmptyTree
-                | ParseError::InvalidTree(_) => {
-                    self.storage.parser.reset_storage();
-                    schemas::reset_storage(self.storage);
-                    return Err(WalkError::Library);
-                }
-            }
-        }
-
-        let walk_result = self.walk_view(SourceText(full_text));
-        self.storage.parser.reset_storage();
-        schemas::reset_storage(self.storage);
-        walk_result?;
-        Ok(SyntaxAcceptance::Accepted)
+                | ParseError::InvalidTree(_) => Err(WalkError::Library),
+            };
+            self.storage.parser.reset_storage();
+            schemas::reset_storage(self.storage);
+            result
     }
 }
 
@@ -394,9 +408,9 @@ where
                 continue;
             }
             let Some(&flat) = nodes.get(idx) else { break };
-            let kind = schemas::flat_kind_bits(flat.kind());
-            let leaf = schemas::flat_is_leaf(flat.kind());
-            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
+            let kind = schemas::flat_kind_bits(flat.kind);
+            let leaf = schemas::flat_is_leaf(flat.kind);
+            let end = schemas::u32_to_usize(u32::from(flat.subtree_end))
                 .clamp(idx.saturating_add(1_usize), nodes.len());
             let interest = if struct_depth > 0_usize {
                 self.visitor.structural_interest(kind)
@@ -464,18 +478,18 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
 
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
-        schemas::flat_kind_bits(schemas::require_node(self.nodes, node).kind())
+        schemas::flat_kind_bits(schemas::require_node(self.nodes, node).kind)
     }
 
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
-        schemas::flat_is_leaf(schemas::require_node(self.nodes, node).kind())
+        schemas::flat_is_leaf(schemas::require_node(self.nodes, node).kind)
     }
 
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
         schemas::sibling_position_to_edges(
-            schemas::require_node(self.nodes, node).sibling_position(),
+            schemas::require_node(self.nodes, node).sibling_position,
         )
     }
 
@@ -706,7 +720,7 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn comments(&self) -> &[RawComment] {
@@ -725,20 +739,11 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
     }
 
     #[inline]
-    fn logical_line_end(&self, offset: Offset) -> Offset {
-        offset
-    }
-
+    fn logical_line_end(&self, offset: Offset) -> Offset { offset }
     #[inline]
-    fn scoped_directives(&self, out: &mut ScopedDirectiveList) {
-        out.0.clear();
-    }
-
+    fn scoped_directives(&self, out: &mut ScopedDirectiveList) { out.0.clear(); }
     #[inline]
-    fn semantic_summary(&self) -> FileSemanticSummary {
-        FileSemanticSummary::Unsupported
-    }
-
+    fn semantic_summary(&self) -> FileSemanticSummary { FileSemanticSummary::Unsupported }
     #[inline]
     fn binding_nodes(&self, filter: BindingNodeFilter, out: &mut NodeList<Self::Node>) {
         match filter {
@@ -752,19 +757,16 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
             | BindingNodeFilter::AllBindings => out.0.clear(),
         }
     }
-
     fn flow_region(&self, entry: Self::Node) -> Result<FlowRegion, WalkError> {
         let YamlNode(_) = entry;
         Err(WalkError::Unsupported)
     }
-
     fn semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> NodeLookup<Self::Node> {
         let YamlNode(_) = node;
         match edge {
             SemanticEdge::Declaration | SemanticEdge::Shadowed => NodeLookup::Absent,
         }
     }
-
     fn semantic_edge_with_ancestors(
         &self,
         node: Self::Node,
@@ -774,7 +776,6 @@ impl<I: Instruments> SyntaxTreeServicePort for TsYamlTreeService<'_, I> {
         ancestors.0.clear();
         self.semantic_edge(node, edge)
     }
-
     fn has_semantic_edge(&self, node: Self::Node, edge: SemanticEdge) -> Flag {
         let YamlNode(_) = node;
         match edge {

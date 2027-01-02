@@ -15,7 +15,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    AbsentNodeMask, KindMask, NodeFacts, NodeInterest, OperatorTag, SyntaxTokenList,
+    AbsentNodeMask, EMPTY_KIND_MASK, KindMask, NodeFacts, NodeInterest, OperatorTag,
+    SyntaxTokenList,
     TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::tree_consumer::interface::{
@@ -25,6 +26,8 @@ use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use strum::IntoEnumIterator as _;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 type Input = fn() -> Result<&'static str, WalkError>;
 type Value = &'static str;
@@ -354,6 +357,15 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CollectKindsVisitor<'_> {
 }
 
 impl TreeConsumerServicePort for AbsentMaskCheckConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -512,7 +524,7 @@ fn run_absent_node_mask_soundness() -> Result<Value, Failure> {
     for &(file, src) in ABSENT_MASK_FIXTURES {
         let mut consumer = AbsentMaskCheckConsumer {
             emitted: BTreeSet::new(),
-            absent: KindMask::EMPTY,
+            absent: EMPTY_KIND_MASK,
         };
         let status = adapter_probe_test::open_outbound(
             &adapter,
@@ -574,6 +586,15 @@ impl<'a, T> From<(&'a mut DeferredAncConsumer, &'a T)> for DeferredAncWalk<'a, T
 }
 
 impl TreeConsumerServicePort for DeferredAncConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>

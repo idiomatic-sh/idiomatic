@@ -1,6 +1,6 @@
 //! Deterministic laziness and bounded-storage telemetry probe test for pure-Rust YAML `ts_yaml`.
 
-use super::super::adapter::SyntaxTreeTsYamlAdapter;
+use super::super::factory as ts_yaml_factory;
 use super::super::constants::{COMMENTS_RETAIN_CAP, DIAGNOSTICS_RETAIN_CAP};
 use super::super::types::{SourceText, TokenView, TsYamlStorage, YamlNode};
 use super::{token_bits, tokens};
@@ -9,13 +9,14 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, TokenSelection};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, TokenSelection};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -32,6 +33,8 @@ use ryo_language::{
     ByteSpan, Flag, Instruments, MeasurementCount, NameText, Offset, OutcomeName, PointName,
     SyntaxAcceptance,
 };
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 use ryo_parser::tree::types::{FlatNode, ParserSource};
 use ryo_parser_yaml::{Field, NodeKind, RETAIN_NODE_CAP, Storage};
 use std::sync::Arc;
@@ -103,7 +106,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for YamlAdapterPro
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("stream"));
         vocab
     }
@@ -167,6 +170,15 @@ impl<'a, T> From<(&'a mut CommentQueryConsumer, &'a T)> for CommentQueryWalk<'a,
 }
 
 impl TreeConsumerServicePort for CommentQueryConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -195,7 +207,7 @@ fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
     );
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
     let kit = LazyCountingKit(Arc::clone(&lazy_calls));
-    let adapter = SyntaxTreeTsYamlAdapter::new(kit);
+    let adapter = ts_yaml_factory::new(kit);
     let provider = YamlAdapterProvider(adapter);
     let cap_units = storage_cap_units();
     let probe = YamlStorageProbe {
@@ -262,15 +274,13 @@ fn yaml_adapter_satisfies_probed_laziness_and_bounded_storage() {
 fn token_queries_and_mask_match_without_whole_file_cache() {
     let yaml = "---\n# lead\na: &anc [1, 2]\nb: *anc\nc: \"hi\"\nd: 'lo'\ne: |\n  body\nf: >\n  fold\n? k\n: v\n...\n";
     let mut storage = Storage::empty();
-    {
-        let _parsed = storage
-            .parse(ParserSource::from(yaml))
-            .expect("fixture parses");
-    }
+    let _parsed = storage
+        .parse(ParserSource::from(yaml))
+        .expect("fixture parses");
     let view = storage.view();
     let mask = token_bits::token_kind_mask(view.present_tokens);
     let token_view = TokenView {
-        nodes: view.tree.as_slice(),
+        nodes: view.tree.nodes,
         node_flags: view.node_flags,
         comments: view.comment_spans,
         source: SourceText(yaml),
@@ -314,7 +324,7 @@ fn token_queries_and_mask_match_without_whole_file_cache() {
     );
 
     let comment_bits = syntax_types::kind_bits(Kind::Token(Token::Comment));
-    let mut comment_only_mask = KindMask::EMPTY;
+    let mut comment_only_mask = EMPTY_KIND_MASK;
     comment_only_mask.extend([comment_bits]);
     let mut only_comments = Vec::new();
     tokens::file_tokens(

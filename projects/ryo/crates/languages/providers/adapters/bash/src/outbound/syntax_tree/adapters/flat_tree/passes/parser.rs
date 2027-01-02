@@ -12,7 +12,7 @@ use crate::domain::labels::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::settings::Version;
 use ryo_language::Flag;
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, KindMask};
 
 /// Parse `source` directly into `storage.nodes`, `storage.tokens`, and `storage.comment_spans`.
 pub(in super::super) fn parse_into(
@@ -45,7 +45,7 @@ pub(in super::super) fn parse_into(
             values: Vec::with_capacity(32_usize),
             heredocs: Vec::new(),
             heredoc_floor: SliceIdx(0_usize),
-            token_kinds: KindMask::EMPTY,
+            token_kinds: EMPTY_KIND_MASK,
             non_arith_paren_until: SourcePos(0_usize),
             backtick_depth: ItemCount(0_u32),
             invariant_broken: Flag::Lowered,

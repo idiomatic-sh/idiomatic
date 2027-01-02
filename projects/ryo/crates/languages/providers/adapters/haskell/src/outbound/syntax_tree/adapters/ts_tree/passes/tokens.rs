@@ -182,8 +182,8 @@ pub(in super::super) fn push_node_tokens(
     let flat = schemas::require_node(nodes, node);
     let ws_kind = syntax_types::kind_bits(Kind::Extra(Extra::Whitespace));
 
-    if schemas::flat_is_leaf(flat.kind()) == Flag::Raised {
-        if let LeafToken::Present(tok_kind) = schemas::leaf_token(flat.kind())
+    if schemas::flat_is_leaf(flat.kind) == Flag::Raised {
+        if let LeafToken::Present(tok_kind) = schemas::leaf_token(flat.kind)
             && selection[TokenProbe {
                 kind: tok_kind,
                 significance: TokenSignificance::Significant,
@@ -204,23 +204,23 @@ pub(in super::super) fn push_node_tokens(
         selection,
         out,
     };
-    let mut prev_end = Offset(u32::from(flat.start()));
-    let flat_end = Offset(u32::from(flat.end()));
-    let subtree_end = u32::from(flat.subtree_end());
+    let mut prev_end = Offset(u32::from(flat.start));
+    let flat_end = Offset(u32::from(flat.end));
+    let subtree_end = u32::from(flat.subtree_end);
     let mut idx = node.0.saturating_add(1_u32);
     while idx < subtree_end {
         let Some(&cflat) = nodes.get(schemas::u32_to_usize(idx)) else {
             break;
         };
-        let c_start = Offset(u32::from(cflat.start()));
-        let c_end = Offset(u32::from(cflat.end()));
+        let c_start = Offset(u32::from(cflat.start));
+        let c_end = Offset(u32::from(cflat.end));
         if c_start > prev_end {
             emitter.emit_gap(tokens, comments, prev_end, c_start);
         }
         if c_end > prev_end {
             prev_end = c_end;
         }
-        idx = u32::from(cflat.subtree_end());
+        idx = u32::from(cflat.subtree_end);
     }
     if flat_end > prev_end {
         emitter.emit_gap(tokens, comments, prev_end, flat_end);
@@ -235,7 +235,7 @@ fn operator_child(
 ) -> OperatorLookup {
     let flat = schemas::require_node(nodes, node);
     if matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::Infix | NodeKind::LeftSection | NodeKind::RightSection
     ) {
         if let NodeSlot::Present(op_node) =
@@ -243,16 +243,16 @@ fn operator_child(
         {
             let op_flat = schemas::require_node(nodes, op_node);
             return OperatorLookup::Found {
-                kind: schemas::flat_kind_bits(op_flat.kind()),
+                kind: schemas::flat_kind_bits(op_flat.kind),
                 field: FieldCode::from(Field::Operator),
                 span: schemas::flat_span(op_flat),
             };
         }
         return OperatorLookup::Absent;
     }
-    let start_u32 = u32::from(flat.start());
-    let end_u32 = u32::from(flat.end());
-    if flat.kind() == NodeKind::Negation {
+    let start_u32 = u32::from(flat.start);
+    let end_u32 = u32::from(flat.end);
+    if flat.kind == NodeKind::Negation {
         let end = start_u32.saturating_add(1_u32).min(end_u32);
         return OperatorLookup::Found {
             kind: syntax_types::kind_bits(Kind::Token(Token::Minus)),
@@ -263,7 +263,7 @@ fn operator_child(
             },
         };
     }
-    if flat.kind() == NodeKind::Fixity {
+    if flat.kind == NodeKind::Fixity {
         let text = schemas::flat_text(flat, source).0;
         let (tok, len) = if text.starts_with(KW_INFIXL) {
             (Token::KwInfixl, 6_u32)
@@ -308,8 +308,8 @@ pub(in super::super) fn flat_node_facts(
     flat: FlatNode<NodeKind, ParserField>,
 ) -> NodeFacts {
     NodeFacts {
-        kind: schemas::flat_kind_bits(flat.kind()),
-        field: schemas::flat_field_code(flat.field()),
+        kind: schemas::flat_kind_bits(flat.kind),
+        field: schemas::flat_field_code(flat.field),
         tag: operator_tag(nodes, node, source),
         span: schemas::flat_span(flat),
     }

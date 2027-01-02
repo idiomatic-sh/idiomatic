@@ -111,7 +111,7 @@ pub(in super::super) fn node_fact(
                 return Ok(SyntaxValue::Absent);
             };
             if matches!(
-                flat.kind(),
+                flat.kind,
                 NodeKind::String
                     | NodeKind::Charlist
                     | NodeKind::QuotedAtom
@@ -242,20 +242,20 @@ fn decode_quoted_children(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    let span_len = u32::from(flat.end()).saturating_sub(u32::from(flat.start()));
+    let span_len = u32::from(flat.end).saturating_sub(u32::from(flat.start));
     let mut out = String::with_capacity(schemas::u32_to_usize(span_len));
-    let subtree_end = u32::from(flat.subtree_end());
+    let subtree_end = u32::from(flat.subtree_end);
     let mut child = node.0.saturating_add(1_u32);
     while child < subtree_end {
         let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
             break;
         };
-        if cflat.kind() == NodeKind::Interpolation {
+        if cflat.kind == NodeKind::Interpolation {
             return Err(ExFactMiss::Inapplicable);
         }
-        if cflat.kind() == NodeKind::QuotedContent {
+        if cflat.kind == NodeKind::QuotedContent {
             out.push_str(schemas::flat_text(cflat, source));
-        } else if cflat.kind() == NodeKind::EscapeSequence {
+        } else if cflat.kind == NodeKind::EscapeSequence {
             match decode_escape(ExSlice(schemas::flat_text(cflat, source))) {
                 DecodedEscape::Char(ch) => out.push(ch.0),
                 DecodedEscape::Slice(slice) => out.push_str(slice.0),
@@ -263,7 +263,7 @@ fn decode_quoted_children(
         } else {
             // Non-content child (e.g. sigil name/modifiers).
         }
-        child = u32::from(cflat.subtree_end());
+        child = u32::from(cflat.subtree_end);
     }
     Ok(ExDecodedText(out))
 }
@@ -285,10 +285,10 @@ fn attribute_static_name<'ast>(
     let Some(&oflat) = nodes.get(schemas::u32_to_usize(operand.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if oflat.kind() == NodeKind::Identifier {
+    if oflat.kind == NodeKind::Identifier {
         return Ok(ExSlice(schemas::node_text(nodes, operand, source)));
     }
-    if oflat.kind() == NodeKind::Call {
+    if oflat.kind == NodeKind::Call {
         let NodeSlot::Present(target) =
             schemas::child_by_field(nodes, operand, ParserField::Target)
         else {
@@ -297,7 +297,7 @@ fn attribute_static_name<'ast>(
         let Some(&tflat) = nodes.get(schemas::u32_to_usize(target.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if tflat.kind() == NodeKind::Identifier {
+        if tflat.kind == NodeKind::Identifier {
             return Ok(ExSlice(schemas::node_text(nodes, target, source)));
         }
     }
@@ -315,20 +315,20 @@ pub(in super::super) fn static_name_text<'ast>(
         let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if flat.kind() == NodeKind::Dot {
+        if flat.kind == NodeKind::Dot {
             let NodeSlot::Present(right) = schemas::child_by_field(nodes, node, ParserField::Right)
             else {
                 return Err(ExFactMiss::Inapplicable);
             };
             node = right;
-        } else if flat.kind() == NodeKind::Call {
+        } else if flat.kind == NodeKind::Call {
             let NodeSlot::Present(target) =
                 schemas::child_by_field(nodes, node, ParserField::Target)
             else {
                 return Err(ExFactMiss::Inapplicable);
             };
             node = target;
-        } else if flat.kind() == NodeKind::Pair {
+        } else if flat.kind == NodeKind::Pair {
             let NodeSlot::Present(key) = schemas::child_by_field(nodes, node, ParserField::Key)
             else {
                 return Err(ExFactMiss::Inapplicable);
@@ -341,7 +341,7 @@ pub(in super::super) fn static_name_text<'ast>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    let text = match flat.kind() {
+    let text = match flat.kind {
         NodeKind::Identifier
         | NodeKind::Alias
         | NodeKind::OperatorIdentifier
@@ -422,7 +422,7 @@ pub(in super::super) fn string_raw_slice<'ast>(
         return Err(ExFactMiss::Inapplicable);
     };
     if !matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::String
             | NodeKind::Charlist
             | NodeKind::QuotedAtom
@@ -443,7 +443,7 @@ pub(in super::super) fn numeric_digits_slice<'ast>(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if !matches!(flat.kind(), NodeKind::Integer | NodeKind::Float) {
+    if !matches!(flat.kind, NodeKind::Integer | NodeKind::Float) {
         return Err(ExFactMiss::Inapplicable);
     }
     Ok(ExSlice(schemas::node_text(nodes, node, source)))
@@ -458,7 +458,7 @@ fn string_escaped(
         return Err(ExFactMiss::Inapplicable);
     };
     if !matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::String
             | NodeKind::Charlist
             | NodeKind::QuotedAtom
@@ -468,17 +468,17 @@ fn string_escaped(
         return Err(ExFactMiss::Inapplicable);
     }
     let mut escaped = 0_i64;
-    let subtree_end = u32::from(flat.subtree_end());
+    let subtree_end = u32::from(flat.subtree_end);
     let mut child = node.0.saturating_add(1_u32);
     while child < subtree_end {
         let Some(&cflat) = nodes.get(schemas::u32_to_usize(child)) else {
             break;
         };
-        if cflat.kind() == NodeKind::EscapeSequence {
+        if cflat.kind == NodeKind::EscapeSequence {
             escaped = 1_i64;
             break;
         }
-        child = u32::from(cflat.subtree_end());
+        child = u32::from(cflat.subtree_end);
     }
     Ok(SyntaxValue::Number(escaped.into()))
 }
@@ -544,7 +544,7 @@ fn numeric_order(
 ) -> Result<SyntaxValue, ExFactMiss> {
     let mut sign = NumSign::NonNegative;
     while let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0))
-        && flat.kind() == NodeKind::UnaryOperator
+        && flat.kind == NodeKind::UnaryOperator
     {
         let op = schemas::node_op(operators, node);
         if op == Operator::Minus {
@@ -563,7 +563,7 @@ fn numeric_order(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if flat.kind() == NodeKind::Integer {
+    if flat.kind == NodeKind::Integer {
         let parsed = parse_elixir_int(ExSlice(schemas::flat_text(flat, source)))?;
         let negative = if sign == NumSign::Negative {
             Flag::Raised
@@ -579,7 +579,7 @@ fn numeric_order(
             magnitude: parsed.value.0,
         }));
     }
-    if flat.kind() == NodeKind::Float {
+    if flat.kind == NodeKind::Float {
         let clean: String = schemas::flat_text(flat, source)
             .chars()
             .filter(|ch| *ch != '_')
@@ -607,7 +607,7 @@ fn numeric_fact(
     let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    let kind = flat.kind();
+    let kind = flat.kind;
     if !matches!(kind, NodeKind::Integer | NodeKind::Float) {
         return Err(ExFactMiss::Inapplicable);
     }
@@ -645,13 +645,13 @@ fn single_block_child(
         return Err(ExFactMiss::Inapplicable);
     };
     let first = node.0.saturating_add(1_u32);
-    if first >= u32::from(flat.subtree_end()) {
+    if first >= u32::from(flat.subtree_end) {
         return Err(ExFactMiss::Inapplicable);
     }
     let Some(&cflat) = nodes.get(schemas::u32_to_usize(first)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if cflat.subtree_end() != flat.subtree_end() {
+    if cflat.subtree_end != flat.subtree_end {
         return Err(ExFactMiss::Inapplicable);
     }
     Ok(ExNode(first))
@@ -665,14 +665,14 @@ fn range_endpoint(
     endpoint_field: ParserField,
 ) -> Result<ExNode, ExFactMiss> {
     while let Some(&flat) = nodes.get(schemas::u32_to_usize(cur.0))
-        && flat.kind() == NodeKind::Block
+        && flat.kind == NodeKind::Block
     {
         cur = single_block_child(nodes, cur)?;
     }
     let Some(&flat) = nodes.get(schemas::u32_to_usize(cur.0)) else {
         return Err(ExFactMiss::Inapplicable);
     };
-    if flat.kind() != NodeKind::BinaryOperator {
+    if flat.kind != NodeKind::BinaryOperator {
         return Ok(cur);
     }
     let op = schemas::node_op(operators, cur);
@@ -684,14 +684,14 @@ fn range_endpoint(
             return Err(ExFactMiss::Inapplicable);
         };
         while let Some(&lflat) = nodes.get(schemas::u32_to_usize(left.0))
-            && lflat.kind() == NodeKind::Block
+            && lflat.kind == NodeKind::Block
         {
             left = single_block_child(nodes, left)?;
         }
         let Some(&lflat) = nodes.get(schemas::u32_to_usize(left.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if lflat.kind() == NodeKind::BinaryOperator
+        if lflat.kind == NodeKind::BinaryOperator
             && schemas::node_op(operators, left) == Operator::Range
         {
             left
@@ -719,9 +719,9 @@ fn signed_integer(
         let Some(&flat) = nodes.get(schemas::u32_to_usize(node.0)) else {
             return Err(ExFactMiss::Inapplicable);
         };
-        if flat.kind() == NodeKind::Block {
+        if flat.kind == NodeKind::Block {
             node = single_block_child(nodes, node)?;
-        } else if flat.kind() == NodeKind::UnaryOperator {
+        } else if flat.kind == NodeKind::UnaryOperator {
             let op = schemas::node_op(operators, node);
             if op == Operator::Minus {
                 neg = if neg == Flag::Raised {
@@ -740,7 +740,7 @@ fn signed_integer(
                 return Err(ExFactMiss::Inapplicable);
             };
             node = operand;
-        } else if flat.kind() == NodeKind::Integer {
+        } else if flat.kind == NodeKind::Integer {
             break;
         } else {
             return Err(ExFactMiss::Inapplicable);

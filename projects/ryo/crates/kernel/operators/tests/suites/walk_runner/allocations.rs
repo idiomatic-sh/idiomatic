@@ -35,8 +35,10 @@ fn measure_walk_runner() {
         matcher::factory::new(Off),
         decision_dag::factory::new(Off),
         eval,
-        Off,
-    );
+        ryo_operators::lexical_scope::factory::new(Off),
+
+        ryo_operators::flat_tree_validator::factory::new(Off),
+        Off,);
     let mut scratch = runner.new_scratch();
 
     // Warm internal screening bitsets once.

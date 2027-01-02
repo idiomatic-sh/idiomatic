@@ -1,8 +1,5 @@
-//! Grouping element positions by kind and expanding language kind vocabularies (`kinds!`).
+//! Closed const-matching helper types and compile-time `kinds!` vocabulary numbering macro.
 
-pub mod factory;
-pub mod interface;
-mod service;
-#[cfg(test)]
-mod service_test;
 pub mod types;
+#[cfg(test)]
+mod types_test;

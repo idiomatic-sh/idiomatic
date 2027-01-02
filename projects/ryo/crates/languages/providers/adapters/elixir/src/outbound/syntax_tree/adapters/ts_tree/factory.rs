@@ -2,30 +2,26 @@
 
 use super::adapter::{ExTreeReader, ExTreeSession, ExTreeSessionService, SyntaxTreeTsTreeAdapter};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
-use ryo_language::{ByteSpan, Instruments};
+use ryo_language::Instruments;
+use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 
 /// Construct a pure-Rust zero-shadow-tree Elixir fact adapter.
-pub(crate) fn new<I, F, S>(instruments: I, make_scope: F) -> impl SyntaxTreeOutboundPort + Clone
+pub(crate) fn new<I>(instruments: I) -> impl SyntaxTreeOutboundPort + Clone
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
-    SyntaxTreeTsTreeAdapter::new(instruments, make_scope)
+    SyntaxTreeTsTreeAdapter::new(instruments)
 }
 
-impl<I, F, S, C> ExTreeSession<I, F, S> for ExTreeSessionService<'_, I, F, S, C>
+impl<I, C> ExTreeSession<I, C::Scopes> for ExTreeSessionService<'_, I, C>
 where
     I: Instruments,
-    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    C: TreeConsumerServicePort,
 {
     type Tree<'ast, 'a>
-        = ExTreeReader<'ast, 'a, I, F, S>
+        = ExTreeReader<'ast, 'a, I, C::Scopes>
     where
         'ast: 'a,
         I: 'a,
-        F: 'a,
-        S: 'a;
+        C::Scopes: 'a;
 }

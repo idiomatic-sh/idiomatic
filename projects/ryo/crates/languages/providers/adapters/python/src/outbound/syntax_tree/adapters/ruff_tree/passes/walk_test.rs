@@ -37,6 +37,8 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 use std::thread::Builder;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 fn run_walk<'ast, V: PreorderVisitorServicePort<PyNode<'ast>>>(
     root: PyNode<'ast>,
@@ -434,6 +436,15 @@ impl<'a, T> From<(&'a mut QualCollector, &'a T)> for QualWalk<'a, T> {
 }
 
 impl TreeConsumerServicePort for QualCollector {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>

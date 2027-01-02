@@ -285,7 +285,7 @@ pub(super) fn unwrap_value_node(
     };
     let mut flat = first;
     while matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::BlockValue | NodeKind::FlowValue | NodeKind::PlainScalar
     ) {
         let ChildHit::Found {
@@ -316,7 +316,7 @@ pub(super) fn decode_scalar<'a>(
         return Err(FactMiss::Invariant);
     };
     let mut flat = first;
-    while matches!(flat.kind(), NodeKind::BlockValue | NodeKind::FlowValue) {
+    while matches!(flat.kind, NodeKind::BlockValue | NodeKind::FlowValue) {
         let ChildHit::Found {
             node: child_node, ..
         } = schemas::first_value_child(nodes, node)
@@ -330,7 +330,7 @@ pub(super) fn decode_scalar<'a>(
         flat = child_flat;
     }
     if matches!(
-        flat.kind(),
+        flat.kind,
         NodeKind::BooleanScalar
             | NodeKind::NullScalar
             | NodeKind::IntegerScalar
@@ -340,7 +340,7 @@ pub(super) fn decode_scalar<'a>(
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         return Ok(ScalarText::Borrowed(trim_ascii_yaml_ws_str(raw)));
     }
-    if matches!(flat.kind(), NodeKind::PlainScalar | NodeKind::StringScalar) {
+    if matches!(flat.kind, NodeKind::PlainScalar | NodeKind::StringScalar) {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         let trimmed = trim_ascii_yaml_ws_str(raw);
@@ -350,7 +350,7 @@ pub(super) fn decode_scalar<'a>(
             Ok(ScalarText::Borrowed(trimmed))
         };
     }
-    if flat.kind() == NodeKind::DoubleQuoteScalar {
+    if flat.kind == NodeKind::DoubleQuoteScalar {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         let body = raw
@@ -364,7 +364,7 @@ pub(super) fn decode_scalar<'a>(
             Ok(ScalarText::Borrowed(YamlSlice(body)))
         };
     }
-    if flat.kind() == NodeKind::SingleQuoteScalar {
+    if flat.kind == NodeKind::SingleQuoteScalar {
         let raw = schemas::flat_text(flat, source)
             .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
         let body = raw
@@ -378,7 +378,7 @@ pub(super) fn decode_scalar<'a>(
             Ok(ScalarText::Borrowed(YamlSlice(body)))
         };
     }
-    if flat.kind() == NodeKind::BlockScalar {
+    if flat.kind == NodeKind::BlockScalar {
         return decode_block_scalar(node, flat, source, block_scalars).map(ScalarText::Owned);
     }
     Err(FactMiss::Inapplicable)
@@ -534,7 +534,7 @@ pub(super) fn decode_block_scalar_into(
         return Err(FactMiss::Invariant);
     };
     let start = schemas::u32_to_usize(u32::from(info.content_start));
-    let end = schemas::u32_to_usize(u32::from(flat.end()));
+    let end = schemas::u32_to_usize(u32::from(flat.end));
     let Some(rest) = source.0.get(start..end) else {
         return Err(FactMiss::Invariant);
     };

@@ -18,7 +18,7 @@ use crate::syntax::{LexFlag, NodeKind};
 use crate::tokens::{Mask, Token};
 use crate::ty;
 use ryo_parser::tree::errors::{InvariantError, ParseError};
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NodeIndex, SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::{
     BufferCapacity, BuilderCapacity, FlatTree, LeafClass, ParsedTree, ParserSource, SiblingLink,
     SourceSpan,
@@ -165,7 +165,7 @@ impl Storage {
                         let leaf_idx = self.builder.push_leaf(
                             kind,
                             node.field(),
-                            SourceSpan::range(node.start(), node.end()),
+                            SourceSpan { start: node.start(), end: node.end() },
                         )?;
                         debug_assert!(
                             u32::from(leaf_idx) < u32::MAX,
@@ -203,11 +203,10 @@ impl Storage {
         Ok(tokens_mask)
     }
 
-    /// Parse `source` into `self`, validate the resulting flat tree and comments, and lend it to caller.
+    /// Parse one Haskell source file into this reusable storage and return its flat preorder tree.
     ///
     /// # Errors
-    /// Returns [`ParseError`] when `source` violates Haskell syntax, overflows 32-bit bounds, or
-    /// fails structural validation.
+    /// Returns [`ParseError`] if lexing, parsing, flattening, or structural validation fails.
     pub fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
@@ -237,7 +236,7 @@ impl Storage {
                 state.draft,
                 NodeKind::Haskell,
                 Field::None,
-                SourceOffset::ZERO,
+                SOURCE_OFFSET_ZERO,
                 src_len,
             )?;
             state.push_decl(HsDeclFrame::ModuleRoot { root });
@@ -282,17 +281,7 @@ impl Storage {
             }
         }
 
-        if let Err(inv) = source.validate_monotonic_spans(
-            self.scratch
-                .comment_spans
-                .iter()
-                .map(|comment| SourceSpan::range(comment.start, comment.end)),
-        ) {
-            self.reset_storage();
-            return Err(ParseError::InvalidTree(inv));
-        }
-
-        if let Err(err) = self.builder.validate_finished(source) {
+        if let Err(err) = self.builder.validate_finished() {
             self.reset_storage();
             return Err(err);
         }

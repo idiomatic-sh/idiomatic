@@ -4,30 +4,40 @@ use crate::{
     Field, LexFlag, Lookup, MAX_RETAINED_CAPACITY, NodeKind, Operator, ParseSummary, Storage,
     Token, WhitespacePresence, leaf_token_for_node,
 };
-use instrumentation::Off;
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort;
+use ryo_parser::flat_tree_validator::interface_test::ReferenceFlatTreeValidator;
 use ryo_parser::parser::interface::{ParserServicePort, ParserSessionServicePort};
+use ryo_parser::parser::interface_test;
+use ryo_parser::parser::types::SessionContext;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NodeIndex, SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::{
-    BufferCapacity, FlatNode, LeafClass, NodeCount, ParsedTree, ParserSource,
+    BufferCapacity, FlatNode, LeafClass, NodeCount, ParsedTree, ParserSource, SourceSpan,
 };
-use ryo_parser::verification::interface::VerificationServicePort as _;
 use ryo_parser::verification::schema::{
     DEEP_NESTING_DEPTH, SHALLOW_NESTING_DEPTH, STACK_PROBE_BYTES,
 };
 use ryo_parser::verification::types::ParserContractSamples;
 use ryo_parser::walk::concepts::visitor::interface::VisitorServicePort;
-use ryo_parser::walk::interface::WalkServicePort as _;
 use ryo_parser::walk::types::{Control, Interest};
+use ryo_parser::walk::types_test as walk_types_test;
 use std::thread::Builder as ThreadBuilder;
 
 struct ElixirTestParser;
 
-struct ElixirTestSession<'a>(&'a mut Storage);
+struct ElixirTestSession<'a, V> {
+    storage: &'a mut Storage,
+    validator: &'a V,
+}
 
-impl<'a> From<(&'a ElixirTestParser, &'a mut Storage)> for ElixirTestSession<'a> {
-    fn from((_parser, storage): (&'a ElixirTestParser, &'a mut Storage)) -> Self {
-        Self(storage)
+impl<'a, V> From<(&'a ElixirTestParser, SessionContext<'a, Storage, V>)>
+    for ElixirTestSession<'a, V>
+{
+    fn from((_parser, context): (&'a ElixirTestParser, SessionContext<'a, Storage, V>)) -> Self {
+        Self {
+            storage: context.storage,
+            validator: context.validator,
+        }
     }
 }
 
@@ -36,28 +46,71 @@ impl ParserServicePort for ElixirTestParser {
     type Field = Field;
     type Storage = Storage;
     type Extra = ParseSummary;
-    type Session<'a> = ElixirTestSession<'a>;
+    type Session<'a, V: FlatTreeValidatorServicePort + 'a> = ElixirTestSession<'a, V>;
 
     fn storage(&self) -> Self::Storage {
         Storage::empty()
     }
 }
 
-impl ParserSessionServicePort<NodeKind, Field, ParseSummary> for ElixirTestSession<'_> {
+impl<V: FlatTreeValidatorServicePort> ParserSessionServicePort<NodeKind, Field, ParseSummary>
+    for ElixirTestSession<'_, V>
+{
     fn parse<'a>(
         &'a mut self,
         source: ParserSource<'a>,
     ) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
-        self.0.parse(source)
+        let parsed = self.storage.parse(source)?;
+        if let Err(inv) = self.validator.validate_flat_tree(parsed.tree, source) {
+            self.storage.reset_storage();
+            return Err(ParseError::InvalidTree(inv));
+        }
+        let extra = parsed.extra;
+        if let Err(inv) = self.validator.validate_monotonic_spans(
+            source,
+            self.storage.comment_spans().iter().map(|comment| SourceSpan {
+                start: comment.start,
+                end: comment.end,
+            }),
+        ) {
+            self.storage.reset_storage();
+            return Err(ParseError::InvalidTree(inv));
+        }
+        let tree = self.storage.tree()?;
+        Ok(ParsedTree { tree, extra })
     }
 
     fn retained_capacity(&self) -> BufferCapacity {
-        self.0.retained_capacity()
+        self.storage.retained_capacity()
     }
 
     fn reset_storage(&mut self) {
-        self.0.reset_storage();
+        self.storage.reset_storage();
     }
+}
+
+fn parse_validated<'a>(
+    storage: &'a mut Storage,
+    source: ParserSource<'a>,
+) -> Result<ParsedTree<'a, NodeKind, Field, ParseSummary>, ParseError> {
+    let parsed = storage.parse(source)?;
+    if let Err(inv) = ReferenceFlatTreeValidator.validate_flat_tree(parsed.tree, source) {
+        storage.reset_storage();
+        return Err(ParseError::InvalidTree(inv));
+    }
+    let extra = parsed.extra;
+    if let Err(inv) = ReferenceFlatTreeValidator.validate_monotonic_spans(
+        source,
+        storage.comment_spans().iter().map(|comment| SourceSpan {
+            start: comment.start,
+            end: comment.end,
+        }),
+    ) {
+        storage.reset_storage();
+        return Err(ParseError::InvalidTree(inv));
+    }
+    let tree = storage.tree()?;
+    Ok(ParsedTree { tree, extra })
 }
 
 fn nested_lists(depth: usize) -> String {
@@ -217,11 +270,12 @@ fn elixir_passes_contract_invariants_across_all_nesting_shapes() {
             small_valid_sample: ParserSource::from("defmodule A do end\n"),
             max_retained_capacity: max_cap,
         };
-        let service = ryo_parser::factory::new(Off, ElixirTestParser);
         let outcome = std::thread::scope(|scope| {
             ThreadBuilder::new()
                 .stack_size(STACK_PROBE_BYTES)
-                .spawn_scoped(scope, || service.check_parser_invariants(&samples))
+                .spawn_scoped(scope, || {
+                    interface_test::check_parser_invariants(&ElixirTestParser, &samples)
+                })
                 .expect("spawn 128 KiB stack probe")
                 .join()
                 .expect("128 KiB stack probe must not panic")
@@ -245,18 +299,17 @@ fn bom_whitespace_comments_and_operators_preserve_exact_spans() {
 
     let src = "\u{feff}# header\nx = 1 + 2\n";
     {
-        let parsed = storage
-            .parse(ParserSource::from(src))
+        let parsed = parse_validated(&mut storage, ParserSource::from(src))
             .expect("BOM-prefixed Elixir file parses");
         assert_eq!(parsed.extra.bom_len, SourceOffset::from(3_u32));
         assert_eq!(parsed.extra.whitespace, WhitespacePresence::Present);
         assert_eq!(parsed.extra.tokens.contains(Token::Comment), LexFlag::Yes);
         assert_eq!(parsed.extra.tokens.contains(Token::OpPlus), LexFlag::Yes);
-        let root = parsed.tree.root().expect("root node");
-        assert_eq!(root.kind(), NodeKind::Source);
-        assert_eq!(root.start(), SourceOffset::ZERO);
+        let root = parsed.tree.nodes[0];
+        assert_eq!(root.kind, NodeKind::Source);
+        assert_eq!(root.start, SOURCE_OFFSET_ZERO);
         assert_eq!(
-            u32::from(root.end()),
+            u32::from(root.end),
             u32::try_from(src.len()).expect("len fits u32")
         );
     }
@@ -309,15 +362,15 @@ impl VisitorServicePort<NodeKind, Field> for CountingVisitor {
         node: FlatNode<NodeKind, Field>,
     ) -> Result<(), Self::Error> {
         assert!(
-            node.kind().leaf_class() == LeafClass::Leaf
-                || node.kind() == NodeKind::Source
-                || node.kind() == NodeKind::List
-                || node.kind() == NodeKind::Tuple
-                || node.kind() == NodeKind::Map
-                || node.kind() == NodeKind::DoBlock
-                || node.kind() == NodeKind::Arguments,
+            node.kind.leaf_class() == LeafClass::Leaf
+                || node.kind == NodeKind::Source
+                || node.kind == NodeKind::List
+                || node.kind == NodeKind::Tuple
+                || node.kind == NodeKind::Map
+                || node.kind == NodeKind::DoBlock
+                || node.kind == NodeKind::Arguments,
             "unexpected empty branch leaf: {:?}",
-            node.kind()
+            node.kind
         );
         self.leaves += 1_usize;
         Ok(())
@@ -332,21 +385,21 @@ impl VisitorServicePort<NodeKind, Field> for CountingVisitor {
 fn flat_preorder_walk_traverses_parsed_elixir_with_balanced_leaves() {
     let mut storage = Storage::empty();
     let source = ParserSource::from("defmodule M do\n  def f(x), do: [x, %{a: 1}, {}]\nend\n");
-    let parsed = storage.parse(source).expect("valid elixir");
+    let parsed = parse_validated(&mut storage, source).expect("valid elixir");
     let mut visitor = CountingVisitor {
         entered: 0_usize,
         left: 0_usize,
         leaves: 0_usize,
     };
     assert_eq!(
-        ryo_parser::walk::factory::new(Off, &mut visitor).walk(parsed.tree),
+        walk_types_test::walk_flat_tree(parsed.tree, &mut visitor),
         Ok(())
     );
     assert_eq!(visitor.entered, visitor.left, "balanced enter/leave calls");
     assert_eq!(
         visitor.entered + visitor.leaves,
-        usize::from(parsed.tree.node_count()),
+        parsed.tree.nodes.len(),
         "every node visited once"
     );
-    assert!(parsed.tree.node_count() > NodeCount::from(10_usize));
+    assert!(NodeCount::from(parsed.tree.nodes.len()) > NodeCount::from(10_usize));
 }

@@ -1,14 +1,11 @@
 # idiomatic-sh-ryo-language
 
-Direct-tree language provider contract, grammar vocabulary helpers, and value-decoding utilities for Ryo.
+Pure language provider interface defining `SyntaxTreeProviderServicePort`, `SyntaxTreeServicePort`, `LexicalScopeServicePort`, and shared syntax vocabulary types for Ryo.
 
 ## Usage example
 
 ```rust
-use instrumentation::Off;
-use ryo_language::author::concepts::decoded;
-use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
-use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::{
     BindingRootSupport, BindingTargetSource, DirectiveSupport, EscapeIntroducers,
@@ -29,9 +26,5 @@ let capabilities = ProviderCapabilities {
 };
 assert_eq!(capabilities.static_name_raw_bytes, RawNameNormalization::Normalized);
 assert_eq!(<&[u8]>::from(ByteSlice::from(b"let x = 1;".as_slice())), b"let x = 1;");
-
-let decoder = decoded::factory::new(Off);
-let mut buffer = FloatBuffer::empty();
-let text = decoder.binary64_text(FloatBits::from(1.5_f64.to_bits()), &mut buffer);
-assert_eq!(<&str>::from(text), "1.5");
+assert_eq!(u64::from(FloatBits::from(1.5_f64.to_bits())), 1.5_f64.to_bits());
 ```

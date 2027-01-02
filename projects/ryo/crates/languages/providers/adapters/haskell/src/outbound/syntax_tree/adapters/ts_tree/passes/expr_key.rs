@@ -58,21 +58,21 @@ impl CanonicalWriter<'_, '_> {
                         self.out.0.push(')');
                         continue;
                     };
-                    let field_name = schemas::field_kebab_name(cflat.field());
+                    let field_name = schemas::field_kebab_name(cflat.field);
                     self.out.0.push(',');
                     if !field_name.0.is_empty() {
                         self.out.0.push_str(field_name.0);
                         self.out.0.push('=');
                     }
                     self.stack.push(CanonicalStep::ScanChildren {
-                        idx: HsNode(u32::from(cflat.subtree_end())),
+                        idx: HsNode(u32::from(cflat.subtree_end)),
                         end,
                     });
                     self.stack.push(CanonicalStep::Node(idx));
                 }
                 CanonicalStep::Node(node) => {
                     let flat = schemas::require_node(self.nodes, node);
-                    if flat.kind() == NodeKind::Parens {
+                    if flat.kind == NodeKind::Parens {
                         let inner =
                             match schemas::child_by_field(self.nodes, node, Field::Expression) {
                                 NodeSlot::Present(child) => NodeSlot::Present(child),
@@ -85,8 +85,8 @@ impl CanonicalWriter<'_, '_> {
                             continue;
                         }
                     }
-                    let kind_name = schemas::node_kebab_name(flat.kind());
-                    if schemas::flat_is_leaf(flat.kind()) == Flag::Raised {
+                    let kind_name = schemas::node_kebab_name(flat.kind);
+                    if schemas::flat_is_leaf(flat.kind) == Flag::Raised {
                         let text = schemas::flat_text(flat, self.source);
                         self.append_fmt(format_args!(
                             "L({}:{}:{})",
@@ -100,7 +100,7 @@ impl CanonicalWriter<'_, '_> {
                     self.out.0.push_str(kind_name.0);
                     self.stack.push(CanonicalStep::ScanChildren {
                         idx: HsNode(node.0.saturating_add(1_u32)),
-                        end: HsNode(u32::from(flat.subtree_end())),
+                        end: HsNode(u32::from(flat.subtree_end)),
                     });
                 }
             }

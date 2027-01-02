@@ -17,7 +17,7 @@ use crate::direct_match::concepts::vm_trie::schema::{
 use ryo_language::Flag;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxFactBytesView};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, SyntaxFactBytesView};
 
 /// Report whether evaluating `key` requires materialized `NodeFacts` (`tree.node(cur)`).
 #[inline]
@@ -333,7 +333,7 @@ where
         if base < end {
             let mut cur_gen = self.dedup_gen;
             let mut cur_non_cap_gen = self.non_cap_dedup_gen;
-            let mut seen_kinds = KindMask::EMPTY;
+            let mut seen_kinds = EMPTY_KIND_MASK;
             for idx in (base..end).rev() {
                 let Some(&child) = self.field_buf.0.get(idx) else {
                     continue;

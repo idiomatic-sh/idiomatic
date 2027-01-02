@@ -1,8 +1,7 @@
 //! Construct the zero-shadow-tree Elixir language provider.
 
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
+use ryo_language::Instruments;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
-use ryo_language::{ByteSpan, Instruments};
 
 /// Construct a reusable Elixir `SyntaxTreeProviderServicePort`.
 #[must_use = "constructs the Elixir syntax-tree provider"]
@@ -12,9 +11,6 @@ where
 {
     let labels = crate::domain::labels::factory::new(instruments.clone());
     let syntax = crate::domain::syntax::factory::new(instruments.clone(), labels);
-    let tree = crate::outbound::syntax_tree::adapters::ts_tree::factory::new(
-        instruments,
-        |kit: I, root_span: ByteSpan| lexical_scope_factory::new(kit, root_span),
-    );
+    let tree = crate::outbound::syntax_tree::adapters::ts_tree::factory::new(instruments);
     crate::inbound::use_cases::walk::factory::new(syntax, tree)
 }

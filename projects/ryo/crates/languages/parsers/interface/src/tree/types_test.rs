@@ -1,83 +1,322 @@
-//! Unit tests for checked indices, offsets, 16-byte `FlatNode` layout, `FlatTree`, and `FlatTreeBuilder`.
+//! Flat-tree structural/span invariant validators (`feature = "testing"`) and unit proofs.
 
-use super::errors::{InvariantError, ParseError, SiblingPosition};
-use super::factory;
-use super::interface::TreeServicePort as _;
-use super::schema::{DEFAULT_WALK_STACK_CAPACITY, NO_NODE, NodeIndex, SourceOffset};
+use super::errors::{InvariantError, SiblingPosition};
+#[cfg(test)]
+use super::errors::ParseError;
+#[cfg(test)]
+use super::schema::{NO_NODE, NODE_INDEX_ROOT, SOURCE_OFFSET_ZERO};
+use super::schema::{DEFAULT_WALK_STACK_CAPACITY, NodeIndex, SourceOffset};
+#[cfg(test)]
 use super::types::{
-    BufferCapacity, BuilderCapacity, ByteOffset, FlatNode, FlatNodeParts, FlatTree,
-    FlatTreeBuilder, LeafClass, NodeCount, ParserSource, SiblingLink, SiblingPresence, SourceSpan,
+    BufferCapacity, BuilderCapacity, ByteOffset, FlatNode, FlatNodeParts, LeafClass, SiblingLink,
 };
-use instrumentation::Off;
+use super::types::{FlatTree, NodeCount, ParserSource, SourceSpan};
 
+/// Preceding direct sibling summary tracked inside an active ancestor frame during validation.
+#[derive(Clone, Copy)]
+enum PreviousSibling {
+    /// No direct child has been observed under this ancestor yet.
+    None,
+    /// Last direct child observed under this ancestor.
+    Seen {
+        /// Preorder index of the previous direct child.
+        index: NodeIndex,
+        /// Exclusive end offset of the previous direct child.
+        end: SourceOffset,
+    },
+}
+
+/// Active ancestor frame maintained during iterative flat-tree invariant validation.
+#[derive(Clone, Copy)]
+struct ValidationFrame {
+    /// Preorder index of the ancestor node.
+    index: NodeIndex,
+    /// Exclusive preorder `subtree_end` index of the ancestor.
+    subtree_end: NodeIndex,
+    /// Exclusive preorder `subtree_end` count widened for O(1) comparison.
+    subtree_end_count: NodeCount,
+    /// Source span of the ancestor.
+    span: SourceSpan,
+    /// Most recent direct child observed under this ancestor.
+    prev_child: PreviousSibling,
+}
+
+impl ValidationFrame {
+    /// Validate a direct child against this enclosing parent frame.
+    fn check_child(
+        &self,
+        child_index: NodeIndex,
+        child_end: NodeIndex,
+        child_span: SourceSpan,
+        child_position: SiblingPosition,
+    ) -> Result<PreviousSibling, InvariantError> {
+        if child_end > self.subtree_end {
+            return Err(InvariantError::ChildEscapesParentSubtree {
+                parent: u32::from(self.index),
+                child: u32::from(child_index),
+                parent_end: u32::from(self.subtree_end),
+                child_end: u32::from(child_end),
+            });
+        }
+        if child_span.start < self.span.start || child_span.end > self.span.end {
+            return Err(InvariantError::ChildEscapesParentSpan {
+                parent: u32::from(self.index),
+                child: u32::from(child_index),
+                parent_start: u32::from(self.span.start),
+                parent_end: u32::from(self.span.end),
+                child_start: u32::from(child_span.start),
+                child_end: u32::from(child_span.end),
+            });
+        }
+        if let PreviousSibling::Seen { index, end } = self.prev_child
+            && end > child_span.start
+        {
+            return Err(InvariantError::NonMonotonicSiblingSpan {
+                previous: u32::from(index),
+                next: u32::from(child_index),
+                previous_end: u32::from(end),
+                next_start: u32::from(child_span.start),
+            });
+        }
+        let is_first = matches!(self.prev_child, PreviousSibling::None);
+        let is_last = child_end == self.subtree_end;
+        let expected = match (is_first, is_last) {
+            (true, true) => SiblingPosition::Only,
+            (true, false) => SiblingPosition::First,
+            (false, true) => SiblingPosition::Last,
+            (false, false) => SiblingPosition::Middle,
+        };
+        if child_position != expected {
+            return Err(InvariantError::InvalidSiblingPosition {
+                index: u32::from(child_index),
+                expected,
+                actual: child_position,
+            });
+        }
+        Ok(PreviousSibling::Seen {
+            index: child_index,
+            end: child_span.end,
+        })
+    }
+}
+
+/// Preceding span start tracked during monotonic auxiliary-span verification.
+#[derive(Clone, Copy)]
+enum PreviousSpanStart {
+    /// No auxiliary span has been inspected yet.
+    None,
+    /// Start offset of the immediately preceding span.
+    Seen(SourceOffset),
+}
+
+/// Validate `span` against UTF-8 source bounds.
+fn validate_span(
+    source: ParserSource<'_>,
+    index: NodeIndex,
+    span: SourceSpan,
+    source_len: SourceOffset,
+) -> Result<(), InvariantError> {
+    let idx_raw = u32::from(index);
+    let source_text = source.as_ref();
+    if span.start > span.end {
+        return Err(InvariantError::InvertedSpan {
+            index: idx_raw,
+            start: u32::from(span.start),
+            end: u32::from(span.end),
+        });
+    }
+    if span.end > source_len {
+        return Err(InvariantError::SpanOutOfSourceBounds {
+            index: idx_raw,
+            end: u32::from(span.end),
+            source_len: u32::from(source_len),
+        });
+    }
+    let Ok(start_offset) = usize::try_from(u32::from(span.start)) else {
+        return Err(InvariantError::NonUtf8Boundary {
+            index: idx_raw,
+            offset: u32::from(span.start),
+        });
+    };
+    let Ok(end_offset) = usize::try_from(u32::from(span.end)) else {
+        return Err(InvariantError::NonUtf8Boundary {
+            index: idx_raw,
+            offset: u32::from(span.end),
+        });
+    };
+    if !source_text.is_char_boundary(start_offset) {
+        return Err(InvariantError::NonUtf8Boundary {
+            index: idx_raw,
+            offset: u32::from(span.start),
+        });
+    }
+    if !source_text.is_char_boundary(end_offset) {
+        return Err(InvariantError::NonUtf8Boundary {
+            index: idx_raw,
+            offset: u32::from(span.end),
+        });
+    }
+    Ok(())
+}
+
+/// Validate every structural, UTF-8 boundary, containment, monotonicity, and sibling-link
+/// invariant of `tree` against `source` in strictly iterative O(N) time and O(1) call stack.
+///
+/// # Errors
+/// Returns the first [`InvariantError`] violated by `tree`.
+pub fn validate_flat_tree<K, F>(
+    tree: FlatTree<'_, K, F>,
+    source: ParserSource<'_>,
+) -> Result<(), InvariantError>
+where
+    K: Copy,
+    F: Copy,
+{
+    let nodes = tree.nodes;
+    let Some(&root) = nodes.first() else {
+        return Err(InvariantError::EmptyTree);
+    };
+    let Ok(total_index) = NodeIndex::try_from(nodes.len()) else {
+        return Err(InvariantError::NodeCountOverflow { count: nodes.len() });
+    };
+    let source_text = source.as_ref();
+    let Ok(source_len) = SourceOffset::try_from(source_text.len()) else {
+        return Err(InvariantError::SourceLengthOverflow {
+            byte_len: source_text.len(),
+        });
+    };
+    if root.subtree_end != total_index {
+        return Err(InvariantError::RootSubtreeMismatch {
+            expected_end: u32::from(total_index),
+            actual_end: u32::from(root.subtree_end),
+        });
+    }
+    if root.sibling_position != SiblingPosition::Only {
+        return Err(InvariantError::RootHasSiblings {
+            position: root.sibling_position,
+        });
+    }
+
+    let mut frames: Vec<ValidationFrame> = Vec::with_capacity(DEFAULT_WALK_STACK_CAPACITY);
+    let mut raw_idx = 0_usize;
+    while raw_idx < nodes.len() || !frames.is_empty() {
+        if let Some(&top) = frames.last()
+            && usize::from(top.subtree_end_count) <= raw_idx
+        {
+            if frames.pop().is_none() {
+                break;
+            }
+            continue;
+        }
+        let Some(&node) = nodes.get(raw_idx) else {
+            break;
+        };
+        let Ok(index) = NodeIndex::try_from(raw_idx) else {
+            return Err(InvariantError::NodeCountOverflow { count: nodes.len() });
+        };
+        let span = SourceSpan {
+            start: node.start,
+            end: node.end,
+        };
+        validate_span(source, index, span, source_len)?;
+
+        let subtree_end = node.subtree_end;
+        let Ok(subtree_end_usize) = usize::try_from(u32::from(subtree_end)) else {
+            return Err(InvariantError::InvalidSubtreeEnd {
+                index: u32::from(index),
+                subtree_end: u32::from(subtree_end),
+                node_count: nodes.len(),
+            });
+        };
+        let subtree_end_count = NodeCount::from(subtree_end_usize);
+        let Some(min_end) = raw_idx.checked_add(1_usize) else {
+            return Err(InvariantError::NodeCountOverflow { count: nodes.len() });
+        };
+        if subtree_end_usize < min_end || subtree_end_usize > nodes.len() {
+            return Err(InvariantError::InvalidSubtreeEnd {
+                index: u32::from(index),
+                subtree_end: u32::from(subtree_end),
+                node_count: nodes.len(),
+            });
+        }
+        if let Some(mut parent) = frames.pop() {
+            let next_prev = parent.check_child(index, subtree_end, span, node.sibling_position)?;
+            parent.prev_child = next_prev;
+            frames.push(parent);
+        }
+        if subtree_end_usize > min_end {
+            frames.push(ValidationFrame {
+                index,
+                subtree_end,
+                subtree_end_count,
+                span,
+                prev_child: PreviousSibling::None,
+            });
+        }
+        raw_idx = min_end;
+    }
+    Ok(())
+}
+
+/// Validate that every span in `spans` is monotonic by start offset, non-inverted, within
+/// source bounds, and aligned on UTF-8 character boundaries.
+///
+/// # Errors
+/// Returns the first [`InvariantError`] violated by `spans`.
+pub fn validate_monotonic_spans(
+    source: ParserSource<'_>,
+    spans: impl IntoIterator<Item = SourceSpan>,
+) -> Result<(), InvariantError> {
+    let source_text = source.as_ref();
+    let Ok(source_len) = SourceOffset::try_from(source_text.len()) else {
+        return Err(InvariantError::SourceLengthOverflow {
+            byte_len: source_text.len(),
+        });
+    };
+    let mut prev_start = PreviousSpanStart::None;
+    for (idx, span) in spans.into_iter().enumerate() {
+        let Ok(node_index) = NodeIndex::try_from(idx) else {
+            return Err(InvariantError::NodeCountOverflow {
+                count: idx.saturating_add(1_usize),
+            });
+        };
+        let raw_idx = u32::from(node_index);
+        if let PreviousSpanStart::Seen(prev) = prev_start
+            && span.start < prev
+        {
+            return Err(InvariantError::NonMonotonicSiblingSpan {
+                previous: raw_idx.saturating_sub(1_u32),
+                next: raw_idx,
+                previous_end: u32::from(prev),
+                next_start: u32::from(span.start),
+            });
+        }
+        validate_span(source, node_index, span, source_len)?;
+        prev_start = PreviousSpanStart::Seen(span.start);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum SampleKind {
     Root,
-    List,
     Atom,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum SampleField {
     None,
-    Item,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
 enum WideKind {
     Doc,
-}
-
-fn build_sample_list()
--> Result<(FlatTreeBuilder<SampleKind, SampleField>, [NodeIndex; 4]), ParseError> {
-    let svc = factory::new(Off);
-    let mut builder = svc.builder_with_capacity(BuilderCapacity {
-        nodes: BufferCapacity::from(16_usize),
-        frames: BufferCapacity::from(4_usize),
-    });
-    let root_handle = svc.open_node(
-        &mut builder,
-        SampleKind::Root,
-        SampleField::None,
-        SourceOffset::ZERO,
-    )?;
-    assert_eq!(
-        root_handle.index(),
-        NodeIndex::ROOT,
-        "root handle starts at index 0"
-    );
-    let list_handle = svc.open_node(
-        &mut builder,
-        SampleKind::List,
-        SampleField::None,
-        SourceOffset::ZERO,
-    )?;
-    let first_atom = svc.push_leaf(
-        &mut builder,
-        SampleKind::Atom,
-        SampleField::Item,
-        SourceSpan::range(SourceOffset::from(1_u32), SourceOffset::from(2_u32)),
-    )?;
-    let second_atom = svc.push_leaf(
-        &mut builder,
-        SampleKind::Atom,
-        SampleField::Item,
-        SourceSpan::range(SourceOffset::from(3_u32), SourceOffset::from(4_u32)),
-    )?;
-    let third_atom = svc.push_leaf(
-        &mut builder,
-        SampleKind::Atom,
-        SampleField::Item,
-        SourceSpan::range(SourceOffset::from(5_u32), SourceOffset::from(6_u32)),
-    )?;
-    let end = SourceOffset::from(7_u32);
-    let list_idx = svc.close_node(&mut builder, list_handle, end)?;
-    let root_idx = svc.close_node(&mut builder, root_handle, end)?;
-    assert_eq!(root_idx, NodeIndex::ROOT, "closing root returns ROOT");
-    Ok((builder, [list_idx, first_atom, second_atom, third_atom]))
 }
 
 #[test]
@@ -85,11 +324,15 @@ fn flat_node_size_succeeds_at_sixteen_bytes() {
     let wide = FlatNode::from(FlatNodeParts {
         kind: WideKind::Doc,
         field: SampleField::None,
-        span: SourceSpan::empty_at(SourceOffset::ZERO),
-        subtree_end: NodeIndex::ROOT,
+        span: SourceSpan {
+            start: SOURCE_OFFSET_ZERO,
+            end: SOURCE_OFFSET_ZERO,
+        },
+        subtree_end: NODE_INDEX_ROOT,
         sibling_position: SiblingPosition::Only,
     });
-    assert_eq!(wide.kind(), WideKind::Doc, "wide node retains kind");
+    assert_eq!(wide.kind, WideKind::Doc);
+    assert_eq!(wide.field, SampleField::None);
     assert_eq!(
         size_of::<FlatNode<SampleKind, SampleField>>(),
         16_usize,
@@ -103,422 +346,99 @@ fn flat_node_size_succeeds_at_sixteen_bytes() {
 }
 
 #[test]
-fn checked_index_and_offset_conversions_succeed() {
-    assert_eq!(
-        NodeIndex::try_from(0_u32),
-        Ok(NodeIndex::ROOT),
-        "index 0 maps to ROOT"
-    );
-    assert_eq!(
-        NodeIndex::try_from(NO_NODE),
-        Err(ParseError::NodeIndexOverflow {
-            index: usize::try_from(NO_NODE).unwrap_or(usize::MAX),
-        }),
-        "NO_NODE sentinel must be rejected"
-    );
-    assert_eq!(
-        NodeIndex::try_from(usize::MAX),
-        Err(ParseError::NodeIndexOverflow { index: usize::MAX }),
-        "usize::MAX must overflow NodeIndex"
-    );
-    let last_valid = match NodeIndex::try_from(NO_NODE - 1_u32) {
-        Ok(idx) => idx,
-        Err(err) => {
-            assert_eq!(err, ParseError::EmptyTree, "NO_NODE - 1 must be valid");
-            return;
-        }
-    };
-    assert!(
-        matches!(
-            last_valid.checked_next(),
-            Err(ParseError::NodeIndexOverflow { .. })
-        ),
-        "checked_next past NO_NODE - 1 must overflow"
-    );
-
+fn checked_conversions_and_validators_round_trip() {
     let offset = SourceOffset::from(42_u32);
-    assert_eq!(u32::from(offset), 42_u32, "SourceOffset round-trips u32");
-    assert_eq!(
-        offset.to_byte_offset(),
-        Ok(ByteOffset::from(42_usize)),
-        "SourceOffset converts to ByteOffset"
-    );
-    if usize::BITS > 32_u32 {
-        assert!(
-            matches!(
-                SourceOffset::try_from(usize::MAX),
-                Err(ParseError::SourceTooLarge { .. })
-            ),
-            "usize::MAX exceeds 32-bit SourceOffset on 64-bit targets"
-        );
-    }
+    assert_eq!(u32::from(offset), 42_u32);
+    assert_eq!(usize::from(ByteOffset::from(42_usize)), 42_usize);
 
-    assert_eq!(
-        u32::from(SiblingLink::None),
-        NO_NODE,
-        "SiblingLink::None encodes as NO_NODE"
-    );
-    assert_eq!(
-        SiblingLink::from(NO_NODE),
-        SiblingLink::None,
-        "NO_NODE decodes to SiblingLink::None"
-    );
-    let link = SiblingLink::from(NodeIndex::ROOT);
+    assert_eq!(u32::from(SiblingLink::None), NO_NODE);
+    assert_eq!(SiblingLink::from(NO_NODE), SiblingLink::None);
+    let link = SiblingLink::from(NODE_INDEX_ROOT);
     assert_eq!(
         SiblingLink::from(u32::from(link)),
-        SiblingLink::Node(NodeIndex::ROOT),
-        "valid SiblingLink round-trips through u32"
+        SiblingLink::Node(NODE_INDEX_ROOT)
     );
-}
 
-#[test]
-fn builder_sibling_linking_succeeds() {
-    let svc = factory::new(Off);
-    let Ok((mut builder, [list_idx, first_atom, second_atom, third_atom])) = build_sample_list()
-    else {
-        assert_eq!(0_u32, 1_u32, "sample list must build");
-        return;
+    let nodes = [
+        FlatNode::from(FlatNodeParts {
+            kind: SampleKind::Root,
+            field: SampleField::None,
+            span: SourceSpan {
+                start: SOURCE_OFFSET_ZERO,
+                end: SourceOffset::from(1_u32),
+            },
+            subtree_end: NodeIndex::try_from(2_u32).expect("idx"),
+            sibling_position: SiblingPosition::Only,
+        }),
+        FlatNode::from(FlatNodeParts {
+            kind: SampleKind::Atom,
+            field: SampleField::None,
+            span: SourceSpan {
+                start: SOURCE_OFFSET_ZERO,
+                end: SourceOffset::from(1_u32),
+            },
+            subtree_end: NodeIndex::try_from(2_u32).expect("idx"),
+            sibling_position: SiblingPosition::Only,
+        }),
+    ];
+    let tree = FlatTree::from(nodes.as_slice());
+    assert_eq!(validate_flat_tree(tree, ParserSource::from("a")), Ok(()));
+    assert_eq!(usize::from(NodeCount::from(2_usize)), 2_usize);
+    assert_eq!(usize::from(BufferCapacity::from(8_usize)), 8_usize);
+    let caps = BuilderCapacity {
+        nodes: BufferCapacity::from(8_usize),
+        frames: BufferCapacity::from(4_usize),
     };
-    let Ok(tree) = builder.finish() else {
-        assert_eq!(0_u32, 1_u32, "finish must succeed");
-        return;
-    };
+    assert_eq!(caps.nodes, BufferCapacity::from(8_usize));
+    assert_eq!(caps.frames, BufferCapacity::from(4_usize));
+    assert_eq!(<&str>::from(ParserSource::from("a")), "a");
+    assert_ne!(LeafClass::Branch, LeafClass::Leaf);
     assert_eq!(
-        tree.node_count(),
-        NodeCount::from(5_usize),
-        "tree has 5 nodes"
+        ParseError::from(InvariantError::EmptyTree),
+        ParseError::InvalidTree(InvariantError::EmptyTree)
     );
+
+    let empty: [FlatNode<SampleKind, SampleField>; 0] = [];
     assert_eq!(
-        builder.nodes().len(),
-        5_usize,
-        "builder.nodes matches tree length"
+        validate_flat_tree(FlatTree::from(empty.as_slice()), ParserSource::from("")),
+        Err(InvariantError::EmptyTree)
     );
-    assert_eq!(
-        tree.first_child(NodeIndex::ROOT),
-        Ok(SiblingLink::Node(list_idx)),
-        "root first child is list"
-    );
-    assert_eq!(
-        tree.next_sibling(NodeIndex::ROOT),
-        Ok(SiblingLink::None),
-        "root has no next sibling"
-    );
-    assert_eq!(
-        tree.first_child(list_idx),
-        Ok(SiblingLink::Node(first_atom)),
-        "list first child is first atom"
-    );
-    assert_eq!(
-        tree.next_sibling(first_atom),
-        Ok(SiblingLink::Node(second_atom)),
-        "first atom links to second atom in O(1)"
-    );
-    assert_eq!(
-        tree.next_sibling(second_atom),
-        Ok(SiblingLink::Node(third_atom)),
-        "second atom links to third atom in O(1)"
-    );
-    assert_eq!(
-        tree.next_sibling(third_atom),
-        Ok(SiblingLink::None),
-        "third atom has no following sibling"
-    );
-    svc.reset_builder(
-        &mut builder,
-        BuilderCapacity {
-            nodes: BufferCapacity::from(4_usize),
-            frames: BufferCapacity::from(2_usize),
+    let bad_root = [FlatNode::from(FlatNodeParts {
+        kind: SampleKind::Root,
+        field: SampleField::None,
+        span: SourceSpan {
+            start: SOURCE_OFFSET_ZERO,
+            end: SourceOffset::from(1_u32),
         },
-    );
-    assert!(
-        builder.retained_capacity() <= BufferCapacity::from(8_usize),
-        "reset must clear and shrink combined node + frame builder capacity"
+        subtree_end: NodeIndex::try_from(2_u32).expect("idx"),
+        sibling_position: SiblingPosition::Only,
+    })];
+    assert_eq!(
+        validate_flat_tree(FlatTree::from(bad_root.as_slice()), ParserSource::from("a")),
+        Err(InvariantError::RootSubtreeMismatch {
+            expected_end: 1_u32,
+            actual_end: 2_u32,
+        })
     );
     assert_eq!(
-        usize::from(builder.retained_capacity()),
-        usize::from(builder.retained_node_capacity())
-            + usize::from(builder.retained_frame_capacity()),
-        "retained_capacity equals sum of node and frame buffer capacities"
-    );
-}
-
-#[test]
-fn builder_retained_capacity_and_deep_frame_shrink_succeed() {
-    let svc = factory::new(Off);
-    let frame_heavy: FlatTreeBuilder<SampleKind, SampleField> =
-        svc.builder_with_capacity(BuilderCapacity {
-            nodes: BufferCapacity::from(0_usize),
-            frames: BufferCapacity::from(64_usize),
-        });
-    assert!(
-        frame_heavy.retained_frame_capacity() >= BufferCapacity::from(64_usize),
-        "frame-only builder retains frame capacity"
-    );
-    assert!(
-        frame_heavy.retained_capacity() >= BufferCapacity::from(64_usize),
-        "retained_capacity includes open-frame Vec capacity even when nodes capacity is 0"
-    );
-
-    let mut deep: FlatTreeBuilder<SampleKind, SampleField> =
-        svc.builder_with_capacity(BuilderCapacity {
-            nodes: BufferCapacity::from(256_usize),
-            frames: BufferCapacity::from(256_usize),
-        });
-    let mut handles = Vec::with_capacity(200_usize);
-    for _ in 0_usize..200_usize {
-        let Ok(handle) = svc.open_node(
-            &mut deep,
-            SampleKind::List,
-            SampleField::None,
-            SourceOffset::ZERO,
-        ) else {
-            assert_eq!(0_u32, 1_u32, "deep open_node must succeed");
-            return;
-        };
-        handles.push(handle);
-    }
-    assert!(
-        deep.retained_frame_capacity() >= BufferCapacity::from(200_usize),
-        "deep nesting grows transient open-frame buffer"
-    );
-    while let Some(handle) = handles.pop() {
-        assert_eq!(
-            svc.close_node(&mut deep, handle, SourceOffset::ZERO),
-            Ok(handle.index()),
-            "deep close_node must return closed handle index"
-        );
-    }
-    assert!(
-        deep.retained_frame_capacity() <= BufferCapacity::from(DEFAULT_WALK_STACK_CAPACITY),
-        "closing root automatically shrinks transient open-frame scratch to DEFAULT_WALK_STACK_CAPACITY"
-    );
-    let Ok(validated_deep) = svc.finish_builder(&mut deep, ParserSource::from("")) else {
-        assert_eq!(0_u32, 1_u32, "finish_builder must succeed");
-        return;
-    };
-    assert_eq!(
-        validated_deep.node_count(),
-        NodeCount::from(200_usize),
-        "finish_builder returns validated 200-node tree"
-    );
-}
-
-#[test]
-fn tree_checked_lookups_and_text_slicing_succeed() {
-    let source = ParserSource::from("(a b c)");
-    let Ok((builder, [_list_idx, _first, second_atom, _third])) = build_sample_list() else {
-        assert_eq!(0_u32, 1_u32, "sample list must build");
-        return;
-    };
-    let Ok(tree) = builder.finish() else {
-        assert_eq!(0_u32, 1_u32, "finish must succeed");
-        return;
-    };
-    let Ok(root) = tree.root() else {
-        assert_eq!(0_u32, 1_u32, "root must exist");
-        return;
-    };
-    assert_eq!(root.kind(), SampleKind::Root, "root kind matches");
-    assert_eq!(root.field(), SampleField::None, "root field matches");
-    assert_eq!(
-        root.leaf_class(NodeIndex::ROOT),
-        LeafClass::Branch,
-        "root is a branch"
-    );
-    let Ok(second_node) = tree.get_node(second_atom) else {
-        assert_eq!(0_u32, 1_u32, "second atom must exist");
-        return;
-    };
-    assert_eq!(
-        second_node.sibling_position(),
-        SiblingPosition::Middle,
-        "second atom is Middle"
-    );
-    assert_eq!(
-        second_node.sibling_position().has_prev(),
-        SiblingPresence::Present,
-        "Middle has previous sibling"
-    );
-    assert_eq!(
-        second_node.sibling_position().has_next(),
-        SiblingPresence::Present,
-        "Middle has next sibling"
-    );
-    assert_eq!(
-        second_node.leaf_class(second_atom),
-        LeafClass::Leaf,
-        "atom is a leaf"
-    );
-    assert_eq!(
-        tree.slice_text(second_atom, source),
-        Ok(ParserSource::from("b")),
-        "slice_text returns exact UTF-8 slice"
-    );
-    assert_eq!(
-        <&str>::from(source),
-        "(a b c)",
-        "ParserSource round-trips &str"
-    );
-
-    let Ok(out_of_bounds) = NodeIndex::try_from(99_u32) else {
-        assert_eq!(99_u32, 0_u32, "99 must convert to NodeIndex");
-        return;
-    };
-    assert_eq!(
-        tree.get_node(out_of_bounds),
-        Err(InvariantError::NodeOutOfBounds {
-            index: 99_u32,
-            len: 5_usize,
-        }),
-        "checked get_node must fail loudly on out-of-bounds index"
-    );
-
-    let Ok(validated) = tree.validate(source) else {
-        assert_eq!(0_u32, 1_u32, "valid tree must construct ValidatedFlatTree");
-        return;
-    };
-    assert_eq!(
-        validated.node_count(),
-        NodeCount::from(5_usize),
-        "ValidatedFlatTree preserves node_count"
-    );
-    assert_eq!(
-        validated.slice_text(second_atom, source),
-        Ok(ParserSource::from("b")),
-        "ValidatedFlatTree delegates slice_text"
-    );
-    let empty_nodes: [FlatNode<SampleKind, SampleField>; 0] = [];
-    assert_eq!(
-        FlatTree::from(empty_nodes.as_slice()).validate(source),
-        Err(InvariantError::EmptyTree),
-        "ValidatedFlatTree rejects empty slices"
-    );
-}
-
-#[test]
-fn builder_refuses_unbalanced_unclosed_and_empty_trees() {
-    let svc = factory::new(Off);
-    let mut builder: FlatTreeBuilder<SampleKind, SampleField> = svc.empty_builder();
-    assert_eq!(
-        builder.finish(),
-        Err(ParseError::EmptyTree),
-        "empty builder cannot finish"
-    );
-    let empty_tree: FlatTree<'_, SampleKind, SampleField> = FlatTree::from(&[][..]);
-    assert_eq!(
-        empty_tree.root(),
-        Err(InvariantError::EmptyTree),
-        "empty FlatTree root must return EmptyTree"
-    );
-
-    let Ok(root_h) = svc.open_node(
-        &mut builder,
-        SampleKind::Root,
-        SampleField::None,
-        SourceOffset::ZERO,
-    ) else {
-        assert_eq!(0_u32, 1_u32, "open root must succeed");
-        return;
-    };
-    let Ok(child_h) = svc.open_node(
-        &mut builder,
-        SampleKind::List,
-        SampleField::None,
-        SourceOffset::ZERO,
-    ) else {
-        assert_eq!(0_u32, 1_u32, "open child must succeed");
-        return;
-    };
-    assert_eq!(
-        svc.close_node(&mut builder, root_h, SourceOffset::ZERO),
-        Err(ParseError::UnbalancedBuilderFrame {
-            expected: u32::from(child_h.index()),
-            actual: u32::from(root_h.index()),
-        }),
-        "closing outer frame before inner frame must fail"
-    );
-    assert_eq!(
-        builder.finish(),
-        Err(ParseError::UnclosedBuilderFrames { remaining: 2_usize }),
-        "finishing with open frames must fail"
-    );
-
-    let parse_err = ParseError::from(InvariantError::EmptyTree);
-    assert!(
-        matches!(
-            parse_err,
-            ParseError::InvalidTree(InvariantError::EmptyTree)
+        validate_monotonic_spans(
+            ParserSource::from("abcd"),
+            [
+                SourceSpan {
+                    start: SourceOffset::from(2_u32),
+                    end: SourceOffset::from(3_u32),
+                },
+                SourceSpan {
+                    start: SourceOffset::from(1_u32),
+                    end: SourceOffset::from(2_u32),
+                },
+            ],
         ),
-        "InvariantError converts cleanly into ParseError::InvalidTree"
-    );
-    assert_ne!(
-        parse_err.to_string(),
-        "",
-        "ParseError Display produces non-empty message"
-    );
-}
-
-#[test]
-fn builder_single_pass_update_and_extension_helpers_succeed() {
-    let svc = factory::new(Off);
-    let source = ParserSource::from("(a)  ");
-    let mut builder = svc.empty_builder();
-    svc.reserve_nodes(&mut builder, BufferCapacity::from(4_usize));
-    svc.reserve_nodes_exact(&mut builder, BufferCapacity::from(8_usize));
-    assert_eq!(builder.next_index(), Ok(NodeIndex::ROOT));
-    assert_eq!(builder.node_count(), NodeCount::from(0_usize));
-
-    let root = svc
-        .open_node(
-            &mut builder,
-            SampleKind::List,
-            SampleField::None,
-            SourceOffset::from(1_u32),
-        )
-        .expect("open root");
-    svc.set_open_kind(&mut builder, root, SampleKind::Root)
-        .expect("retag root");
-    svc.update_open_span(
-        &mut builder,
-        root,
-        SourceSpan::range(SourceOffset::ZERO, SourceOffset::from(3_u32)),
-    )
-    .expect("update open span");
-    let leaf = svc
-        .push_leaf(
-            &mut builder,
-            SampleKind::Atom,
-            SampleField::Item,
-            SourceSpan::range(SourceOffset::from(1_u32), SourceOffset::from(2_u32)),
-        )
-        .expect("push leaf");
-    assert_eq!(
-        builder.node_span(leaf),
-        Ok(SourceSpan::range(
-            SourceOffset::from(1_u32),
-            SourceOffset::from(2_u32),
-        ))
-    );
-    assert_eq!(
-        builder.get_node(leaf).expect("leaf").kind(),
-        SampleKind::Atom
-    );
-    assert_eq!(
-        svc.close_node_with_span(
-            &mut builder,
-            root,
-            SourceSpan::range(SourceOffset::ZERO, SourceOffset::from(3_u32)),
-        ),
-        Ok(NodeIndex::ROOT)
-    );
-    svc.extend_node_end(&mut builder, NodeIndex::ROOT, SourceOffset::from(5_u32))
-        .expect("extend end to EOF whitespace");
-    assert_eq!(builder.as_tree().node_count(), NodeCount::from(2_usize));
-    let validated = svc
-        .finish_builder(&mut builder, source)
-        .expect("validated tree after EOF extension");
-    assert_eq!(
-        validated.root().expect("root").span(),
-        SourceSpan::range(SourceOffset::ZERO, SourceOffset::from(5_u32))
+        Err(InvariantError::NonMonotonicSiblingSpan {
+            previous: 0_u32,
+            next: 1_u32,
+            previous_end: 2_u32,
+            next_start: 1_u32,
+        })
     );
 }

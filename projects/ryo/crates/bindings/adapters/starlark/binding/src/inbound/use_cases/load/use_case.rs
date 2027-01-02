@@ -8,7 +8,7 @@ use instrumentation::{Instruments, PointName};
 use ryo_bindings::binding::errors::BindingError;
 use ryo_bindings::binding::interface::BindingServicePort;
 use ryo_bindings::binding::types::{LoadedRules, Request};
-use ryo_bindings::validation::interface::ValidationServicePort;
+use crate::domain::validation::interface::ValidationServicePort;
 
 /// Static collaborator environment for [`LoadUseCaseImpl`].
 pub(super) trait LoadEnv: Send + Sync {

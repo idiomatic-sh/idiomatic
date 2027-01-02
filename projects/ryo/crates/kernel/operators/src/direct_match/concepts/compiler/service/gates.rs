@@ -21,7 +21,7 @@ use crate::direct_match::concepts::vm_ir::schema::{
 use crate::direct_match::concepts::vm_trie::schema::TrieSpanBound;
 use crate::direct_match::schema::CompiledCondition;
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
+use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, EMPTY_KIND_MASK};
 use ryo_language::{Count, Flag, GrammarClosure, KindBits, Offset};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, Comparison, LineSpatialFilter, MatchElement, MatchProperty, MatchValue, Navigation,
@@ -410,7 +410,7 @@ fn compute_skip_mask(index: &GrammarReachIndex, target_kinds: &[KindBits]) -> Ki
         def[14] & !reach[14],
         def[15] & !reach[15],
     ];
-    let mut mask = KindMask::EMPTY;
+    let mut mask = EMPTY_KIND_MASK;
     for raw in 0_u16..1024_u16 {
         if let Some(&word) = skip.get(usize::from(raw >> 6_u16))
             && (word & (1_u64 << (raw & 63_u16))) != 0
@@ -509,7 +509,7 @@ pub(super) fn build_descent(
             && !edge.target.kinds.is_empty()
         {
             let mask = compute_skip_mask(&index, &edge.target.kinds);
-            edge.skip_descend_mask = if mask == KindMask::EMPTY {
+            edge.skip_descend_mask = if mask == EMPTY_KIND_MASK {
                 SkipDescendMask::Empty
             } else {
                 SkipDescendMask::Mask(Box::new(mask))

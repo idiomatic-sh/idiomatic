@@ -1,0 +1,28 @@
+description = "A pure interface role file scaffolded with its stated responsibility."
+why = "Interface crates place only pure contract roles (`types.rs`, `schema.rs`, `errors.rs`, `constants.rs`) and their colocated tests."
+content = '''
+//! {{ purpose }}
+{% if scaffold | default(false) %}
+compile_error!("TM: complete this interface role. {{ purpose }}");
+{% endif %}
+'''
+
+[params]
+purpose = { type = "string", description = "The responsibility of this role within the interface concept." }
+
+[given]
+file = "src/table/schema.rs"
+params = { purpose = "Table schema shapes." }
+
+[[scenarios]]
+id = "schema"
+scenario = "The role carries the concept's own documentation and definitions."
+given.files.'src/table/schema.rs' = '''
+//! Ordered table columns.
+pub struct Schema(pub Vec<String>);
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required placement reports the missing file."
+then.findings = [{ rule = "#count", path = "." }]

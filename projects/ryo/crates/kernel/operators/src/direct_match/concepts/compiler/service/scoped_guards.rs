@@ -33,7 +33,7 @@ use crate::direct_match::concepts::vm_ops::schema::VmProgram;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{CompiledClause, RuleOrdinal, ScopedAncestorGuard};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SEMANTIC_SUMMARY_EMPTY};
+use ryo_language::walk::concepts::syntax_tree::schema::{EMPTY_KIND_MASK, KindMask, SEMANTIC_SUMMARY_EMPTY};
 use ryo_language::{Count, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, LineSpatialFilter, MatchElement, MatchExtent, Navigation, Seal,
@@ -106,9 +106,9 @@ fn build_guard_clause(vm: VmProgram) -> CompiledClause {
         needs_ancestors: Flag::Lowered,
         exclude_in_root: Flag::Lowered,
         required_semantic: SEMANTIC_SUMMARY_EMPTY,
-        req_node_mask: KindMask::EMPTY,
+        req_node_mask: EMPTY_KIND_MASK,
         req_node_mask_any: Flag::Lowered,
-        req_token_mask: KindMask::EMPTY,
+        req_token_mask: EMPTY_KIND_MASK,
         req_token_mask_any: Flag::Lowered,
         required_node_kinds: Box::new([]),
         required_token_kinds: Box::new([]),
@@ -137,9 +137,9 @@ fn find_direct_parent_edge(edges: &[CompiledEdge]) -> DirectParentEdge<'_> {
 fn extract_parent_prefilters(shape: &CompiledShape) -> ParentPrefilters {
     match find_direct_parent_edge(&shape.edges) {
         DirectParentEdge::Absent => ParentPrefilters {
-            parent_mask: KindMask::EMPTY,
+            parent_mask: EMPTY_KIND_MASK,
             has_parent_mask: Flag::Lowered,
-            grandparent_mask: KindMask::EMPTY,
+            grandparent_mask: EMPTY_KIND_MASK,
             has_grandparent_mask: Flag::Lowered,
         },
         DirectParentEdge::Found(parent_edge) => {
@@ -150,7 +150,7 @@ fn extract_parent_prefilters(shape: &CompiledShape) -> ParentPrefilters {
                         grand_edge.target.kinds.iter().copied().collect(),
                         Flag::Raised,
                     ),
-                    DirectParentEdge::Absent => (KindMask::EMPTY, Flag::Lowered),
+                    DirectParentEdge::Absent => (EMPTY_KIND_MASK, Flag::Lowered),
                 };
             ParentPrefilters {
                 parent_mask,
@@ -217,7 +217,7 @@ fn scan_closed_ancestor_candidates(root: &CompiledShape) -> Vec<Flag> {
     stack.push(GuardScanStep::Shape {
         shape: root,
         depth: Count(0),
-        chain_mask: KindMask::EMPTY,
+        chain_mask: EMPTY_KIND_MASK,
     });
     while let Some(step) = stack.pop() {
         match step {
@@ -495,7 +495,7 @@ pub(super) fn hoist_closed_ancestor_guards(
     stack.push(HoistFrame {
         shape: &mut root,
         depth: Count(0),
-        chain_mask: KindMask::EMPTY,
+        chain_mask: EMPTY_KIND_MASK,
     });
     while let Some(frame) = stack.pop() {
         let old_edges = mem::replace(&mut frame.shape.edges, Box::new([]));

@@ -11,7 +11,7 @@ use crate::types::{
     YamlScanTokenKind, YamlTokenOrigin,
 };
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::{NodeIndex, SourceOffset};
+use ryo_parser::tree::schema::{NODE_INDEX_ROOT, NodeIndex, SourceOffset};
 use ryo_parser::tree::types::SourceSpan;
 
 /// Grammar position of a node determining whether indentless sequences (`- ...` at key indent) are permitted.
@@ -172,7 +172,7 @@ pub(crate) fn start_pair(
         if origin == YamlKeyOrigin::Explicit {
             parser
                 .builder
-                .update_open_span(pair_handle, SourceSpan::range(key_tok.start, key_tok.end))?;
+                .update_open_span(pair_handle, SourceSpan { start: key_tok.start, end: key_tok.end })?;
             return continue_pair_value(parser, pair_handle, YamlKeySpanState::Present);
         }
         return continue_pair_value(parser, pair_handle, YamlKeySpanState::Absent);
@@ -198,7 +198,7 @@ pub(crate) fn continue_pair_value(
         let new_end = cur_span.end.max(val_tok.end);
         parser
             .builder
-            .update_open_span(pair_handle, SourceSpan::range(new_start, new_end))?;
+            .update_open_span(pair_handle, SourceSpan { start: new_start, end: new_end })?;
         let after_val = parser.peek()?;
         if parser_eof::token_starts_mapping_entry(after_val.kind) == YamlMatch::Matched {
             let val_node_idx = parser.builder.next_index()?;
@@ -310,9 +310,9 @@ pub(crate) fn parse_node_props(
             let tag_idx = parser.builder.push_leaf(
                 NodeKind::Tag,
                 Field::None,
-                SourceSpan::range(tok.start, tok.end),
+                SourceSpan { start: tok.start, end: tok.end },
             )?;
-            debug_assert!(tag_idx > NodeIndex::ROOT, "tag leaf must follow root");
+            debug_assert!(tag_idx > NODE_INDEX_ROOT, "tag leaf must follow root");
         } else {
             break;
         }
@@ -450,7 +450,7 @@ pub(crate) fn emit_anchor(
     let name_idx = parser.builder.push_leaf(
         NodeKind::AnchorName,
         Field::None,
-        SourceSpan::range(name_start, tok.end),
+        SourceSpan { start: name_start, end: tok.end },
     )?;
     debug_assert!(
         name_idx > anc_handle.index(),
@@ -476,7 +476,7 @@ pub(crate) fn emit_alias(
     let name_idx = parser.builder.push_leaf(
         NodeKind::AliasName,
         Field::None,
-        SourceSpan::range(name_start, tok.end),
+        SourceSpan { start: name_start, end: tok.end },
     )?;
     debug_assert!(
         name_idx > alias_handle.index(),
@@ -505,7 +505,7 @@ pub(crate) fn step_close_value(
     let new_end = prop_end.max(content_span.end);
     let closed = parser
         .builder
-        .close_node_with_span(wrap_handle, SourceSpan::range(new_start, new_end))?;
+        .close_node_with_span(wrap_handle, SourceSpan { start: new_start, end: new_end })?;
     debug_assert_eq!(closed, wrap_handle.index(), "closed wrapper must match");
     Ok(())
 }
@@ -541,7 +541,7 @@ pub(crate) fn step_pair_after_key(
     };
     parser.builder.update_open_span(
         pair_handle,
-        SourceSpan::range(pair_start, pair_span.end.max(key_span.end)),
+        SourceSpan { start: pair_start, end: pair_span.end.max(key_span.end) },
     )?;
     continue_pair_value(parser, pair_handle, YamlKeySpanState::Present)
 }

@@ -11,21 +11,22 @@ use super::passes::walk_open::{self, ChildAction, ParsedRoot, ValidatedOpen};
 use super::passes::{bindings, comments, directives, traversal};
 use super::schemas;
 use super::types::{
-    BindingNodeFacts, FrameLeave, GreenView, NodePosition, PreparedView, QualifiedSpanKey,
+    BindingNodeFacts, FrameLeave, GreenView, NodePosition, QualifiedSpanKey,
     QualifiedText, RaBindings, RaFieldFilter, RaNode, RaTreeInput, RaTreeStorage, StructuralDepth,
 };
+use crate::domain::connection::interface::ConnectionServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::labels::types::Field;
 use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::cell::OnceCell;
-use core::marker::PhantomData;
 use ra_ap_syntax::SyntaxKind;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::interface::ConnectionServicePort;
-use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
+use ryo_language::walk::concepts::lexical_scope::interface::{
+    LexicalScopeServicePort, ScopeSessionServicePort as _,
+};
 use ryo_language::walk::concepts::lexical_scope::schema::{DeclOutcome, SymbolResolution};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
@@ -35,7 +36,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag,
     ScopedDirectiveList, SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList,
-    TokenKindMasks, TokenSelection, TokenSignificance,
+    TokenKindMasks, TokenSelection, TokenSignificance, UNSUPPORTED_TOKEN_KIND_MASKS,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
@@ -49,69 +50,50 @@ use ryo_language::{
 use ryo_language::{MultiValuedFields, ProviderCapabilities};
 
 /// Internal view-binding contract mapping `SyntaxTreeRaTreeReader` to its borrowed tree view.
-trait SyntaxTreeViewServicePort<'a> {
+pub(super) trait SyntaxTreeViewServicePort<'a, I, F, B>
+where
+    B: LexicalScopeServicePort,
+{
     /// Borrowed native syntax-tree view implementing `SyntaxTreeServicePort`.
-    type View<'ast>: SyntaxTreeServicePort
+    type View<'ast>: SyntaxTreeServicePort + From<RaTreeInput<'ast, I, F, B>>
     where
-        'a: 'ast;
-
-    /// Bind one parsed Rowan green root into the reader's associated `SyntaxTreeServicePort`.
-    fn view<'ast>(&self, view: PreparedView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast;
+        'a: 'ast,
+        I: 'ast,
+        F: 'ast,
+        B: 'ast;
 }
 
 /// Zero-shadow-tree Rust syntax-tree adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxTreeRaTreeAdapter<I, F, K, B, S> {
+#[derive(Clone, Debug)]
+pub(super) struct SyntaxTreeRaTreeAdapter<I, F, K> {
     /// Measuring kit injected at link time.
     instruments: I,
     /// Grammar field-role classifier injected by the provider.
     fields: F,
     /// Shared UTF-8 source validation service injected at the crate edge.
     connection: K,
-    /// Shared zero-sized factory producing per-file `LexicalScopeServicePort` instances.
-    scope_factory: B,
-    /// Concrete per-file `LexicalScopeServicePort` type marker.
-    scope_type: PhantomData<fn() -> S>,
 }
 
-impl<I: Clone, F: Clone, K: Clone, B: Clone, S> Clone for SyntaxTreeRaTreeAdapter<I, F, K, B, S> {
-    fn clone(&self) -> Self {
-        Self {
-            instruments: self.instruments.clone(),
-            fields: self.fields.clone(),
-            connection: self.connection.clone(),
-            scope_factory: self.scope_factory.clone(),
-            scope_type: PhantomData,
-        }
-    }
-}
-
-impl<I: Instruments, F, K, B, S> SyntaxTreeRaTreeAdapter<I, F, K, B, S> {
-    /// Bind the adapter to the provider's instruments, field classifier, connection, and scope factory.
-    pub(super) const fn new(instruments: I, fields: F, connection: K, scope_factory: B) -> Self {
+impl<I: Instruments, F, K> SyntaxTreeRaTreeAdapter<I, F, K> {
+    /// Bind the adapter to the provider's instruments, field classifier, and connection.
+    pub(super) const fn new(instruments: I, fields: F, connection: K) -> Self {
         Self {
             instruments,
             fields,
             connection,
-            scope_factory,
-            scope_type: PhantomData,
         }
     }
 }
 
-impl<I, F, K, B, S> SyntaxTreeOutboundPort for SyntaxTreeRaTreeAdapter<I, F, K, B, S>
+impl<I, F, K> SyntaxTreeOutboundPort for SyntaxTreeRaTreeAdapter<I, F, K>
 where
     I: Instruments,
     F: FieldsServicePort + Send + Sync + 'static,
     K: ConnectionServicePort + Send + Sync + 'static,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
 {
     type Storage = RaTreeStorage;
     type Session<'a, C: TreeConsumerServicePort + 'a>
-        = SyntaxTreeRaTreeReader<'a, I, F, K, B, S, C>
+        = SyntaxTreeRaTreeReader<'a, I, F, K, C>
     where
         Self: 'a;
 
@@ -140,54 +122,24 @@ where
 }
 
 /// Bound per-worker session lending one borrowed `SyntaxTreeRaTreeService` per file.
-pub(super) struct SyntaxTreeRaTreeReader<'a, I, F, K, B, S, C> {
-    /// Owning adapter with instruments, field classifier, connection, and scope factory.
-    adapter: &'a SyntaxTreeRaTreeAdapter<I, F, K, B, S>,
+pub(super) struct SyntaxTreeRaTreeReader<'a, I, F, K, C> {
+    /// Owning adapter with instruments, field classifier, and connection.
+    adapter: &'a SyntaxTreeRaTreeAdapter<I, F, K>,
     /// Downstream engine consumer.
     consumer: &'a mut C,
     /// Worker-local reusable storage.
     storage: &'a mut RaTreeStorage,
 }
 
-impl<'a, I, F, K, B, S, C> SyntaxTreeViewServicePort<'a>
-    for SyntaxTreeRaTreeReader<'a, I, F, K, B, S, C>
-where
-    I: Instruments,
-    F: FieldsServicePort,
-    K: ConnectionServicePort,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
-{
-    type View<'ast>
-        = SyntaxTreeRaTreeService<'ast, I, F, B, S>
-    where
-        'a: 'ast;
-
-    #[inline]
-    fn view<'ast>(&self, view: PreparedView<'ast>) -> Self::View<'ast>
-    where
-        'a: 'ast,
-    {
-        Self::View::from(RaTreeInput {
-            root: view.root,
-            source: view.source,
-            bom: view.bom,
-            fields: &self.adapter.fields,
-            instruments: &self.adapter.instruments,
-            scope_factory: &self.adapter.scope_factory,
-        })
-    }
-}
-
-impl<'a, I, F, K, B, S, C>
+impl<'a, I, F, K, C>
     From<(
-        &'a SyntaxTreeRaTreeAdapter<I, F, K, B, S>,
+        &'a SyntaxTreeRaTreeAdapter<I, F, K>,
         TreeSessionContext<'a, C, RaTreeStorage>,
-    )> for SyntaxTreeRaTreeReader<'a, I, F, K, B, S, C>
+    )> for SyntaxTreeRaTreeReader<'a, I, F, K, C>
 {
     fn from(
         (adapter, state): (
-            &'a SyntaxTreeRaTreeAdapter<I, F, K, B, S>,
+            &'a SyntaxTreeRaTreeAdapter<I, F, K>,
             TreeSessionContext<'a, C, RaTreeStorage>,
         ),
     ) -> Self {
@@ -199,14 +151,13 @@ impl<'a, I, F, K, B, S, C>
     }
 }
 
-impl<I, F, K, B, S, C> SyntaxTreeSessionServicePort for SyntaxTreeRaTreeReader<'_, I, F, K, B, S, C>
+impl<'a, I, F, K, C> SyntaxTreeSessionServicePort for SyntaxTreeRaTreeReader<'a, I, F, K, C>
 where
     I: Instruments,
     F: FieldsServicePort,
     K: ConnectionServicePort,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
     C: TreeConsumerServicePort,
+    Self: SyntaxTreeViewServicePort<'a, I, F, C::Scopes>,
 {
     fn open_tree(
         &mut self,
@@ -234,11 +185,17 @@ where
                 traversal::reset_storage(self.storage);
                 return Ok(SyntaxAcceptance::Rejected);
             };
-            let tree = self.view(PreparedView {
-                root: GreenView(root_syntax.green()),
-                source: slices.repaired,
-                bom,
-            });
+            let scopes = self.consumer.lexical_scopes();
+            let tree = <Self as SyntaxTreeViewServicePort<'_, I, F, C::Scopes>>::View::from(
+                RaTreeInput {
+                    root: GreenView(root_syntax.green()),
+                    source: slices.repaired,
+                    bom,
+                    fields: &self.adapter.fields,
+                    instruments: &self.adapter.instruments,
+                    scopes: &scopes,
+                },
+            );
             C::Walk::from((&mut *self.consumer, &tree)).run()
         };
         traversal::reset_storage(self.storage);
@@ -248,7 +205,7 @@ where
 }
 
 /// Read-only pure language-fact view over one borrowed Rowan `GreenNodeData`.
-pub(super) struct SyntaxTreeRaTreeService<'ast, I, F, B, S> {
+pub(super) struct SyntaxTreeRaTreeService<'ast, I, F, B: LexicalScopeServicePort> {
     /// Borrowed immutable root green node view.
     root: GreenView<'ast>,
     /// Borrowed repaired UTF-8 source text aligned with token byte offsets.
@@ -259,8 +216,8 @@ pub(super) struct SyntaxTreeRaTreeService<'ast, I, F, B, S> {
     fields: &'ast F,
     /// Exclusive measurement kit.
     instruments: &'ast I,
-    /// Shared lexical scope service factory.
-    scope_factory: &'ast B,
+    /// Shared lexical scope service opening per-file sessions.
+    scopes: &'ast B,
     /// Lazily materialized bitset of lexical token kinds present in the file.
     token_kinds: OnceCell<KindMask>,
     /// Lazily materialized file comments in byte order.
@@ -268,11 +225,11 @@ pub(super) struct SyntaxTreeRaTreeService<'ast, I, F, B, S> {
     /// Lazily resolved scope-aware qualified names keyed by `QualifiedSpanKey`.
     qualified: OnceCell<FxHashMap<QualifiedSpanKey, QualifiedText>>,
     /// Lazily resolved intra-file lexical scope table and O(1) declaration anchor kinds.
-    bindings: OnceCell<RaBindings<'ast, S>>,
+    bindings: OnceCell<RaBindings<'ast, B::Session>>,
 }
 
-impl<'ast, I, F, B, S> From<RaTreeInput<'ast, I, F, B>>
-    for SyntaxTreeRaTreeService<'ast, I, F, B, S>
+impl<'ast, I, F, B: LexicalScopeServicePort> From<RaTreeInput<'ast, I, F, B>>
+    for SyntaxTreeRaTreeService<'ast, I, F, B>
 {
     #[inline]
     fn from(input: RaTreeInput<'ast, I, F, B>) -> Self {
@@ -282,7 +239,7 @@ impl<'ast, I, F, B, S> From<RaTreeInput<'ast, I, F, B>>
             bom: input.bom,
             fields: input.fields,
             instruments: input.instruments,
-            scope_factory: input.scope_factory,
+            scopes: input.scopes,
             token_kinds: OnceCell::new(),
             comments: OnceCell::new(),
             qualified: OnceCell::new(),
@@ -291,12 +248,11 @@ impl<'ast, I, F, B, S> From<RaTreeInput<'ast, I, F, B>>
     }
 }
 
-impl<'ast, I, F, B, S> SyntaxTreeRaTreeService<'ast, I, F, B, S>
+impl<'ast, I, F, B> SyntaxTreeRaTreeService<'ast, I, F, B>
 where
     I: Instruments,
     F: FieldsServicePort,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    B: LexicalScopeServicePort,
 {
     /// Extract the full `NodeOperator` for operator-bearing productions in O(k) direct children.
     fn operator_at(
@@ -357,14 +313,11 @@ where
     }
 
     /// Lazily construct or borrow the shared lexical scope table and declaration anchor kinds.
-    fn ensure_bindings(&self) -> &RaBindings<'ast, S> {
+    fn ensure_bindings(&self) -> &RaBindings<'ast, B::Session> {
         self.bindings.get_or_init(|| {
             self.instruments.measure(RaTreePoint::Bindings.into(), || {
                 let root = self.root();
-                let mut scope = (self.scope_factory)(
-                    self.instruments.clone(),
-                    traversal::node_span(root, self.bom),
-                );
+                let mut scope = self.scopes.open(traversal::node_span(root, self.bom));
                 let events = bindings::collect_binding_events(self.root, self.bom);
                 let mut anchor_kinds = FxHashMap::with_hasher(FxBuildHasher);
                 let recorded_spans = bindings::collect_recorded_spans(&events);
@@ -505,13 +458,12 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for RaPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<'ast, I, F, B, S, V> PreorderWalkServicePort
-    for RaPreorderWalkService<'_, SyntaxTreeRaTreeService<'ast, I, F, B, S>, V>
+impl<'ast, I, F, B, V> PreorderWalkServicePort
+    for RaPreorderWalkService<'_, SyntaxTreeRaTreeService<'ast, I, F, B>, V>
 where
     I: Instruments,
     F: FieldsServicePort,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    B: LexicalScopeServicePort,
     V: PreorderVisitorServicePort<RaNode<'ast>>,
 {
     fn run(self) -> Result<(), WalkError> {
@@ -584,12 +536,11 @@ where
     }
 }
 
-impl<'ast, I, F, B, S> SyntaxTreeServicePort for SyntaxTreeRaTreeService<'ast, I, F, B, S>
+impl<'ast, I, F, B> SyntaxTreeServicePort for SyntaxTreeRaTreeService<'ast, I, F, B>
 where
     I: Instruments,
     F: FieldsServicePort,
-    B: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
-    S: LexicalScopeServicePort + 'static,
+    B: LexicalScopeServicePort,
 {
     type Node = RaNode<'ast>;
     type Preorder<'a, V: PreorderVisitorServicePort<Self::Node> + 'a>
@@ -709,7 +660,7 @@ where
         AbsentNodeMask::Unsupported
     }
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
     #[inline]
     fn has_token_kind(&self, kind: KindBits) -> Flag {

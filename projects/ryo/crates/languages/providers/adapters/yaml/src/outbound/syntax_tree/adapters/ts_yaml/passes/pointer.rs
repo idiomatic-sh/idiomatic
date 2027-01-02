@@ -242,7 +242,7 @@ impl PointerBuilder {
         block_scalars: &[BlockScalarInfo],
         source: SourceText<'_>,
     ) -> Result<PointerEntry, PointerError> {
-        if pointer_projection(flat.kind()) == PointerProjection::Excluded {
+        if pointer_projection(flat.kind) == PointerProjection::Excluded {
             return Ok(PointerEntry::Excluded);
         }
         let Some(parent) = self.stack.last_mut() else {
@@ -277,7 +277,7 @@ impl PointerBuilder {
         if inherited == PointerEntry::Unrepresentable {
             return Ok(PointerEntry::Unrepresentable);
         }
-        if !matches!(flat.kind(), NodeKind::BlockMappingPair | NodeKind::FlowPair) {
+        if !matches!(flat.kind, NodeKind::BlockMappingPair | NodeKind::FlowPair) {
             return Ok(inherited);
         }
         let FieldChild::Single(key_node) = schemas::pair_field_child(nodes, node, Field::Key)
@@ -333,11 +333,11 @@ pub(in super::super) fn build_pointer_table(
             PointerEntry::Valid(ptr_idx) => CompactPointerEntry(ptr_idx.0),
         };
         by_node.push(compact);
-        let subtree_end = u32::from(flat.subtree_end());
+        let subtree_end = u32::from(flat.subtree_end);
         if subtree_end > idx.saturating_add(1_u32) {
             builder.stack.push(AncestorFrame {
                 subtree_end: YamlNode(subtree_end),
-                kind: flat.kind(),
+                kind: flat.kind,
                 entry,
                 seq_index: SeqIndex(0_usize),
             });

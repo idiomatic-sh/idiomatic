@@ -92,7 +92,7 @@ impl Iterator for GoChildIter<'_> {
         }
         let flat = *self.nodes.get(schemas::u32_to_usize(self.idx.0))?;
         let node = self.idx;
-        self.idx = GoNode(u32::from(flat.subtree_end()));
+        self.idx = GoNode(u32::from(flat.subtree_end));
         Some(GoChildEntry { node, flat })
     }
 }
@@ -101,7 +101,7 @@ impl Iterator for GoChildIter<'_> {
 #[inline]
 pub(super) fn children(nodes: &[FlatNode<NodeKind, Field>], owner: GoNode) -> GoChildIter<'_> {
     let end = match nodes.get(schemas::u32_to_usize(owner.0)) {
-        Some(&pflat) => GoNode(u32::from(pflat.subtree_end())),
+        Some(&pflat) => GoNode(u32::from(pflat.subtree_end)),
         None => GoNode(0_u32),
     };
     GoChildIter {
@@ -125,7 +125,7 @@ impl Iterator for GoFieldChildIter<'_> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         for entry in self.inner.by_ref() {
-            if entry.flat.field() == self.field {
+            if entry.flat.field == self.field {
                 return Some(entry.node);
             }
         }
@@ -187,7 +187,7 @@ impl Iterator for GoImportSpecIter<'_> {
         loop {
             if let ChildCursor::Active(list) = &mut self.list {
                 if let Some(entry) = list.next() {
-                    if entry.flat.kind() == NodeKind::ImportSpec {
+                    if entry.flat.kind == NodeKind::ImportSpec {
                         return Some(entry.node);
                     }
                     continue;
@@ -195,10 +195,10 @@ impl Iterator for GoImportSpecIter<'_> {
                 self.list = ChildCursor::Idle;
             }
             let entry = self.outer.next()?;
-            if entry.flat.kind() == NodeKind::ImportSpec {
+            if entry.flat.kind == NodeKind::ImportSpec {
                 return Some(entry.node);
             }
-            if entry.flat.kind() == NodeKind::ImportSpecList {
+            if entry.flat.kind == NodeKind::ImportSpecList {
                 self.list = ChildCursor::Active(children(self.nodes, entry.node));
             }
         }
@@ -243,7 +243,7 @@ impl Iterator for GoParamDeclNameIter<'_> {
             }
             let entry = self.outer.next()?;
             if matches!(
-                entry.flat.kind(),
+                entry.flat.kind,
                 NodeKind::ParameterDeclaration | NodeKind::VariadicParameterDeclaration
             ) {
                 self.active = NamedCursor::Active(GoActiveNamedIter {
@@ -292,7 +292,7 @@ impl Iterator for GoTypeParamNameIter<'_> {
                 self.active = NamedCursor::Idle;
             }
             let entry = self.outer.next()?;
-            if entry.flat.kind() == NodeKind::TypeParameterDeclaration {
+            if entry.flat.kind == NodeKind::TypeParameterDeclaration {
                 self.active = NamedCursor::Active(GoActiveNamedIter {
                     decl: entry.node,
                     names: children_with_field(self.nodes, entry.node, Field::Name),
@@ -331,7 +331,7 @@ impl Iterator for GoDeclValueSpecIter<'_> {
         loop {
             if let ChildCursor::Active(list) = &mut self.list {
                 if let Some(entry) = list.next() {
-                    if matches!(entry.flat.kind(), NodeKind::VarSpec | NodeKind::ConstSpec) {
+                    if matches!(entry.flat.kind, NodeKind::VarSpec | NodeKind::ConstSpec) {
                         return Some(entry.node);
                     }
                     continue;
@@ -339,10 +339,10 @@ impl Iterator for GoDeclValueSpecIter<'_> {
                 self.list = ChildCursor::Idle;
             }
             let entry = self.outer.next()?;
-            if matches!(entry.flat.kind(), NodeKind::VarSpec | NodeKind::ConstSpec) {
+            if matches!(entry.flat.kind, NodeKind::VarSpec | NodeKind::ConstSpec) {
                 return Some(entry.node);
             }
-            if entry.flat.kind() == NodeKind::VarSpecList {
+            if entry.flat.kind == NodeKind::VarSpecList {
                 self.list = ChildCursor::Active(children(self.nodes, entry.node));
             }
         }
@@ -411,7 +411,7 @@ impl Iterator for GoTypeSpecIter<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         for entry in self.outer.by_ref() {
-            if matches!(entry.flat.kind(), NodeKind::TypeSpec | NodeKind::TypeAlias)
+            if matches!(entry.flat.kind, NodeKind::TypeSpec | NodeKind::TypeAlias)
                 && let NodeSlot::Present(name) =
                     schemas::child_by_field(self.nodes, entry.node, Field::Name)
             {
@@ -445,7 +445,7 @@ impl Iterator for GoShortVarIdentIter<'_> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         for entry in self.outer.by_ref() {
-            if entry.flat.kind() == NodeKind::Identifier {
+            if entry.flat.kind == NodeKind::Identifier {
                 return Some(entry.node);
             }
         }
@@ -468,7 +468,7 @@ pub(super) fn short_var_idents(
 #[inline]
 pub(super) fn kind_of(nodes: &[FlatNode<NodeKind, Field>], node: GoNode) -> NodeKindLookup {
     match nodes.get(schemas::u32_to_usize(node.0)) {
-        Some(&flat) => NodeKindLookup::Known(flat.kind()),
+        Some(&flat) => NodeKindLookup::Known(flat.kind),
         None => NodeKindLookup::Absent,
     }
 }
@@ -588,7 +588,7 @@ pub(super) fn callable_parts(nodes: &[FlatNode<NodeKind, Field>], node: GoNode) 
         body: NodeSlot::Absent,
     };
     for entry in children(nodes, node) {
-        let field = entry.flat.field();
+        let field = entry.flat.field;
         if field == Field::Receiver {
             parts.receiver = NodeSlot::Present(entry.node);
         } else if field == Field::TypeParameters {

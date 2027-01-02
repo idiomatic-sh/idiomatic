@@ -11,7 +11,7 @@ use crate::schema::{ExprNest, GoDraftNodeId, GoPrec, GoSyntaxMsg, GoTokPos};
 use crate::syntax::{Field, LexFlag, NodeKind};
 use crate::tokens::LexKind;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::schema::SOURCE_OFFSET_ZERO;
 
 /// Dispatch one `switch`/`select` [`GoSwitchFrame`] step.
 pub(crate) fn step(
@@ -615,7 +615,7 @@ pub(super) fn step_comm_case_after_first(
     switch_last: GoDraftNodeId,
 ) -> Result<(), ParseError> {
     let item = parser.pop_val()?;
-    let item_start = parser.draft_start_or(item, SourceOffset::ZERO);
+    let item_start = parser.draft_start_or(item, SOURCE_OFFSET_ZERO);
     if parser.cur().kind == LexKind::Comma {
         if lhs_list == GoDraftNodeId::NONE {
             lhs_list = parser.alloc_node(NodeKind::ExpressionList, item_start, item_start);

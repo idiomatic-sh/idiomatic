@@ -8,10 +8,10 @@ use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::vocabulary::constants::EMPTY_WALK_VOCABULARY;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
@@ -32,6 +32,11 @@ use ryo_language::{
 use ryo_parser::tree::types::BufferCapacity;
 use ryo_parser_elixir::MAX_RETAINED_CAPACITY;
 use std::sync::Arc;
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::{
+    RejectingValidatorConsumer, TestFlatTreeValidator,
+};
+use ryo_parser::flat_tree_validator::interface_test::RejectingFlatTreeValidator;
 
 #[derive(Clone)]
 struct LazyCountingKit(Arc<AtomicUsize>);
@@ -100,7 +105,7 @@ impl<P: SyntaxTreeOutboundPort> SyntaxTreeProviderServicePort for ElixirAdapterP
     }
 
     fn grammar(&self) -> WalkVocabulary {
-        let mut vocab = WalkVocabulary::empty();
+        let mut vocab = EMPTY_WALK_VOCABULARY;
         vocab.kinds.0.push(NameText::from("source"));
         vocab
     }
@@ -160,6 +165,15 @@ impl<'a, T> From<(&'a mut CommentQueryConsumer, &'a T)> for CommentQueryWalk<'a,
 }
 
 impl TreeConsumerServicePort for CommentQueryConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     fn finish_unreported(&mut self) {}
     fn syntax_diagnostic(&mut self, _span: ByteSpan) {}
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
@@ -201,9 +215,7 @@ fn assert_storage_within_caps(
 fn run_probed_laziness_and_bounded_storage() {
     let lazy_calls = Arc::new(AtomicUsize::new(0_usize));
     let kit = LazyCountingKit(Arc::clone(&lazy_calls));
-    let adapter = SyntaxTreeTsTreeAdapter::new(kit, |scope_kit: LazyCountingKit, root_span| {
-        lexical_scope_factory::new(scope_kit, root_span)
-    });
+    let adapter = SyntaxTreeTsTreeAdapter::new(kit);
     let provider = ElixirAdapterProvider(adapter);
     let cap_bytes = storage_cap_bytes();
     let probe = ElixirStorageProbe {
@@ -306,6 +318,40 @@ fn run_probed_laziness_and_bounded_storage() {
     );
     assert_eq!(tiny_consumer.count, 0_usize, "tiny module has 0 comments");
     assert_storage_within_caps(&storage, &probe, cap_bytes);
+
+    for mode in [
+        RejectingFlatTreeValidator::RejectTree,
+        RejectingFlatTreeValidator::RejectSpans,
+    ] {
+        let mut rejecting = RejectingValidatorConsumer {
+            mode,
+            walk_calls: 0_usize,
+        };
+        let rejected = ElixirProbeSession::from((
+            &provider,
+            TreeSessionContext {
+                consumer: &mut rejecting,
+                storage: &mut storage,
+            },
+        ))
+        .open_tree(
+            NameText::from("checked.ex"),
+            ByteSlice::from(b"# comment\ndefmodule A do end\n".as_slice()),
+        );
+        assert_eq!(
+            rejected,
+            Err(WalkError::Library),
+            "rejecting DIP flat-tree validator ({mode:?}) must abort with WalkError::Library"
+        );
+        assert_eq!(
+            rejecting.walk_calls, 0_usize,
+            "rejecting DIP validator ({mode:?}) must abort before walking"
+        );
+        assert!(
+            storage.parser.tokens().is_empty() && storage.comments.is_empty(),
+            "rejecting DIP validator ({mode:?}) must reset parser storage"
+        );
+    }
 }
 
 type Input = ();

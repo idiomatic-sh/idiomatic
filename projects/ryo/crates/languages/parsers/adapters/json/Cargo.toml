@@ -18,7 +18,7 @@ name = "ryo_parser_json"
 ryo_parser = { package = "idiomatic-sh-ryo-parser", version = "0.6.0", path = "../../interface" }
 
 [dev-dependencies]
-instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../../tools/perf/instrumentation/interface", version = "0.1.1" }
+ryo_parser = { package = "idiomatic-sh-ryo-parser", version = "0.6.0", path = "../../interface", features = ["testing"] }
 
 [lints]
 workspace = true

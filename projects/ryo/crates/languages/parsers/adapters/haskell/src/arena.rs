@@ -343,7 +343,7 @@ pub(crate) fn alloc_draft(
     start: SourceOffset,
     end: SourceOffset,
 ) -> Result<HsDraftNodeId, ParseError> {
-    let idx = draft.alloc(kind, field, SourceSpan::range(start, end))?;
+    let idx = draft.alloc(kind, field, SourceSpan { start: start, end: end })?;
     Ok(HsDraftNodeId(u32::from(idx)))
 }
 
@@ -397,7 +397,7 @@ pub(crate) fn expand_span(
 ) -> Result<(), ParseError> {
     draft.expand_span(
         NodeIndex::try_from(node_idx.0)?,
-        SourceSpan::range(start, end),
+        SourceSpan { start: start, end: end },
     )
 }
 

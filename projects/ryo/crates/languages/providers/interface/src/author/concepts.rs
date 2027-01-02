@@ -1,6 +1,5 @@
-//! Domain concepts owned by the language author library.
+//! Pure author value sub-concepts (`decoded`, `symbol_table`).
 
 pub mod decoded;
-pub mod element_reads;
 pub mod kind_index;
 pub mod symbol_table;

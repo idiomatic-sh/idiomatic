@@ -8,7 +8,7 @@ use crate::schema::{ExprNest, GoDraftNodeId, GoPrec, GoSyntaxMsg};
 use crate::syntax::{Field, NodeKind};
 use crate::tokens::LexKind;
 use ryo_parser::tree::errors::ParseError;
-use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::schema::SOURCE_OFFSET_ZERO;
 
 /// Dispatch composite-literal and `LiteralValue` variants of [`GoPostfixFrame`].
 pub(crate) fn step_literal(
@@ -60,7 +60,7 @@ pub(super) fn step_finish_composite_lit(
     ty: GoDraftNodeId,
 ) -> Result<(), ParseError> {
     let body = parser.pop_val()?;
-    let start = parser.draft_start_or(ty, SourceOffset::ZERO);
+    let start = parser.draft_start_or(ty, SOURCE_OFFSET_ZERO);
     let end = parser.draft_end_or(body, start);
     let lit = parser.alloc_node(NodeKind::CompositeLiteral, start, end);
     let after_ty = parser.append_child(lit, GoDraftNodeId::NONE, ty, Field::Type);

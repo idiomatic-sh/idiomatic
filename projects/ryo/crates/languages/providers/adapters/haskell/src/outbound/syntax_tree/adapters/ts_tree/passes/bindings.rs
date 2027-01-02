@@ -88,7 +88,7 @@ pub(in super::super) fn collect_binding_actions<'ast>(
     while let Some(work) = builder.stack.pop() {
         match work {
             HsWork::Visit(node) => {
-                let kind = schemas::require_node(builder.nodes, node).kind();
+                let kind = schemas::require_node(builder.nodes, node).kind;
                 if kind == NodeKind::Function {
                     builder.step_function(node);
                 } else if kind == NodeKind::Lambda {
@@ -134,7 +134,7 @@ pub(in super::super) fn push_ancestors(
         return;
     };
     let mut cur = 0_u32;
-    let mut cur_end = u32::from(root_flat.subtree_end());
+    let mut cur_end = u32::from(root_flat.subtree_end);
     if target.0 >= cur_end {
         return;
     }
@@ -143,7 +143,7 @@ pub(in super::super) fn push_ancestors(
         let Some(&cflat) = nodes.get(schemas::u32_to_usize(scan)) else {
             break;
         };
-        let cend = u32::from(cflat.subtree_end());
+        let cend = u32::from(cflat.subtree_end);
         if target.0 < cend {
             ancestors.push(HsNode(cur));
             if scan == target.0 {
@@ -162,7 +162,7 @@ impl Builder<'_> {
     /// Push `HsWork::Visit` for direct AST child productions of `node` in grammar-order pop sequence.
     fn push_visit_children(&mut self, node: HsNode) {
         let pflat = schemas::require_node(self.nodes, node);
-        let pend = u32::from(pflat.subtree_end());
+        let pend = u32::from(pflat.subtree_end);
         let base = self.stack.len();
         let mut idx = node.0.saturating_add(1_u32);
         while idx < pend {
@@ -170,7 +170,7 @@ impl Builder<'_> {
                 break;
             };
             self.stack.push(HsWork::Visit(HsNode(idx)));
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         if let Some(added) = self.stack.get_mut(base..) {
             added.reverse();
@@ -185,7 +185,7 @@ impl Builder<'_> {
         category: BindingCategory,
     ) {
         let pflat = schemas::require_node(self.nodes, node);
-        let pend = u32::from(pflat.subtree_end());
+        let pend = u32::from(pflat.subtree_end);
         let base = self.stack.len();
         let mut idx = node.0.saturating_add(1_u32);
         while idx < pend {
@@ -197,7 +197,7 @@ impl Builder<'_> {
                 anchor_mode,
                 category,
             });
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         if let Some(added) = self.stack.get_mut(base..) {
             added.reverse();
@@ -207,17 +207,17 @@ impl Builder<'_> {
     /// Push `HsWork::HoistDecl` for direct `Function` and `Bind` children of `block` in grammar order.
     fn push_hoist_decl_block(&mut self, block: HsNode) {
         let pflat = schemas::require_node(self.nodes, block);
-        let pend = u32::from(pflat.subtree_end());
+        let pend = u32::from(pflat.subtree_end);
         let base = self.stack.len();
         let mut idx = block.0.saturating_add(1_u32);
         while idx < pend {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if matches!(cflat.kind(), NodeKind::Function | NodeKind::Bind) {
+            if matches!(cflat.kind, NodeKind::Function | NodeKind::Bind) {
                 self.stack.push(HsWork::HoistDecl(HsNode(idx)));
             }
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         if let Some(added) = self.stack.get_mut(base..) {
             added.reverse();
@@ -245,16 +245,16 @@ impl Builder<'_> {
             return;
         }
         let flat = schemas::require_node(self.nodes, node);
-        let fend = u32::from(flat.subtree_end());
+        let fend = u32::from(flat.subtree_end);
         let mut idx = node.0.saturating_add(1_u32);
         while idx < fend {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if cflat.start() == flat.start() && cflat.end() == flat.end() {
+            if cflat.start == flat.start && cflat.end == flat.end {
                 return;
             }
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         self.actions.push(ScopeAction::RecordNodeScope(span));
     }
@@ -304,7 +304,7 @@ impl<'ast> Builder<'ast> {
         category: BindingCategory,
     ) {
         let flat = schemas::require_node(self.nodes, node);
-        if flat.kind() == NodeKind::Variable {
+        if flat.kind == NodeKind::Variable {
             let name = schemas::flat_text(flat, self.source);
             if !name.0.is_empty() {
                 let span = schemas::flat_span(flat);
@@ -316,7 +316,7 @@ impl<'ast> Builder<'ast> {
             }
             return;
         }
-        if flat.kind() == NodeKind::ViewPattern {
+        if flat.kind == NodeKind::ViewPattern {
             if let NodeSlot::Present(inner_pat) =
                 schemas::child_by_field(self.nodes, node, Field::Pattern)
             {
@@ -339,7 +339,7 @@ impl<'ast> Builder<'ast> {
     /// Hoist one `Function` or `Bind` declaration inside a `Declarations` or `LocalBinds` block.
     fn step_hoist_decl(&mut self, decl: HsNode) {
         let flat = schemas::require_node(self.nodes, decl);
-        if flat.kind() == NodeKind::Function {
+        if flat.kind == NodeKind::Function {
             if let NodeSlot::Present(name_node) =
                 schemas::child_by_field(self.nodes, decl, Field::Name)
             {
@@ -349,7 +349,7 @@ impl<'ast> Builder<'ast> {
                     self.declare_sym(name, span, decl, BindingCategory::Function);
                 }
             }
-        } else if flat.kind() == NodeKind::Bind {
+        } else if flat.kind == NodeKind::Bind {
             if let NodeSlot::Present(name_node) =
                 schemas::child_by_field(self.nodes, decl, Field::Name)
             {
@@ -381,7 +381,7 @@ impl<'ast> Builder<'ast> {
         self.record_scope(node, span);
 
         if matches!(
-            flat.kind(),
+            flat.kind,
             NodeKind::Qualified
                 | NodeKind::Import
                 | NodeKind::Header
@@ -393,9 +393,9 @@ impl<'ast> Builder<'ast> {
                 | NodeKind::Pragma
         ) {
             // Skip non-expression declarations and qualified identifiers.
-        } else if flat.kind() == NodeKind::Variable {
+        } else if flat.kind == NodeKind::Variable {
             self.record_read(node);
-        } else if flat.kind() == NodeKind::Declarations {
+        } else if flat.kind == NodeKind::Declarations {
             self.stack.push(HsWork::VisitChildren(node));
             self.stack.push(HsWork::HoistDeclBlock(node));
         } else {
@@ -413,17 +413,17 @@ impl<'ast> Builder<'ast> {
         }
         // Visit all `Field::Match` children in source order.
         let flat = schemas::require_node(self.nodes, node);
-        let fend = u32::from(flat.subtree_end());
+        let fend = u32::from(flat.subtree_end);
         let base = self.stack.len();
         let mut idx = node.0.saturating_add(1_u32);
         while idx < fend {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if cflat.field() == Field::Match {
+            if cflat.field == Field::Match {
                 self.stack.push(HsWork::Visit(HsNode(idx)));
             }
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         if let Some(added) = self.stack.get_mut(base..) {
             added.reverse();
@@ -483,17 +483,17 @@ impl<'ast> Builder<'ast> {
             self.stack.push(HsWork::VisitChildren(binds_node));
         }
         let flat = schemas::require_node(self.nodes, node);
-        let fend = u32::from(flat.subtree_end());
+        let fend = u32::from(flat.subtree_end);
         let base = self.stack.len();
         let mut idx = node.0.saturating_add(1_u32);
         while idx < fend {
             let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                 break;
             };
-            if cflat.field() == Field::Match {
+            if cflat.field == Field::Match {
                 self.stack.push(HsWork::Visit(HsNode(idx)));
             }
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         if let Some(added) = self.stack.get_mut(base..) {
             added.reverse();
@@ -538,7 +538,7 @@ impl<'ast> Builder<'ast> {
         self.push_scope(node);
         self.stack.push(HsWork::PopScope);
         let flat = schemas::require_node(self.nodes, node);
-        let fend = u32::from(flat.subtree_end());
+        let fend = u32::from(flat.subtree_end);
         let base = self.stack.len();
         let mut idx = node.0.saturating_add(1_u32);
         while idx < fend {
@@ -546,7 +546,7 @@ impl<'ast> Builder<'ast> {
                 break;
             };
             let stmt = HsNode(idx);
-            if cflat.kind() == NodeKind::Bind {
+            if cflat.kind == NodeKind::Bind {
                 if let NodeSlot::Present(expr) =
                     schemas::child_by_field(self.nodes, stmt, Field::Expression)
                 {
@@ -561,7 +561,7 @@ impl<'ast> Builder<'ast> {
                         category: BindingCategory::Generator,
                     });
                 }
-            } else if cflat.kind() == NodeKind::Let {
+            } else if cflat.kind == NodeKind::Let {
                 if let NodeSlot::Present(binds) =
                     schemas::child_by_field(self.nodes, stmt, Field::Binds)
                 {
@@ -571,7 +571,7 @@ impl<'ast> Builder<'ast> {
             } else {
                 self.stack.push(HsWork::Visit(stmt));
             }
-            idx = u32::from(cflat.subtree_end());
+            idx = u32::from(cflat.subtree_end);
         }
         if let Some(added) = self.stack.get_mut(base..) {
             added.reverse();
@@ -591,7 +591,7 @@ impl<'ast> Builder<'ast> {
             schemas::child_by_field(self.nodes, node, Field::Qualifiers)
         {
             let qflat = schemas::require_node(self.nodes, quals);
-            let qend = u32::from(qflat.subtree_end());
+            let qend = u32::from(qflat.subtree_end);
             let base = self.stack.len();
             let mut idx = quals.0.saturating_add(1_u32);
             while idx < qend {
@@ -599,7 +599,7 @@ impl<'ast> Builder<'ast> {
                     break;
                 };
                 let qual = HsNode(idx);
-                if cflat.kind() == NodeKind::Generator {
+                if cflat.kind == NodeKind::Generator {
                     if let NodeSlot::Present(expr) =
                         schemas::child_by_field(self.nodes, qual, Field::Expression)
                     {
@@ -614,7 +614,7 @@ impl<'ast> Builder<'ast> {
                             category: BindingCategory::Generator,
                         });
                     }
-                } else if cflat.kind() == NodeKind::Let {
+                } else if cflat.kind == NodeKind::Let {
                     if let NodeSlot::Present(binds) =
                         schemas::child_by_field(self.nodes, qual, Field::Binds)
                     {
@@ -624,7 +624,7 @@ impl<'ast> Builder<'ast> {
                 } else {
                     self.stack.push(HsWork::Visit(qual));
                 }
-                idx = u32::from(cflat.subtree_end());
+                idx = u32::from(cflat.subtree_end);
             }
             if let Some(added) = self.stack.get_mut(base..) {
                 added.reverse();
@@ -640,17 +640,17 @@ impl<'ast> Builder<'ast> {
             self.stack.push(HsWork::PopScope);
             self.stack.push(HsWork::VisitChildren(binds_node));
             let flat = schemas::require_node(self.nodes, node);
-            let fend = u32::from(flat.subtree_end());
+            let fend = u32::from(flat.subtree_end);
             let base = self.stack.len();
             let mut idx = node.0.saturating_add(1_u32);
             while idx < fend {
                 let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                     break;
                 };
-                if cflat.field() == Field::Match {
+                if cflat.field == Field::Match {
                     self.stack.push(HsWork::Visit(HsNode(idx)));
                 }
-                idx = u32::from(cflat.subtree_end());
+                idx = u32::from(cflat.subtree_end);
             }
             if let Some(added) = self.stack.get_mut(base..) {
                 added.reverse();
@@ -665,17 +665,17 @@ impl<'ast> Builder<'ast> {
                 self.stack.push(HsWork::Visit(expr));
             }
             let flat = schemas::require_node(self.nodes, node);
-            let fend = u32::from(flat.subtree_end());
+            let fend = u32::from(flat.subtree_end);
             let base = self.stack.len();
             let mut idx = node.0.saturating_add(1_u32);
             while idx < fend {
                 let Some(&cflat) = self.nodes.get(schemas::u32_to_usize(idx)) else {
                     break;
                 };
-                if cflat.field() == Field::Match {
+                if cflat.field == Field::Match {
                     self.stack.push(HsWork::Visit(HsNode(idx)));
                 }
-                idx = u32::from(cflat.subtree_end());
+                idx = u32::from(cflat.subtree_end);
             }
             if let Some(added) = self.stack.get_mut(base..) {
                 added.reverse();

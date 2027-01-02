@@ -14,7 +14,7 @@ use crate::schema::{
 };
 use crate::syntax::{LexFlag, NodeKind};
 use ryo_parser::tree::errors::{InvariantError, ParseError};
-use ryo_parser::tree::schema::SourceOffset;
+use ryo_parser::tree::schema::{SOURCE_OFFSET_ZERO, SourceOffset};
 use ryo_parser::tree::types::BufferCapacity;
 
 /// Stateful strictly-iterative Haskell parser borrowing `source` and worker-local [`HsScratch`].
@@ -91,8 +91,8 @@ impl<'a> HsParserState<'a> {
         match self.tokens.last() {
             Some(&tok) => tok,
             None => LexToken {
-                start: SourceOffset::ZERO,
-                end: SourceOffset::ZERO,
+                start: SOURCE_OFFSET_ZERO,
+                end: SOURCE_OFFSET_ZERO,
                 col: VisualCol::ZERO,
                 kind: LexKind::Eof,
                 flags: LexFlags::EMPTY,
@@ -471,11 +471,11 @@ impl<'a> HsParserState<'a> {
     #[inline]
     pub(crate) fn prev_end(&self) -> SourceOffset {
         if self.pos.0 == 0_usize {
-            return SourceOffset::ZERO;
+            return SOURCE_OFFSET_ZERO;
         }
         match self.tokens.get(self.pos.0.saturating_sub(1_usize)) {
             Some(&tok) => tok.end,
-            None => SourceOffset::ZERO,
+            None => SOURCE_OFFSET_ZERO,
         }
     }
 

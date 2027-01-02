@@ -20,6 +20,7 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
+    UNSUPPORTED_TOKEN_KIND_MASKS,
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
     SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
@@ -34,6 +35,8 @@ use ryo_language::{
     ByteSpan, FieldCode, Flag, Instruments, KindBits, NameText, Offset, SyntaxAcceptance,
     SyntaxProperty,
 };
+use ryo_parser::flat_tree_validator::interface::FlatTreeValidatorServicePort as _;
+use ryo_parser::tree::errors::ParseError;
 use ryo_parser::tree::types::{FlatNode, ParserSource};
 use ryo_parser_json::{Field, NodeKind, Storage};
 
@@ -174,26 +177,31 @@ where
                 parser: Storage::empty(),
             },
         );
+        let validator = self.consumer.flat_tree_validator();
+        let parser_source = ParserSource::from(body_text.0);
         let walk_result = match dialect {
             JsonDialect::Strict => {
                 let res = self
                     .adapter
                     .instruments
                     .measure(JsonPoint::Parse.into(), || {
-                        local_storage
-                            .parser
-                            .parse_strict(ParserSource::from(body_text.0))
+                        let parsed = local_storage.parser.parse_strict(parser_source)?;
+                        validator
+                            .validate_flat_tree(parsed.tree, parser_source)
+                            .map_err(ParseError::InvalidTree)?;
+                        Ok(parsed)
                     });
                 match res {
                     Ok(parsed) => {
                         let view = self.view(JsonViewSpec {
-                            nodes: parsed.tree.as_slice(),
+                            nodes: parsed.tree.nodes,
                             source: body_text,
                             bom,
                             source_len,
                         });
                         C::Walk::from((&mut *self.consumer, &view)).run()
                     }
+                    Err(ParseError::InvalidTree(_)) => Err(WalkError::Library),
                     Err(error) => {
                         self.consumer
                             .syntax_diagnostic(schemas::parse_error_span(error, bom));
@@ -206,20 +214,23 @@ where
                     .adapter
                     .instruments
                     .measure(JsonPoint::Parse.into(), || {
-                        local_storage
-                            .parser
-                            .parse_jsonc(ParserSource::from(body_text.0))
+                        let parsed = local_storage.parser.parse_jsonc(parser_source)?;
+                        validator
+                            .validate_flat_tree(parsed.tree, parser_source)
+                            .map_err(ParseError::InvalidTree)?;
+                        Ok(parsed)
                     });
                 match res {
                     Ok(parsed) => {
                         let view = self.view(JsonViewSpec {
-                            nodes: parsed.tree.as_slice(),
+                            nodes: parsed.tree.nodes,
                             source: body_text,
                             bom,
                             source_len,
                         });
                         C::Walk::from((&mut *self.consumer, &view)).run()
                     }
+                    Err(ParseError::InvalidTree(_)) => Err(WalkError::Library),
                     Err(error) => {
                         self.consumer
                             .syntax_diagnostic(schemas::parse_error_span(error, bom));
@@ -332,9 +343,9 @@ where
                 continue;
             }
             let Some(&flat) = nodes.get(idx) else { break };
-            let kind = schemas::flat_kind_bits(flat.kind());
-            let leaf = schemas::flat_is_leaf(flat.kind());
-            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
+            let kind = schemas::flat_kind_bits(flat.kind);
+            let leaf = schemas::flat_is_leaf(flat.kind);
+            let end = schemas::u32_to_usize(u32::from(flat.subtree_end))
                 .clamp(idx.saturating_add(1_usize), nodes.len());
             let interest = if struct_depth > 0_usize {
                 self.visitor.structural_interest(kind)
@@ -416,7 +427,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
     #[inline]
     fn is_leaf(&self, node: Self::Node) -> Flag {
         if let Some(flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
-            schemas::flat_is_leaf(flat.kind())
+            schemas::flat_is_leaf(flat.kind)
         } else {
             Flag::Raised
         }
@@ -425,7 +436,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
     #[inline]
     fn sibling_edges(&self, node: Self::Node) -> SiblingEdges {
         if let Some(flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
-            schemas::sibling_edges(flat.sibling_position())
+            schemas::sibling_edges(flat.sibling_position)
         } else {
             SiblingEdges::Neither
         }
@@ -607,7 +618,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
     #[inline]
     fn node_kind(&self, node: Self::Node) -> KindBits {
         if let Some(flat) = self.nodes.get(schemas::u32_to_usize(node.0)) {
-            schemas::flat_kind_bits(flat.kind())
+            schemas::flat_kind_bits(flat.kind)
         } else {
             schemas::flat_kind_bits(NodeKind::JsonText)
         }
@@ -642,7 +653,7 @@ impl<I: Instruments> SyntaxTreeServicePort for JsonTreeService<'_, I> {
     }
 
     fn token_kind_masks(&self) -> TokenKindMasks {
-        TokenKindMasks::UNSUPPORTED
+        UNSUPPORTED_TOKEN_KIND_MASKS
     }
 
     fn comments(&self) -> &[RawComment] {

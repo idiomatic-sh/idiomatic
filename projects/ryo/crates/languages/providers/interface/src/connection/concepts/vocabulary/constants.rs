@@ -1,10 +1,18 @@
-//! Static fallback string and separator character constants for vocabulary constructors.
+//! Static vocabulary constants and empty vocabulary template.
 
-/// Fallback empty static string used when a const byte literal is not valid UTF-8.
-pub(crate) const EMPTY_STR: &str = "";
+use super::types::{FieldNames, WalkKinds, WalkVocabulary};
+use crate::Count;
+use crate::author::types::FixedNames;
 
-/// Period character separating segments in dot-delimited spellings.
-pub(super) const DOT_SEPARATOR: char = '.';
+/// Empty static string constant.
+pub const EMPTY_STR: &str = "";
 
-/// Colon character separating segments in colon-delimited spellings.
-pub(super) const COLON_SEPARATOR: char = ':';
+/// Empty static `WalkVocabulary` constant for tests and minimal fixtures.
+pub const EMPTY_WALK_VOCABULARY: WalkVocabulary = WalkVocabulary {
+    grammar: Vec::new(),
+    roots: Vec::new(),
+    node_kinds: Count::ZERO,
+    kinds: WalkKinds(Vec::new()),
+    fields: FieldNames(Vec::new()),
+    fixed: FixedNames(Vec::new()),
+};

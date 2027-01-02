@@ -127,11 +127,8 @@ fn make_line_comment(bytes: GoSourceBytes<'_>, start: GoBytePos, end: GoBytePos)
             end
         };
     CommentSpan {
-        span: SourceSpan::range(to_source_offset(start), to_source_offset(end)),
-        body: SourceSpan::range(
-            to_source_offset(body_start),
-            to_source_offset(GoBytePos(body_end.0.max(body_start.0))),
-        ),
+        span: SourceSpan { start: to_source_offset(start), end: to_source_offset(end) },
+        body: SourceSpan { start: to_source_offset(body_start), end: to_source_offset(GoBytePos(body_end.0.max(body_start.0))) },
     }
 }
 
@@ -140,11 +137,8 @@ fn make_line_comment(bytes: GoSourceBytes<'_>, start: GoBytePos, end: GoBytePos)
 fn make_block_comment(start: GoBytePos, body_end: GoBytePos, end: GoBytePos) -> CommentSpan {
     let body_start = start.add_two();
     CommentSpan {
-        span: SourceSpan::range(to_source_offset(start), to_source_offset(end)),
-        body: SourceSpan::range(
-            to_source_offset(body_start),
-            to_source_offset(GoBytePos(body_end.0.max(body_start.0))),
-        ),
+        span: SourceSpan { start: to_source_offset(start), end: to_source_offset(end) },
+        body: SourceSpan { start: to_source_offset(body_start), end: to_source_offset(GoBytePos(body_end.0.max(body_start.0))) },
     }
 }
 
@@ -251,7 +245,7 @@ impl Iterator for Scanner<'_> {
             }
             GoCommentScanState::BlockComment(start) => {
                 self.state = GoCommentScanState::Plain;
-                let span = SourceSpan::range(to_source_offset(start), to_source_offset(eof));
+                let span = SourceSpan { start: to_source_offset(start), end: to_source_offset(eof) };
                 Some(CommentSpan { span, body: span })
             }
             GoCommentScanState::Plain

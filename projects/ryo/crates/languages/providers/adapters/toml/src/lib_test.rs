@@ -20,6 +20,8 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, NameText, SyntaxAcceptance};
+use ryo_language::walk::concepts::lexical_scope::interface_test::NoopLexicalScopeService;
+use ryo_language::walk::concepts::tree_consumer::interface_test::TestFlatTreeValidator;
 
 /// Minimal no-op tree consumer verifying open/reject paths.
 #[derive(Default)]
@@ -48,6 +50,15 @@ impl TreeWalkServicePort for NoopWalk {
 }
 
 impl TreeConsumerServicePort for NoopConsumer {
+    type Scopes = NoopLexicalScopeService;
+    fn lexical_scopes(&self) -> Self::Scopes {
+        NoopLexicalScopeService
+    }
+    type FlatTreeValidator = TestFlatTreeValidator;
+    fn flat_tree_validator(&self) -> Self::FlatTreeValidator {
+        TestFlatTreeValidator
+    }
+
     type Walk<'a, T: SyntaxTreeServicePort + 'a>
         = NoopWalk
     where
