@@ -78,17 +78,15 @@ pub fn format_markdown_report(
         let status = if row.ok { "PASS" } else { "FAIL" };
         writeln!(
             out,
-            "| `{}` | {} | {} | {} | {} | {:.3} / {:.2} | {:.3} | {:.1} / {:.0} | {} | {} |",
+            "| `{}` | {} | {} | {} | {} | {:.3} | {:.3} | {:.1} | {} | {} |",
             row.target,
             row.pass,
             row.files,
             row.rules,
             row.parity,
             row.wall_s,
-            row.wall_budget_s,
             row.cpu_s,
             row.rss_mb,
-            row.rss_budget_mb,
             row.det,
             status
         )
@@ -213,7 +211,7 @@ pub(super) fn print_table(rows: &[GateRow], total_wall_s: f64) {
     let mut header = String::with_capacity(140);
     write!(
         &mut header,
-        "{:<18} {:<9} {:>6} {:>5} {:>13} {:>16} {:>8} {:>10} {:>8} {:>18} {:>9} {:>6}",
+        "{:<18} {:<9} {:>6} {:>5} {:>13} {:>13} {:>8} {:>10} {:>8} {:>13} {:>9} {:>6}",
         "Target",
         "Pass",
         "Files",
@@ -232,26 +230,20 @@ pub(super) fn print_table(rows: &[GateRow], total_wall_s: f64) {
     println!("{sep}");
     println!("{header}");
     println!("{sep}");
-    let mut wall_col = String::with_capacity(24);
-    let mut rss_col = String::with_capacity(24);
     for row in rows {
-        wall_col.clear();
-        write!(&mut wall_col, "{:.3}/{:.2}", row.wall_s, row.wall_budget_s).unwrap_or(());
-        rss_col.clear();
-        write!(&mut rss_col, "{:.1}/{:.0}", row.rss_mb, row.rss_budget_mb).unwrap_or(());
         let status = if row.ok { "PASS" } else { "FAIL" };
         println!(
-            "{:<18} {:<9} {:>6} {:>5} {:>13} {:>16} {:>8.3} {:>10.3} {:>8.3} {:>18} {:>9} {:>6}",
+            "{:<18} {:<9} {:>6} {:>5} {:>13} {:>13.3} {:>8.3} {:>10.3} {:>8.3} {:>13.1} {:>9} {:>6}",
             row.target,
             row.pass,
             row.files,
             row.rules,
             row.parity,
-            wall_col,
+            row.wall_s,
             row.cpu_s,
             row.process_wall_s,
             row.process_cpu_s,
-            rss_col,
+            row.rss_mb,
             row.det,
             status
         );

@@ -18,7 +18,7 @@ templates = [
   { template = "idiomatic.arch/asymptote-workspace", file = "asymptote.toml", description = "The workspace: the products as members, and the tools no product owns." },
   { template = "idiomatic.arch/tastemaker-lock", file = "tastemaker.lock", description = "This file's lock: the definition versions the root resolved." },
   { template = "idiomatic.arch/cargo-config", file = ".cargo/config.toml", description = "The Cargo configuration every workspace of the repository builds with: the linker, the debug info, the aliases (coverage with no threshold)." },
-  { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/budgets.toml", description = "Performance budgets for the E2E gate." },
+  { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/corpora.toml", description = "Corpus, oracle parity, and determinism manifest for the E2E gate." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/README.md", description = "E2E gate documentation." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/ENFORCEMENT.md", description = "E2E gate enforcement notes." },
   { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/HANDOFF.md", description = "E2E gate handoff notes." },

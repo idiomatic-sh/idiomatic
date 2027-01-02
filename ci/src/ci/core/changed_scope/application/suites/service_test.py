@@ -77,16 +77,12 @@ def test_suite_rows_include_only_scheduled_exclusive_checks() -> None:
         for row in scheduled
     )
     assert any(row["label"] == "ryo-32bit" and row["group"] == "32bit" for row in scheduled)
-    for prod in ("ryo", "tastemaker", "asymptote"):
-        mutant_tools = [row["tool"] for row in scheduled if row["product"] == prod and row["group"] == "mutations"]
-        assert mutant_tools == ["mutations/core", "mutations/cli"]
     assert not any(row["product"] in ("tastemaker", "asymptote") and row["group"] == "32bit" for row in scheduled)
     assert {g for row in scheduled for g in row["group"].split(",")} == {
         "tool-audit",
         "32bit",
         "cpu-instructions",
         "benchmarks",
-        "mutations",
         "model-check",
         "fuzz",
     }
@@ -105,9 +101,10 @@ def test_a_scheduled_row_whose_group_no_product_declares_is_refused() -> None:
 
 def test_verification_is_independent_per_product_and_optional_everywhere() -> None:
     required = ALL_GROUPS - {"model-check", "fuzz"}
-    declared = {"ryo": required, "tastemaker": {"mutations"}, "asymptote": {"mutations"}}
+    declared = {"ryo": required, "tastemaker": set(), "asymptote": set()}
     planner = Service(FakeManifest(), FakeGroups(declared))
     assert {row["group"] for row in planner.suite_rows()} == required | {"tool-audit"}
+    assert [row["group"] for row in planner.suite_rows("tastemaker")] == ["tool-audit"]
     declared.update(ryo=required | {"model-check"}, tastemaker={"fuzz"}, asymptote={"model-check", "fuzz"})
     rows = planner.suite_rows()
     assert [(row["product"], row["group"]) for row in rows if row["group"] in {"model-check", "fuzz"}] == [

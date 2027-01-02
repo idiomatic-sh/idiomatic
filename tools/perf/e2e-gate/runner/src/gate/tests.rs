@@ -25,7 +25,8 @@ fn archived_selection_and_observers_cannot_shrink_workload() {
     let work = tmp.path().join("work");
     fs::create_dir_all(&work).expect("work");
 
-    let cfg = TargetConfig {
+    let cfg = TargetCorpus {
+        lang: None,
         mode: String::from("python"),
         repo_rel: Some(String::from(".")),
         cache_repo_rel: None,
@@ -52,16 +53,6 @@ fn archived_selection_and_observers_cannot_shrink_workload() {
         dedup_compare: false,
         max_unknowns: 0,
         max_refused_files: 0,
-        max_cold_10w_wall_s: 1.0,
-        max_cold_10w_rss_mb: 100.0,
-        max_warm_10w_wall_s: 1.0,
-        max_warm_10w_rss_mb: 100.0,
-        max_cold_1w_wall_s: 1.0,
-        max_cold_1w_rss_mb: 100.0,
-        max_inc_1f_wall_s: None,
-        max_inc_1f_rss_mb: None,
-        max_inc_full_wall_s: None,
-        max_inc_full_rss_mb: None,
     };
     let (args, _) = build_base_args(
         &cfg,
@@ -119,11 +110,15 @@ fn archived_selection_and_observers_cannot_shrink_workload() {
     }
     assert_eq!(all_rules, discovered);
 
-    let budgets: BudgetsFile = toml::from_str(
-        &fs::read_to_string(repo_root.join("tools/perf/e2e-gate/budgets.toml")).expect("budgets"),
+    let corpora: CorporaFile = toml::from_str(
+        &fs::read_to_string(repo_root.join("tools/perf/e2e-gate/corpora.toml")).expect("corpora"),
     )
-    .expect("parse budgets");
-    for target in budgets.targets.values() {
+    .expect("parse corpora");
+    for (name, target) in &corpora.targets {
+        assert!(
+            target.lang.as_deref().is_some_and(|l| !l.trim().is_empty()),
+            "target {name} must declare a non-empty lang"
+        );
         if target.mode == "python" {
             assert_eq!(target.expected_rules, Some(all_rules.len()));
         }
@@ -273,12 +268,10 @@ fn write_reports_emits_report_json_markdown_and_bmf() {
         rules: 96,
         parity: String::from("164/164"),
         wall_s: 5.1,
-        wall_budget_s: 9.0,
         cpu_s: 20.4,
         process_wall_s: 5.3,
         process_cpu_s: 20.6,
         rss_mb: 3800.0,
-        rss_budget_mb: 5050.0,
         det: String::from("base"),
         effective_workers: Some(10),
         sha256_all: Some(String::from("deadbeef")),
@@ -381,9 +374,9 @@ fn clamped_worker_pool_does_not_claim_unverified_parallel_determinism() {
     let dir = tmp.path();
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/a.rs"), "fn a() {}\n").unwrap();
-    let mut budgets: BudgetsFile =
-        toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
-    let mut cfg = budgets.targets.remove("polars").unwrap();
+    let mut corpora: CorporaFile =
+        toml::from_str(&fs::read_to_string("../corpora.toml").unwrap()).unwrap();
+    let mut cfg = corpora.targets.remove("polars").unwrap();
     cfg.repo_path_override = Some(dir.to_owned());
     cfg.expected_rules = Some(1);
     cfg.sha256_unsorted = Some(format!("{:x}", Sha256::digest(PUBLICATION)));
@@ -400,8 +393,6 @@ fn clamped_worker_pool_does_not_claim_unverified_parallel_determinism() {
         include_incremental: false,
         incremental_scope: "file",
         work_dir: dir,
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
     let child = |_: &Path, args: &[String]| {
         if let Some(pair) = args
@@ -546,9 +537,9 @@ fn summary_requires_a_valid_publication_hash() {
 }
 
 #[test]
-fn budgets_reject_invalid_publication_pins() {
-    let budgets = fs::read_to_string("../budgets.toml").unwrap();
-    let config: BudgetsFile = toml::from_str(&budgets).expect("valid budgets");
+fn corpora_reject_invalid_publication_pins() {
+    let corpora = fs::read_to_string("../corpora.toml").unwrap();
+    let config: CorporaFile = toml::from_str(&corpora).expect("valid corpora");
     let pin = config.targets["polars"].sha256_unsorted.as_ref().unwrap();
     for invalid in [
         "a".repeat(63),
@@ -556,12 +547,129 @@ fn budgets_reject_invalid_publication_pins() {
         "A".repeat(64),
         "g".repeat(64),
     ] {
-        let err = toml::from_str::<BudgetsFile>(&budgets.replace(pin, &invalid))
+        let err = toml::from_str::<CorporaFile>(&corpora.replace(pin, &invalid))
             .unwrap_err()
             .to_string();
         assert!(
             err.contains("sha256_unsorted") && err.contains("64 lowercase hex"),
             "{err}"
+        );
+    }
+}
+
+#[test]
+fn corpora_rejects_hand_maintained_wall_and_rss_ceilings_and_bmf_is_sole_perf_ratchet() {
+    let corpora = fs::read_to_string("../corpora.toml").unwrap();
+    for forbidden in [
+        "max_cold_10w_wall_s = 1.0",
+        "max_cold_10w_rss_mb = 100.0",
+        "max_warm_10w_wall_s = 1.0",
+        "max_warm_10w_rss_mb = 100.0",
+        "max_cold_1w_wall_s = 1.0",
+        "max_cold_1w_rss_mb = 100.0",
+        "max_inc_1f_wall_s = 1.0",
+        "max_inc_full_rss_mb = 100.0",
+    ] {
+        let poisoned = format!("{corpora}\n{forbidden}\n");
+        let err = toml::from_str::<CorporaFile>(&poisoned)
+            .expect_err(&format!("corpora.toml must reject `{forbidden}`"))
+            .to_string();
+        assert!(
+            err.contains("unknown field"),
+            "expected deny_unknown_fields rejection for `{forbidden}`, got: {err}"
+        );
+    }
+
+    let parsed = parse_gate_cli(vec![
+        String::from("--nightly"),
+        String::from("--bmf"),
+        String::from("--corpora"),
+        String::from("tools/perf/e2e-gate/corpora.toml"),
+    ])
+    .expect("valid --nightly --bmf --corpora CLI");
+    assert!(parsed.nightly);
+    assert!(parsed.bmf);
+    assert_eq!(
+        parsed.corpora.as_deref(),
+        Some(Path::new("tools/perf/e2e-gate/corpora.toml"))
+    );
+    let legacy_err = parse_gate_cli(vec![String::from("--budgets"), String::from("old.toml")])
+        .expect_err("--budgets must be rejected");
+    assert!(legacy_err.contains("unknown gate argument"), "{legacy_err}");
+
+    // High wall time and Peak RSS do NOT fail corpus evaluation (Asymptote BMF owns perf ratchets),
+    // while exact measurements flow directly into format_bmf with all 5 Asymptote BMF measures.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(dir.join("src/a.rs"), "fn a() {}\n").unwrap();
+    let mut cfg = toml::from_str::<CorporaFile>(&corpora)
+        .unwrap()
+        .targets
+        .remove("polars")
+        .unwrap();
+    cfg.repo_path_override = Some(dir.to_owned());
+    cfg.expected_rules = Some(1);
+    cfg.sha256_unsorted = Some(format!("{:x}", Sha256::digest(PUBLICATION)));
+    let run = GateRun {
+        binary: dir,
+        gate_dir: dir,
+        evidence_root: Some(dir),
+        targets_cache: dir,
+        py_pack: dir,
+        rs_pack: dir,
+        ts_pack: dir,
+        workers: 10,
+        include_1w: true,
+        include_incremental: false,
+        incremental_scope: "file",
+        work_dir: dir,
+    };
+    let child = |_: &Path, args: &[String]| {
+        if let Some(pair) = args
+            .windows(2)
+            .find(|pair| pair[0] == "--dump-unsorted-jsonl")
+        {
+            fs::write(&pair[1], PUBLICATION).unwrap();
+        }
+        let is_warm = args.iter().any(|a| a == "--cache-dir")
+            && !args.iter().any(|a| a == "--dump-unsorted-jsonl");
+        let mut s = child_summary_for_pass(PUBLICATION, is_warm);
+        if args.windows(2).any(|pair| pair == ["--workers", "1"]) {
+            s["effective_workers"] = 1.into();
+        }
+        // Deliberately far above legacy wall/RSS ceilings; parity/determinism are clean.
+        s["wall_ms"] = 999_000.0.into();
+        s["cpu_ms"] = 1_234_500.0.into();
+        s["proc_wall_s"] = 1_000.5.into();
+        s["proc_cpu_s"] = 1_235.25.into();
+        s["peak_rss_mb"] = 99_999.5.into();
+        Ok(ChildRun {
+            rc: 0,
+            proc_wall_s: 1_000.5,
+            stderr: String::new(),
+            stdout: s.to_string(),
+        })
+    };
+    let (rows, failures) = evaluate_target("polars", &cfg, &run, child).unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.ok));
+    let bmf = format_bmf(&rows);
+    for bench in ["polars/cold-10w", "polars/warm-10w", "polars/cold-1w"] {
+        assert_eq!(bmf[bench]["wall_s"]["value"], serde_json::json!(999.0));
+        assert_eq!(bmf[bench]["cpu_s"]["value"], serde_json::json!(1234.5));
+        assert_eq!(
+            bmf[bench]["process_wall_s"]["value"],
+            serde_json::json!(1000.5)
+        );
+        assert_eq!(
+            bmf[bench]["process_cpu_s"]["value"],
+            serde_json::json!(1235.25)
+        );
+        assert_eq!(
+            bmf[bench]["peak_rss_mb"]["value"],
+            serde_json::json!(99999.5)
         );
     }
 }
@@ -577,9 +685,9 @@ fn publication_gate(
     let dir = tmp.path();
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/a.rs"), "fn a() {}\n").unwrap();
-    let mut budgets: BudgetsFile =
-        toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
-    let mut cfg = budgets.targets.remove("polars").unwrap();
+    let mut corpora: CorporaFile =
+        toml::from_str(&fs::read_to_string("../corpora.toml").unwrap()).unwrap();
+    let mut cfg = corpora.targets.remove("polars").unwrap();
     cfg.repo_path_override = Some(dir.to_owned());
     cfg.expected_rules = Some(1);
     cfg.sha256_unsorted = pin.map(|data| format!("{:x}", Sha256::digest(data)));
@@ -600,8 +708,6 @@ fn publication_gate(
         include_incremental: false,
         incremental_scope: "file",
         work_dir: dir,
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
     let mut streams = summaries.into_iter();
     let child = |_: &Path, args: &[String]| {
@@ -743,9 +849,9 @@ fn warm_replay_fails_when_zero_hit_file_is_dropped() {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/a.rs"), "fn a() {}\n").unwrap();
     fs::write(dir.join("src/b.rs"), "fn b() {}\n").unwrap();
-    let mut budgets: BudgetsFile =
-        toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
-    let mut cfg = budgets.targets.remove("polars").unwrap();
+    let mut corpora: CorporaFile =
+        toml::from_str(&fs::read_to_string("../corpora.toml").unwrap()).unwrap();
+    let mut cfg = corpora.targets.remove("polars").unwrap();
     cfg.repo_path_override = Some(dir.to_owned());
     cfg.expected_rules = Some(1);
     cfg.sha256_unsorted = None;
@@ -763,8 +869,6 @@ fn warm_replay_fails_when_zero_hit_file_is_dropped() {
         include_incremental: false,
         incremental_scope: "file",
         work_dir: dir,
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
     let child = |_: &Path, args: &[String]| {
         if let Some(pair) = args
@@ -817,9 +921,9 @@ fn oxlint_refusal_fixture_still_enforces_ceiling_on_unexpected_refusals() {
         "{\"file\":\"bad.js\",\"message\":\"syntax error\",\"spans\":[]}\n",
     )
     .unwrap();
-    let mut budgets: BudgetsFile =
-        toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
-    let mut cfg = budgets.targets.remove("polars").unwrap();
+    let mut corpora: CorporaFile =
+        toml::from_str(&fs::read_to_string("../corpora.toml").unwrap()).unwrap();
+    let mut cfg = corpora.targets.remove("polars").unwrap();
     cfg.repo_path_override = Some(dir.to_owned());
     cfg.expected_rules = Some(1);
     cfg.sha256_unsorted = None;
@@ -839,8 +943,6 @@ fn oxlint_refusal_fixture_still_enforces_ceiling_on_unexpected_refusals() {
         include_incremental: false,
         incremental_scope: "file",
         work_dir: dir,
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
 
     let repo_two = dir.join("repo_two");
@@ -958,7 +1060,8 @@ fn incremental_file_and_repo_scopes_pass_on_two_file_corpus_with_unchanged_refus
     )
     .unwrap();
 
-    let base_cfg = TargetConfig {
+    let base_cfg = TargetCorpus {
+        lang: None,
         mode: String::from("python"),
         repo_rel: None,
         cache_repo_rel: None,
@@ -985,16 +1088,6 @@ fn incremental_file_and_repo_scopes_pass_on_two_file_corpus_with_unchanged_refus
         dedup_compare: false,
         max_unknowns: 0,
         max_refused_files: 1,
-        max_cold_10w_wall_s: 30.0,
-        max_cold_10w_rss_mb: 4096.0,
-        max_warm_10w_wall_s: 30.0,
-        max_warm_10w_rss_mb: 4096.0,
-        max_cold_1w_wall_s: 30.0,
-        max_cold_1w_rss_mb: 4096.0,
-        max_inc_1f_wall_s: Some(30.0),
-        max_inc_1f_rss_mb: Some(4096.0),
-        max_inc_full_wall_s: Some(30.0),
-        max_inc_full_rss_mb: Some(4096.0),
     };
 
     let real_runner = |_: &Path, args: &[String]| match crate::run_cli_args_to_json(args) {
@@ -1029,8 +1122,6 @@ fn incremental_file_and_repo_scopes_pass_on_two_file_corpus_with_unchanged_refus
             include_incremental: true,
             incremental_scope: scope,
             work_dir: &work,
-            multiworker_wall_scale: 1.0,
-            single_wall_scale: 1.0,
         };
         let (rows, failures) =
             evaluate_target(&format!("py2f-{scope}"), &base_cfg, &run, real_runner).unwrap();
@@ -1160,9 +1251,9 @@ fn gate_rejects_warm_path_swap_unpinned_edit_missing_dump_and_disappeared_refusa
     )
     .unwrap();
 
-    let mut budgets: BudgetsFile =
-        toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
-    let mut cfg = budgets.targets.remove("polars").unwrap();
+    let mut corpora: CorporaFile =
+        toml::from_str(&fs::read_to_string("../corpora.toml").unwrap()).unwrap();
+    let mut cfg = corpora.targets.remove("polars").unwrap();
     cfg.repo_path_override = Some(dir.to_owned());
     cfg.expected_rules = Some(1);
     cfg.sha256_unsorted = None;
@@ -1184,8 +1275,6 @@ fn gate_rejects_warm_path_swap_unpinned_edit_missing_dump_and_disappeared_refusa
         include_incremental: false,
         incremental_scope: "file",
         work_dir: &work1,
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
     let child_swap = |_: &Path, args: &[String]| {
         if let Some(pair) = args
@@ -1360,9 +1449,9 @@ fn gate_enforces_independent_cold_inventory_unconditional_zero_hit_edit_and_full
     fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
     fs::write(repo.join("b.rs"), "fn b() {}\n").unwrap();
 
-    let mut budgets: BudgetsFile =
-        toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
-    let mut cfg = budgets.targets.remove("polars").unwrap();
+    let mut corpora: CorporaFile =
+        toml::from_str(&fs::read_to_string("../corpora.toml").unwrap()).unwrap();
+    let mut cfg = corpora.targets.remove("polars").unwrap();
     cfg.repo_path_override = Some(repo.clone());
     cfg.expected_rules = Some(1);
     cfg.sha256_unsorted = None;
@@ -1385,8 +1474,6 @@ fn gate_enforces_independent_cold_inventory_unconditional_zero_hit_edit_and_full
         include_incremental: false,
         incremental_scope: "file",
         work_dir: &work_a,
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
     let child_consistent_dup = |_: &Path, args: &[String]| {
         if let Some(pair) = args
@@ -1676,9 +1763,9 @@ fn r6_26_rejects_wrong_live_file_in_inc_full_non_unit_1w_workers_and_zero_rss() 
     fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
     fs::write(repo.join("b.rs"), "fn b() {}\n").unwrap();
 
-    let mut budgets: BudgetsFile =
-        toml::from_str(&fs::read_to_string("../budgets.toml").unwrap()).unwrap();
-    let mut cfg = budgets.targets.remove("polars").unwrap();
+    let mut corpora: CorporaFile =
+        toml::from_str(&fs::read_to_string("../corpora.toml").unwrap()).unwrap();
+    let mut cfg = corpora.targets.remove("polars").unwrap();
     cfg.repo_path_override = Some(repo);
     cfg.expected_rules = Some(1);
     cfg.sha256_unsorted = None;
@@ -1702,8 +1789,6 @@ fn r6_26_rejects_wrong_live_file_in_inc_full_non_unit_1w_workers_and_zero_rss() 
         include_incremental: true,
         incremental_scope: "full",
         work_dir: &work_inc,
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
     let cold_hit = "{\"rule\":\"R\",\"file\":\"a.rs\",\"start\":0,\"end\":2}\n";
     let child_wrong_live_and_wrong_1w = |_: &Path, args: &[String]| {

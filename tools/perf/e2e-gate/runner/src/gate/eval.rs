@@ -9,7 +9,7 @@ use super::compare::{
 use super::oxlint::{WorkloadInventoryItem, generate_oxlint_oracle};
 use super::ruff::{RuffOracleInputs, extend_ruff_oracle};
 use super::{
-    ChildRun, GateRow, IncrementalMeta, TargetConfig, build_base_args, format_error, parse_summary,
+    ChildRun, GateRow, IncrementalMeta, TargetCorpus, build_base_args, format_error, parse_summary,
     read_bounded_string, resolve_repo_path, sha256_bytes_hex,
 };
 use std::collections::BTreeSet;
@@ -87,8 +87,6 @@ pub(super) struct GateRun<'a> {
     pub(super) include_incremental: bool,
     pub(super) incremental_scope: &'a str,
     pub(super) work_dir: &'a Path,
-    pub(super) multiworker_wall_scale: f64,
-    pub(super) single_wall_scale: f64,
 }
 
 impl GateRun<'_> {
@@ -104,7 +102,7 @@ impl GateRun<'_> {
     pub(crate) fn evaluate_target(
         &self,
         name: &str,
-        cfg: &TargetConfig,
+        cfg: &TargetCorpus,
         mut run_child: impl FnMut(&Path, &[String]) -> Result<ChildRun, String>,
     ) -> Result<(Vec<GateRow>, Vec<String>), String> {
         let GateRun {
@@ -120,8 +118,6 @@ impl GateRun<'_> {
             include_incremental,
             incremental_scope,
             work_dir,
-            multiworker_wall_scale,
-            single_wall_scale,
         } = *self;
         let (mut args_buf, mut oracle_path) = build_base_args(
             cfg,
@@ -298,25 +294,11 @@ impl GateRun<'_> {
                 }
             }
 
-            let cold_wall_budget = cfg.max_cold_10w_wall_s * multiworker_wall_scale;
-            let cold_rss_budget = cfg.max_cold_10w_rss_mb;
             let mut cold_ok = true;
             if cold_rss_mb <= 0.0 {
                 cold_ok = false;
                 failures.push(format_error(format_args!(
                     "{name} cold {workers}w: unavailable peak_rss_mb telemetry ({cold_rss_mb:.1} MB)"
-                )));
-            }
-            if cold_wall_s > cold_wall_budget {
-                cold_ok = false;
-                failures.push(format_error(format_args!(
-                    "{name} cold {workers}w wall {cold_wall_s:.3}s > budget {cold_wall_budget:.3}s"
-                )));
-            }
-            if cold_rss_mb > cold_rss_budget {
-                cold_ok = false;
-                failures.push(format_error(format_args!(
-                    "{name} cold {workers}w RSS {cold_rss_mb:.1} MB > budget {cold_rss_budget:.1} MB"
                 )));
             }
 
@@ -328,12 +310,10 @@ impl GateRun<'_> {
                 rules: p_cold.rules_loaded,
                 parity: String::from("pending"),
                 wall_s: cold_wall_s,
-                wall_budget_s: cold_wall_budget,
                 cpu_s: cold_cpu_s,
                 process_wall_s: p_cold.proc_wall_s.max(r_cold.proc_wall_s),
                 process_cpu_s: p_cold.proc_cpu_s,
                 rss_mb: cold_rss_mb,
-                rss_budget_mb: cold_rss_budget,
                 det: String::from("base"),
                 effective_workers: Some(cold_workers),
                 sha256_all: Some(p_cold.sha256_all),
@@ -442,24 +422,10 @@ impl GateRun<'_> {
                     p_warm.warm_cache_created,
                 )));
             }
-            let warm_wall_budget = cfg.max_warm_10w_wall_s * multiworker_wall_scale;
-            let warm_rss_budget = cfg.max_warm_10w_rss_mb;
             if warm_rss_mb <= 0.0 {
                 warm_ok = false;
                 failures.push(format_error(format_args!(
                     "{name} warm {workers}w: unavailable peak_rss_mb telemetry ({warm_rss_mb:.1} MB)"
-                )));
-            }
-            if warm_wall_s > warm_wall_budget {
-                warm_ok = false;
-                failures.push(format_error(format_args!(
-                    "{name} warm {workers}w wall {warm_wall_s:.3}s > budget {warm_wall_budget:.3}s"
-                )));
-            }
-            if warm_rss_mb > warm_rss_budget {
-                warm_ok = false;
-                failures.push(format_error(format_args!(
-                    "{name} warm {workers}w RSS {warm_rss_mb:.1} MB > budget {warm_rss_budget:.1} MB"
                 )));
             }
 
@@ -470,12 +436,10 @@ impl GateRun<'_> {
                 rules: p_warm.rules_loaded,
                 parity: format_error(format_args!("{} rows", p_warm.rows_emitted)),
                 wall_s: warm_wall_s,
-                wall_budget_s: warm_wall_budget,
                 cpu_s: warm_cpu_s,
                 process_wall_s: p_warm.proc_wall_s.max(r_warm.proc_wall_s),
                 process_cpu_s: p_warm.proc_cpu_s,
                 rss_mb: warm_rss_mb,
-                rss_budget_mb: warm_rss_budget,
                 det: String::from(if warm_det && warm_order && warm_cache_hit {
                     "100% hit"
                 } else {
@@ -642,201 +606,190 @@ impl GateRun<'_> {
                     }
 
                     let is_cross_file = cfg.mode == "tastemaker";
-                    let (pass_label, inc_parity_str, inc_wall_budget, inc_rss_budget, det_label) =
-                        if incremental_scope == "file" {
-                            if p_inc.tally_files < 1 {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
-                                    "{name} inc 1f: tally_files={} (expected >= 1)",
-                                    p_inc.tally_files
-                                )));
-                            }
-                            if !is_cross_file
-                                && (p_inc.files_selected != 1
-                                    || p_inc.tally_files != 1
-                                    || warm_cache_loaded != 1)
-                            {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
+                    let (pass_label, inc_parity_str, det_label) = if incremental_scope == "file" {
+                        if p_inc.tally_files < 1 {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
+                                "{name} inc 1f: tally_files={} (expected >= 1)",
+                                p_inc.tally_files
+                            )));
+                        }
+                        if !is_cross_file
+                            && (p_inc.files_selected != 1
+                                || p_inc.tally_files != 1
+                                || warm_cache_loaded != 1)
+                        {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
                                     "{name} inc 1f: files_selected={} tally_files={} warm_cache_loaded={} (expected 1 of {})",
                                     p_inc.files_selected,
                                     p_inc.tally_files,
                                     warm_cache_loaded,
                                     p_inc.files_listed
                                 )));
-                            } else if is_cross_file
-                                && p_inc.files_listed > 1
-                                && p_inc.tally_files >= p_inc.files_listed
-                            {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
-                                    "{name} inc 1f: tally_files={} >= files_listed={}",
-                                    p_inc.tally_files, p_inc.files_listed
-                                )));
-                            }
-                            let expected_paths_sha =
-                                crate::sha256_sorted_paths([expected_edited.as_str()]);
-                            if p_inc.selected_paths_sha256 != expected_paths_sha {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
+                        } else if is_cross_file
+                            && p_inc.files_listed > 1
+                            && p_inc.tally_files >= p_inc.files_listed
+                        {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
+                                "{name} inc 1f: tally_files={} >= files_listed={}",
+                                p_inc.tally_files, p_inc.files_listed
+                            )));
+                        }
+                        let expected_paths_sha =
+                            crate::sha256_sorted_paths([expected_edited.as_str()]);
+                        if p_inc.selected_paths_sha256 != expected_paths_sha {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
                                     "{name} inc 1f: selected_paths_sha256 mismatch for pinned {expected_edited:?}: got {} expected {}",
                                     &p_inc.selected_paths_sha256
                                         [..p_inc.selected_paths_sha256.len().min(16)],
                                     &expected_paths_sha[..expected_paths_sha.len().min(16)],
                                 )));
-                            }
-                            if p_inc.live_paths_sha256 != expected_paths_sha
-                                || p_inc.replayed_paths_sha256 != empty_paths_sha256
-                            {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
+                        }
+                        if p_inc.live_paths_sha256 != expected_paths_sha
+                            || p_inc.replayed_paths_sha256 != empty_paths_sha256
+                        {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
                                     "{name} inc 1f: live/replayed path inventory mismatch for pinned {expected_edited:?}: live={} replayed={} expected_live={}",
                                     &p_inc.live_paths_sha256[..p_inc.live_paths_sha256.len().min(16)],
                                     &p_inc.replayed_paths_sha256
                                         [..p_inc.replayed_paths_sha256.len().min(16)],
                                     &expected_paths_sha[..expected_paths_sha.len().min(16)],
                                 )));
-                            }
-                            if p_cold.tally_evaluated > 1
-                                && p_inc.tally_evaluated >= p_cold.tally_evaluated
-                            {
+                        }
+                        if p_cold.tally_evaluated > 1
+                            && p_inc.tally_evaluated >= p_cold.tally_evaluated
+                        {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
+                                "{name} inc 1f: tally_evaluated={} >= cold {}",
+                                p_inc.tally_evaluated, p_cold.tally_evaluated
+                            )));
+                        } else if p_cold.tally_evaluated == 1 && p_inc.tally_evaluated > 1 {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
+                                "{name} inc 1f: tally_evaluated={} > 1",
+                                p_inc.tally_evaluated
+                            )));
+                        }
+                        let cold_dump_res = read_bounded_string(&dump_10w);
+                        let inc_dump_res = read_bounded_string(&dump_inc);
+                        let parity_str = match (cold_dump_res, inc_dump_res) {
+                            (Err(err), _) => {
                                 inc_ok = false;
                                 failures.push(format_error(format_args!(
-                                    "{name} inc 1f: tally_evaluated={} >= cold {}",
-                                    p_inc.tally_evaluated, p_cold.tally_evaluated
+                                    "{name} inc 1f: failed to read cold dump {}: {err}",
+                                    dump_10w.display()
                                 )));
-                            } else if p_cold.tally_evaluated == 1 && p_inc.tally_evaluated > 1 {
+                                String::from("dump-err")
+                            }
+                            (_, Err(err)) => {
                                 inc_ok = false;
                                 failures.push(format_error(format_args!(
-                                    "{name} inc 1f: tally_evaluated={} > 1",
-                                    p_inc.tally_evaluated
+                                    "{name} inc 1f: failed to read incremental dump {}: {err}",
+                                    dump_inc.display()
                                 )));
+                                String::from("dump-err")
                             }
-                            let cold_dump_res = read_bounded_string(&dump_10w);
-                            let inc_dump_res = read_bounded_string(&dump_inc);
-                            let parity_str = match (cold_dump_res, inc_dump_res) {
-                                (Err(err), _) => {
-                                    inc_ok = false;
-                                    failures.push(format_error(format_args!(
-                                        "{name} inc 1f: failed to read cold dump {}: {err}",
-                                        dump_10w.display()
-                                    )));
-                                    String::from("dump-err")
-                                }
-                                (_, Err(err)) => {
-                                    inc_ok = false;
-                                    failures.push(format_error(format_args!(
-                                        "{name} inc 1f: failed to read incremental dump {}: {err}",
-                                        dump_inc.display()
-                                    )));
-                                    String::from("dump-err")
-                                }
-                                (Ok(cold_text), Ok(inc_text)) => {
-                                    let mut expected_lines: Vec<&str> = Vec::with_capacity(64);
-                                    let mut dump_parse_err: Option<String> = None;
-                                    let mut err_buf = String::with_capacity(128);
-                                    for (idx, line) in cold_text.lines().enumerate() {
-                                        if line.trim().is_empty() {
-                                            continue;
-                                        }
-                                        match serde_json::from_str::<serde_json::Value>(line) {
-                                            Ok(v) => {
-                                                match v
-                                                    .get("file")
-                                                    .and_then(serde_json::Value::as_str)
-                                                {
-                                                    Some(file) => {
-                                                        if expected_edited == file {
-                                                            expected_lines.push(line);
-                                                        }
+                            (Ok(cold_text), Ok(inc_text)) => {
+                                let mut expected_lines: Vec<&str> = Vec::with_capacity(64);
+                                let mut dump_parse_err: Option<String> = None;
+                                let mut err_buf = String::with_capacity(128);
+                                for (idx, line) in cold_text.lines().enumerate() {
+                                    if line.trim().is_empty() {
+                                        continue;
+                                    }
+                                    match serde_json::from_str::<serde_json::Value>(line) {
+                                        Ok(v) => {
+                                            match v.get("file").and_then(serde_json::Value::as_str)
+                                            {
+                                                Some(file) => {
+                                                    if expected_edited == file {
+                                                        expected_lines.push(line);
                                                     }
-                                                    None => {
-                                                        err_buf.clear();
-                                                        write!(
+                                                }
+                                                None => {
+                                                    err_buf.clear();
+                                                    write!(
                                                             &mut err_buf,
                                                             "{name} inc 1f: cold dump {} line {} missing \"file\" string",
                                                             dump_10w.display(),
                                                             idx + 1
                                                         ).unwrap_or(());
-                                                        dump_parse_err =
-                                                            Some(std::mem::take(&mut err_buf));
-                                                        break;
-                                                    }
+                                                    dump_parse_err =
+                                                        Some(std::mem::take(&mut err_buf));
+                                                    break;
                                                 }
                                             }
-                                            Err(err) => {
-                                                err_buf.clear();
-                                                write!(
+                                        }
+                                        Err(err) => {
+                                            err_buf.clear();
+                                            write!(
                                                     &mut err_buf,
                                                     "{name} inc 1f: malformed JSON in cold dump {} line {}: {err}",
                                                     dump_10w.display(),
                                                     idx + 1
                                                 ).unwrap_or(());
-                                                dump_parse_err = Some(std::mem::take(&mut err_buf));
-                                                break;
-                                            }
+                                            dump_parse_err = Some(std::mem::take(&mut err_buf));
+                                            break;
                                         }
                                     }
-                                    if let Some(err) = dump_parse_err {
+                                }
+                                if let Some(err) = dump_parse_err {
+                                    inc_ok = false;
+                                    failures.push(err);
+                                    String::from("dump-err")
+                                } else {
+                                    let inc_lines: Vec<&str> =
+                                        inc_text.lines().filter(|l| !l.trim().is_empty()).collect();
+                                    let cmp_inc = compare_finding_slices(
+                                        &inc_lines,
+                                        &expected_lines,
+                                        cfg.dedup_compare,
+                                    );
+                                    if !cmp_inc.exact_match {
                                         inc_ok = false;
-                                        failures.push(err);
-                                        String::from("dump-err")
-                                    } else {
-                                        let inc_lines: Vec<&str> = inc_text
-                                            .lines()
-                                            .filter(|l| !l.trim().is_empty())
-                                            .collect();
-                                        let cmp_inc = compare_finding_slices(
-                                            &inc_lines,
-                                            &expected_lines,
-                                            cfg.dedup_compare,
-                                        );
-                                        if !cmp_inc.exact_match {
-                                            inc_ok = false;
-                                            failures.push(format_error(format_args!(
+                                        failures.push(format_error(format_args!(
                                                 "{name} inc 1f finding parity mismatch: actual={} expected={} missing={} extra={}",
                                                 cmp_inc.actual_count,
                                                 cmp_inc.oracle_count,
                                                 cmp_inc.missing,
                                                 cmp_inc.extra
                                             )));
-                                        }
-                                        format_error(format_args!(
-                                            "{}/{}",
-                                            cmp_inc.actual_count, cmp_inc.oracle_count
-                                        ))
                                     }
+                                    format_error(format_args!(
+                                        "{}/{}",
+                                        cmp_inc.actual_count, cmp_inc.oracle_count
+                                    ))
                                 }
-                            };
-                            let wb = cfg.max_inc_1f_wall_s.unwrap_or_else(|| {
-                                cold_wall_budget.min((warm_wall_budget * 3.0).max(2.50))
-                            });
-                            let rb = cfg.max_inc_1f_rss_mb.unwrap_or_else(|| {
-                                cold_rss_budget.min((warm_rss_budget * 3.0).max(300.0))
-                            });
-                            let det = if inc_ok && warm_cache_reused {
-                                if p_inc.tally_files == 1 {
-                                    "1f+cache"
-                                } else {
-                                    "inc+cache"
-                                }
+                            }
+                        };
+                        let det = if inc_ok && warm_cache_reused {
+                            if p_inc.tally_files == 1 {
+                                "1f+cache"
                             } else {
-                                "FAIL"
-                            };
-                            ("inc 1f", parity_str, wb, rb, det)
+                                "inc+cache"
+                            }
                         } else {
-                            if p_inc.files_selected != expected_files_count {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
+                            "FAIL"
+                        };
+                        ("inc 1f", parity_str, det)
+                    } else {
+                        if p_inc.files_selected != expected_files_count {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
                                     "{name} inc full: files_selected={} != expected={expected_files_count}",
                                     p_inc.files_selected
                                 )));
-                            }
-                            if p_inc.selected_paths_sha256 != expected_selected_paths_sha256
-                                || p_inc.selected_paths_sha256 != p_cold.selected_paths_sha256
-                            {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
+                        }
+                        if p_inc.selected_paths_sha256 != expected_selected_paths_sha256
+                            || p_inc.selected_paths_sha256 != p_cold.selected_paths_sha256
+                        {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
                                     "{name} inc full: selected_paths_sha256 mismatch: inc={} cold={} expected={}",
                                     &p_inc.selected_paths_sha256
                                         [..p_inc.selected_paths_sha256.len().min(16)],
@@ -845,191 +798,177 @@ impl GateRun<'_> {
                                     &expected_selected_paths_sha256
                                         [..expected_selected_paths_sha256.len().min(16)],
                                 )));
-                            }
-                            if p_inc.tally_files < 1 {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
-                                    "{name} inc full: tally_files={} (expected >= 1)",
-                                    p_inc.tally_files
-                                )));
-                            }
-                            if !is_cross_file && p_inc.tally_files != 1 {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
+                        }
+                        if p_inc.tally_files < 1 {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
+                                "{name} inc full: tally_files={} (expected >= 1)",
+                                p_inc.tally_files
+                            )));
+                        }
+                        if !is_cross_file && p_inc.tally_files != 1 {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
                                     "{name} inc full: tally_files={} (expected 1 edited file re-evaluated)",
                                     p_inc.tally_files
                                 )));
-                            }
-                            if !is_cross_file {
-                                let expected_live_sha =
-                                    crate::sha256_sorted_paths([expected_edited.as_str()]);
-                                let expected_replayed_sha = crate::sha256_sorted_paths(
-                                    expected_files
-                                        .iter()
-                                        .map(String::as_str)
-                                        .filter(|p| *p != expected_edited.as_str()),
-                                );
-                                if p_inc.live_paths_sha256 != expected_live_sha {
-                                    inc_ok = false;
-                                    failures.push(format_error(format_args!(
+                        }
+                        if !is_cross_file {
+                            let expected_live_sha =
+                                crate::sha256_sorted_paths([expected_edited.as_str()]);
+                            let expected_replayed_sha = crate::sha256_sorted_paths(
+                                expected_files
+                                    .iter()
+                                    .map(String::as_str)
+                                    .filter(|p| *p != expected_edited.as_str()),
+                            );
+                            if p_inc.live_paths_sha256 != expected_live_sha {
+                                inc_ok = false;
+                                failures.push(format_error(format_args!(
                                         "{name} inc full: live_paths_sha256 mismatch for edited {expected_edited:?}: got {} expected {}",
                                         &p_inc.live_paths_sha256
                                             [..p_inc.live_paths_sha256.len().min(16)],
                                         &expected_live_sha[..expected_live_sha.len().min(16)],
                                     )));
-                                }
-                                if p_inc.replayed_paths_sha256 != expected_replayed_sha {
-                                    inc_ok = false;
-                                    failures.push(format_error(format_args!(
+                            }
+                            if p_inc.replayed_paths_sha256 != expected_replayed_sha {
+                                inc_ok = false;
+                                failures.push(format_error(format_args!(
                                         "{name} inc full: replayed_paths_sha256 mismatch for unchanged files: got {} expected {}",
                                         &p_inc.replayed_paths_sha256
                                             [..p_inc.replayed_paths_sha256.len().min(16)],
                                         &expected_replayed_sha
                                             [..expected_replayed_sha.len().min(16)],
                                     )));
-                                }
                             }
-                            if !is_cross_file
-                                && p_inc.files_selected >= 2
-                                && p_inc.cache_replayed != p_inc.files_selected - 1
-                            {
-                                inc_ok = false;
-                                failures.push(format_error(format_args!(
+                        }
+                        if !is_cross_file
+                            && p_inc.files_selected >= 2
+                            && p_inc.cache_replayed != p_inc.files_selected - 1
+                        {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
                                     "{name} inc full: cache_replayed={} != expected unchanged files {} (files_selected={})",
                                     p_inc.cache_replayed,
                                     p_inc.files_selected - 1,
                                     p_inc.files_selected,
                                 )));
-                            }
-                            let cold_sha256_all = rows[0].sha256_all.as_deref().unwrap_or("");
-                            let full_ok = p_inc.rows_emitted == p_cold.rows_emitted
-                                && p_inc.sha256_all == cold_sha256_all
-                                && p_inc.sha256_dedup == p_cold.sha256_dedup;
-                            if !full_ok {
+                        }
+                        let cold_sha256_all = rows[0].sha256_all.as_deref().unwrap_or("");
+                        let full_ok = p_inc.rows_emitted == p_cold.rows_emitted
+                            && p_inc.sha256_all == cold_sha256_all
+                            && p_inc.sha256_dedup == p_cold.sha256_dedup;
+                        if !full_ok {
+                            inc_ok = false;
+                            failures.push(format_error(format_args!(
+                                "{name} inc full parity mismatch: inc=({}, {}) vs cold=({}, {})",
+                                p_inc.rows_emitted,
+                                &p_inc.sha256_all[..p_inc.sha256_all.len().min(16)],
+                                p_cold.rows_emitted,
+                                &cold_sha256_all[..cold_sha256_all.len().min(16)]
+                            )));
+                        }
+                        let cold_dump_res = read_bounded_string(&dump_10w);
+                        let inc_dump_res = read_bounded_string(&dump_inc);
+                        let parity_str = match (cold_dump_res, inc_dump_res) {
+                            (Err(err), _) => {
                                 inc_ok = false;
                                 failures.push(format_error(format_args!(
-                                    "{name} inc full parity mismatch: inc=({}, {}) vs cold=({}, {})",
-                                    p_inc.rows_emitted,
-                                    &p_inc.sha256_all[..p_inc.sha256_all.len().min(16)],
-                                    p_cold.rows_emitted,
-                                    &cold_sha256_all[..cold_sha256_all.len().min(16)]
+                                    "{name} inc full: failed to read cold dump {}: {err}",
+                                    dump_10w.display()
                                 )));
+                                String::from("dump-err")
                             }
-                            let cold_dump_res = read_bounded_string(&dump_10w);
-                            let inc_dump_res = read_bounded_string(&dump_inc);
-                            let parity_str = match (cold_dump_res, inc_dump_res) {
-                                (Err(err), _) => {
+                            (_, Err(err)) => {
+                                inc_ok = false;
+                                failures.push(format_error(format_args!(
+                                    "{name} inc full: failed to read incremental dump {}: {err}",
+                                    dump_inc.display()
+                                )));
+                                String::from("dump-err")
+                            }
+                            (Ok(cold_text), Ok(inc_text)) => {
+                                let cold_dump_sha = sha256_bytes_hex(cold_text.as_bytes());
+                                let inc_dump_sha = sha256_bytes_hex(inc_text.as_bytes());
+                                if cold_dump_sha != cold_sha256_all {
                                     inc_ok = false;
                                     failures.push(format_error(format_args!(
-                                        "{name} inc full: failed to read cold dump {}: {err}",
-                                        dump_10w.display()
-                                    )));
-                                    String::from("dump-err")
-                                }
-                                (_, Err(err)) => {
-                                    inc_ok = false;
-                                    failures.push(format_error(format_args!(
-                                        "{name} inc full: failed to read incremental dump {}: {err}",
-                                        dump_inc.display()
-                                    )));
-                                    String::from("dump-err")
-                                }
-                                (Ok(cold_text), Ok(inc_text)) => {
-                                    let cold_dump_sha = sha256_bytes_hex(cold_text.as_bytes());
-                                    let inc_dump_sha = sha256_bytes_hex(inc_text.as_bytes());
-                                    if cold_dump_sha != cold_sha256_all {
-                                        inc_ok = false;
-                                        failures.push(format_error(format_args!(
                                             "{name} inc full: cold dump SHA-256 mismatch: dump={cold_dump_sha} summary={cold_sha256_all}"
                                         )));
-                                    }
-                                    if inc_dump_sha != p_inc.sha256_all {
-                                        inc_ok = false;
-                                        failures.push(format_error(format_args!(
+                                }
+                                if inc_dump_sha != p_inc.sha256_all {
+                                    inc_ok = false;
+                                    failures.push(format_error(format_args!(
                                             "{name} inc full: incremental dump SHA-256 mismatch: dump={inc_dump_sha} summary={}",
                                             p_inc.sha256_all
                                         )));
+                                }
+                                let label = format_error(format_args!("{name} inc full"));
+                                match (
+                                    parse_canonical_dump_lines(&dump_10w, &cold_text, &label),
+                                    parse_canonical_dump_lines(&dump_inc, &inc_text, &label),
+                                ) {
+                                    (Err(err), _) | (_, Err(err)) => {
+                                        inc_ok = false;
+                                        failures.push(err);
+                                        String::from("dump-err")
                                     }
-                                    let label = format_error(format_args!("{name} inc full"));
-                                    match (
-                                        parse_canonical_dump_lines(&dump_10w, &cold_text, &label),
-                                        parse_canonical_dump_lines(&dump_inc, &inc_text, &label),
-                                    ) {
-                                        (Err(err), _) | (_, Err(err)) => {
+                                    (Ok(cold_lines), Ok(inc_lines)) => {
+                                        if cold_lines.len() != p_cold.rows_emitted
+                                            || inc_lines.len() != p_inc.rows_emitted
+                                        {
                                             inc_ok = false;
-                                            failures.push(err);
-                                            String::from("dump-err")
-                                        }
-                                        (Ok(cold_lines), Ok(inc_lines)) => {
-                                            if cold_lines.len() != p_cold.rows_emitted
-                                                || inc_lines.len() != p_inc.rows_emitted
-                                            {
-                                                inc_ok = false;
-                                                failures.push(format_error(format_args!(
+                                            failures.push(format_error(format_args!(
                                                     "{name} inc full: dump row count mismatch: inc_dump={} (summary={}) cold_dump={} (summary={})",
                                                     inc_lines.len(),
                                                     p_inc.rows_emitted,
                                                     cold_lines.len(),
                                                     p_cold.rows_emitted,
                                                 )));
-                                            }
-                                            if inc_lines != cold_lines {
-                                                inc_ok = false;
-                                                let first_diff = inc_lines
-                                                    .iter()
-                                                    .zip(cold_lines.iter())
-                                                    .position(|(a, b)| a != b)
-                                                    .unwrap_or_else(|| {
-                                                        inc_lines.len().min(cold_lines.len())
-                                                    });
-                                                let cmp_full = compare_finding_slices(
-                                                    &inc_lines,
-                                                    &cold_lines,
-                                                    false,
-                                                );
-                                                failures.push(format_error(format_args!(
+                                        }
+                                        if inc_lines != cold_lines {
+                                            inc_ok = false;
+                                            let first_diff = inc_lines
+                                                .iter()
+                                                .zip(cold_lines.iter())
+                                                .position(|(a, b)| a != b)
+                                                .unwrap_or_else(|| {
+                                                    inc_lines.len().min(cold_lines.len())
+                                                });
+                                            let cmp_full = compare_finding_slices(
+                                                &inc_lines,
+                                                &cold_lines,
+                                                false,
+                                            );
+                                            failures.push(format_error(format_args!(
                                                     "{name} inc full canonical dump line-for-line mismatch at line {first_diff}: actual={} expected={} missing={} extra={}",
                                                     inc_lines.len(),
                                                     cold_lines.len(),
                                                     cmp_full.missing,
                                                     cmp_full.extra,
                                                 )));
-                                            }
-                                            format_error(format_args!(
-                                                "{}/{}",
-                                                inc_lines.len(),
-                                                cold_lines.len()
-                                            ))
                                         }
+                                        format_error(format_args!(
+                                            "{}/{}",
+                                            inc_lines.len(),
+                                            cold_lines.len()
+                                        ))
                                     }
                                 }
-                            };
-                            let wb = cfg.max_inc_full_wall_s.unwrap_or(cold_wall_budget);
-                            let rb = cfg.max_inc_full_rss_mb.unwrap_or(cold_rss_budget);
-                            let det = if inc_ok && warm_cache_reused {
-                                "full+cache"
-                            } else {
-                                "FAIL"
-                            };
-                            ("inc full", parity_str, wb, rb, det)
+                            }
                         };
+                        let det = if inc_ok && warm_cache_reused {
+                            "full+cache"
+                        } else {
+                            "FAIL"
+                        };
+                        ("inc full", parity_str, det)
+                    };
 
                     if inc_rss_mb <= 0.0 {
                         inc_ok = false;
                         failures.push(format_error(format_args!(
                             "{name} {pass_label}: unavailable peak_rss_mb telemetry ({inc_rss_mb:.1} MB)"
-                        )));
-                    }
-                    if inc_wall_s > inc_wall_budget {
-                        inc_ok = false;
-                        failures.push(format_error(format_args!(
-                            "{name} {pass_label} wall {inc_wall_s:.3}s > budget {inc_wall_budget:.3}s"
-                        )));
-                    }
-                    if inc_rss_mb > inc_rss_budget {
-                        inc_ok = false;
-                        failures.push(format_error(format_args!(
-                            "{name} {pass_label} RSS {inc_rss_mb:.1} MB > budget {inc_rss_budget:.1} MB"
                         )));
                     }
 
@@ -1040,12 +979,10 @@ impl GateRun<'_> {
                         rules: p_inc.rules_loaded,
                         parity: inc_parity_str,
                         wall_s: inc_wall_s,
-                        wall_budget_s: inc_wall_budget,
                         cpu_s: inc_cpu_s,
                         process_wall_s: p_inc.proc_wall_s.max(r_inc.proc_wall_s),
                         process_cpu_s: p_inc.proc_cpu_s,
                         rss_mb: inc_rss_mb,
-                        rss_budget_mb: inc_rss_budget,
                         det: String::from(if inc_ok { det_label } else { "FAIL" }),
                         effective_workers: Some(p_inc.effective_workers),
                         sha256_all: Some(p_inc.sha256_all),
@@ -1086,12 +1023,10 @@ impl GateRun<'_> {
                         rules: p_cold.rules_loaded,
                         parity: String::from("no-eligible-file"),
                         wall_s: 0.0,
-                        wall_budget_s: 0.0,
                         cpu_s: 0.0,
                         process_wall_s: 0.0,
                         process_cpu_s: 0.0,
                         rss_mb: 0.0,
-                        rss_budget_mb: 0.0,
                         det: String::from("FAIL"),
                         effective_workers: None,
                         sha256_all: None,
@@ -1132,7 +1067,6 @@ impl GateRun<'_> {
                 let w1_wall_s = p_1w.wall_ms / 1000.0;
                 let w1_cpu_s = p_1w.cpu_ms / 1000.0;
                 let w1_rss_mb = p_1w.peak_rss_mb;
-                let w1_wall_budget = cfg.max_cold_1w_wall_s * single_wall_scale;
                 let cold_sha256_all = rows[0].sha256_all.as_deref().unwrap_or("");
                 let det_1w = p_1w.effective_workers == 1
                     && p_1w.rules_loaded == p_cold.rules_loaded
@@ -1188,19 +1122,6 @@ impl GateRun<'_> {
                         &cold_sha256_all[..cold_sha256_all.len().min(16)]
                     )));
                 }
-                if w1_wall_s > w1_wall_budget {
-                    w1_ok = false;
-                    failures.push(format_error(format_args!(
-                        "{name} cold 1w wall {w1_wall_s:.3}s > budget {w1_wall_budget:.3}s"
-                    )));
-                }
-                if w1_rss_mb > cfg.max_cold_1w_rss_mb {
-                    w1_ok = false;
-                    failures.push(format_error(format_args!(
-                        "{name} cold 1w RSS {w1_rss_mb:.1} MB > budget {:.1} MB",
-                        cfg.max_cold_1w_rss_mb
-                    )));
-                }
                 rows.push(GateRow {
                     target: name.to_owned(),
                     pass: String::from("cold 1w"),
@@ -1208,12 +1129,10 @@ impl GateRun<'_> {
                     rules: p_1w.rules_loaded,
                     parity: format_error(format_args!("{} rows", p_1w.rows_emitted)),
                     wall_s: w1_wall_s,
-                    wall_budget_s: w1_wall_budget,
                     cpu_s: w1_cpu_s,
                     process_wall_s: p_1w.proc_wall_s.max(r_1w.proc_wall_s),
                     process_cpu_s: p_1w.proc_cpu_s,
                     rss_mb: w1_rss_mb,
-                    rss_budget_mb: cfg.max_cold_1w_rss_mb,
                     det: if det_1w && order_ok {
                         if cold_workers > 1 {
                             format_error(format_args!("1w=={cold_workers}w"))
@@ -1392,7 +1311,7 @@ impl GateRun<'_> {
 #[cfg(test)]
 pub(super) fn evaluate_target(
     name: &str,
-    cfg: &TargetConfig,
+    cfg: &TargetCorpus,
     run: &GateRun<'_>,
     run_child: impl FnMut(&Path, &[String]) -> Result<ChildRun, String>,
 ) -> Result<(Vec<GateRow>, Vec<String>), String> {

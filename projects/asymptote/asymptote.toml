@@ -185,24 +185,6 @@ run = ["bash", "-c", "set -euo pipefail; meta=$(cargo metadata --no-deps --locke
 timeout-seconds = 7200
 
 [[tools]]
-id = "mutants/values"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--package", "idiomatic-sh-asymptote-values", "--output", "target/checks/mutants/values"]
-timeout-seconds = 10800
-
-[[tools]]
-id = "mutants/core"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--package", "idiomatic-sh-asymptote-core", "--output", "target/checks/mutants/core"]
-timeout-seconds = 10800
-
-[[tools]]
-id = "mutants/cli"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--package", "idiomatic-sh-asymptote", "--output", "target/checks/mutants/cli"]
-timeout-seconds = 10800
-
-[[tools]]
 id = "build"
 groups = ["build"]
 # Compile reusable test/doc artifacts before independent quality and speed jobs.

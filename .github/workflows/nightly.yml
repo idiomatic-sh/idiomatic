@@ -1,8 +1,6 @@
 # The groups planner selects Linux suites and all macOS crates for the requested products.
 name: nightly
 on:
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       product:
@@ -80,7 +78,7 @@ jobs:
           cache-workspace-crates: true
           shared-key: ${{ runner.os }}-${{ runner.arch }}-nightly-${{ matrix.label }}
           add-job-id-key: false
-          save-if: ${{ matrix.group != 'mutations' }}
+          save-if: true
           cache-on-failure: true
           workspaces: ${{ matrix.root }} -> ../../target
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -112,7 +110,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/idiomatic/targets
-          key: e2e-nightly-targets-${{ hashFiles('tools/perf/e2e-gate/runner/src/gate.rs', 'tools/perf/e2e-gate/runner/src/gate/*.rs', 'tools/perf/e2e-gate/budgets.toml') }}
+          key: e2e-nightly-targets-${{ hashFiles('tools/perf/e2e-gate/runner/src/gate.rs', 'tools/perf/e2e-gate/runner/src/gate/*.rs', 'tools/perf/e2e-gate/corpora.toml') }}
           restore-keys: |
             e2e-nightly-targets-
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

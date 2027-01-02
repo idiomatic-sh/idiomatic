@@ -39,7 +39,7 @@ def test_suite_rows_prints_full_matrix(capsys, monkeypatch, tmp_path) -> None:
     assert any(row["label"] == "ryo-benchmarks" for row in rows)
     assert any(row["label"] == "ryo-cpu-instructions" for row in rows)
     assert {row["selector"] for row in rows} >= {"--groups=model-check", "--groups=fuzz"}
-    assert any(row["group"] == "mutations" and row["tool"] == "mutations/core" for row in rows)
+    assert not any(row["group"] == "mutations" for row in rows)
     assert not any(row["group"] == "api" for row in rows)
 
 

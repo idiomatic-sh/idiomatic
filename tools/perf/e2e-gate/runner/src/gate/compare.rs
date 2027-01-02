@@ -2,7 +2,7 @@
 
 use super::ruff::counter_subtract_borrowed;
 use super::{
-    MAX_GATE_FILE_BYTES, OracleComparison, TargetConfig, format_error, read_bounded_string,
+    MAX_GATE_FILE_BYTES, OracleComparison, TargetCorpus, format_error, read_bounded_string,
     sha256_bytes_hex,
 };
 use serde::Deserialize;
@@ -277,7 +277,7 @@ pub(crate) fn snapshot_warm_caches(cache_dir: &Path) -> BTreeSet<String> {
 /// Independently derive the canonical sorted, deduplicated workload file list from the
 /// filesystem, files-list, request JSON, or Tastemaker pack JSON in the parent gate.
 pub(crate) fn discover_expected_workload_files(
-    cfg: &TargetConfig,
+    cfg: &TargetCorpus,
     repo_root: &Path,
     evidence_root: Option<&Path>,
 ) -> Result<Vec<String>, String> {

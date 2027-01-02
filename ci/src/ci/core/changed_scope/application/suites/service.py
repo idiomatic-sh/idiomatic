@@ -77,27 +77,23 @@ class Service:
                 "profile": "full",
             }
         ]
+        declared_all = {name: self.groups.groups(name) for name in PRODUCTS}
         for each in targets:
-            declared = self.groups.groups(each) or ()
+            declared = declared_all[each] or ()
             asked = tuple(group for _, group, _ in SUITE_ROWS if group not in OPT_IN or group in declared)
-            kept = self.execute(Request(each, asked))
+            kept = select(Request(each, asked), declared_all, allow_empty=True)
             for architecture, group, profile in SUITE_ROWS:
                 if group not in kept:
                     continue
-                row = {
-                    "feature": FEATURES[group],
-                    "product": each,
-                    "architecture": architecture,
-                    "group": group,
-                    "root": f"projects/{each}",
-                    "profile": profile,
-                }
-                if group != "mutations":
-                    result.append(dict(row, label=f"{each}-{group}"))
-                    continue
-                tools = self.groups.tools(each, group)
-                if not tools or not all(tools) or len(tools) != len(set(tools)):
-                    raise Refused(f"{each} needs distinct tool ids in mutations")
-                for tool in tools:
-                    result.append(dict(row, label=f"{each}-{tool.replace('/', '-')}", tool=tool))
+                result.append(
+                    {
+                        "label": f"{each}-{group}",
+                        "feature": FEATURES[group],
+                        "product": each,
+                        "architecture": architecture,
+                        "group": group,
+                        "root": f"projects/{each}",
+                        "profile": profile,
+                    }
+                )
         return tuple(result)
