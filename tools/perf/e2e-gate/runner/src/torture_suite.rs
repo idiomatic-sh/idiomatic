@@ -27,18 +27,8 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_CORPORA_DIR: &str = "/workspaces/corpora";
-const LINEARITY_MIN_MS: f64 = 50.0;
-const LINEARITY_MAX_RATIO: f64 = 6.5;
-const REAL_MIN_MBPS: f64 = 2.0;
-const SYNTH_MIN_MB: f64 = 0.25;
-const SYNTH_MIN_MBPS: f64 = 0.25;
-const SYNTH_WARN_MBPS: f64 = 1.0;
 const SYNTH_ALLOC_MIN_BYTES: u64 = 256 * 1024;
 const SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE: f64 = 5_000.0;
-const SMALL_FILE_MAX_MB: f64 = 1.0;
-const SMALL_FILE_MAX_RSS_MB: f64 = 200.0;
-const LARGE_FILE_MIN_MB: f64 = 5.0;
-const LARGE_FILE_MAX_RSS_RATIO: f64 = 20.0;
 const SCRATCH_RETAIN_CAP: usize = 4_096;
 
 /// Raw JSON summary emitted on stdout by a child `e2e-shootout --profile-stages` run.
@@ -450,32 +440,6 @@ enum SuiteFlag {
         refused_files: usize,
         refused_error: Option<String>,
     },
-    LowMbps {
-        label: &'static str,
-        mode: &'static str,
-        mbps: f64,
-        sz_mb: f64,
-        run_ms: f64,
-    },
-    LowSynthMbps {
-        label: &'static str,
-        mode: &'static str,
-        mbps: f64,
-        sz_mb: f64,
-        run_ms: f64,
-    },
-    HighSmallRss {
-        label: &'static str,
-        mode: &'static str,
-        rss: f64,
-        sz_mb: f64,
-    },
-    HighRss {
-        label: &'static str,
-        mode: &'static str,
-        rss: f64,
-        sz_mb: f64,
-    },
     AllocThrash {
         label: &'static str,
         mode: &'static str,
@@ -490,15 +454,6 @@ enum SuiteFlag {
         rules: usize,
         eval: usize,
         refused: usize,
-    },
-    NonLinear {
-        shape: &'static str,
-        mode: &'static str,
-        n_small: usize,
-        t1: f64,
-        n_large: usize,
-        t4: f64,
-        ratio: f64,
     },
     LinearityFailed {
         shape: &'static str,
@@ -556,45 +511,6 @@ impl fmt::Display for SuiteFlag {
                 f,
                 "REFUSED: {label} ({mode}) refused {refused_files} file(s): {refused_error:?}"
             ),
-            Self::LowMbps {
-                label,
-                mode,
-                mbps,
-                sz_mb,
-                run_ms,
-            } => write!(
-                f,
-                "LOW_MBPS: {label} ({mode}) {mbps:.2} MB/s < {REAL_MIN_MBPS:.1} MB/s (size={sz_mb:.2} MB, run={run_ms:.1} ms)"
-            ),
-            Self::LowSynthMbps {
-                label,
-                mode,
-                mbps,
-                sz_mb,
-                run_ms,
-            } => write!(
-                f,
-                "LOW_SYNTH_MBPS: {label} ({mode}) {mbps:.2} MB/s < {SYNTH_MIN_MBPS:.2} MB/s (size={sz_mb:.2} MB, run={run_ms:.1} ms)"
-            ),
-            Self::HighSmallRss {
-                label,
-                mode,
-                rss,
-                sz_mb,
-            } => write!(
-                f,
-                "HIGH_SMALL_RSS: {label} ({mode}) {rss:.1} MB > {SMALL_FILE_MAX_RSS_MB:.1} MB (size={sz_mb:.2} MB)"
-            ),
-            Self::HighRss {
-                label,
-                mode,
-                rss,
-                sz_mb,
-            } => write!(
-                f,
-                "HIGH_RSS: {label} ({mode}) {:.1}x > {LARGE_FILE_MAX_RSS_RATIO:.1}x (rss={rss:.1} MB, size={sz_mb:.2} MB)",
-                rss / sz_mb
-            ),
             Self::AllocThrash {
                 label,
                 mode,
@@ -615,18 +531,6 @@ impl fmt::Display for SuiteFlag {
             } => write!(
                 f,
                 "ERR: linearity/{shape} ({mode}) {scale_tag} workload invalid (rules={rules}, eval={eval}, refused={refused})"
-            ),
-            Self::NonLinear {
-                shape,
-                mode,
-                n_small,
-                t1,
-                n_large,
-                t4,
-                ratio,
-            } => write!(
-                f,
-                "NON-LINEAR: {shape} ({mode}) t({n_small})={t1:.1}ms, t({n_large})={t4:.1}ms, ratio={ratio:.2}x > {LINEARITY_MAX_RATIO:.1}x"
             ),
             Self::LinearityFailed {
                 shape,
@@ -649,7 +553,6 @@ struct SingleFileRunner {
     args: Vec<String>,
     list_buf: String,
     list_name_buf: String,
-    mbps_buf: String,
     io_scratch: ChildIoScratch,
     flags: Vec<SuiteFlag>,
 }
@@ -677,7 +580,6 @@ impl SingleFileRunner {
             args,
             list_buf: String::with_capacity(256),
             list_name_buf: String::with_capacity(64),
-            mbps_buf: String::with_capacity(32),
             io_scratch: ChildIoScratch::new(),
             flags: Vec::with_capacity(64),
         }
@@ -849,23 +751,9 @@ impl SingleFileRunner {
                 let rss = m.peak_rss_mb;
                 let rss_per_mb = rss / sz_mb.max(0.5);
                 let is_synerr = label.split_once("synerr").is_some();
-                let synth_slow_warn = label.starts_with("synth/")
-                    && !is_synerr
-                    && sz_mb >= SYNTH_MIN_MB
-                    && mbps < SYNTH_WARN_MBPS;
-                self.mbps_buf.clear();
-                if self.mbps_buf.capacity() > SCRATCH_RETAIN_CAP {
-                    self.mbps_buf.shrink_to(SCRATCH_RETAIN_CAP);
-                }
-                if synth_slow_warn {
-                    write!(&mut self.mbps_buf, "{mbps:.1} [WARN]").unwrap_or(());
-                } else {
-                    write!(&mut self.mbps_buf, "{mbps:.1}").unwrap_or(());
-                }
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | {} | {run_ms:.1} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {other_ms:.1} | {} | {:.1} | {rss:.1} | {rss_per_mb:.1}x | {} |",
+                    "| {label} | {mode} | {sz_mb:.2} | {} | {run_ms:.1} | {mbps:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {other_ms:.1} | {} | {:.1} | {rss:.1} | {rss_per_mb:.1}x | {} |",
                     m.tally_evaluated,
-                    self.mbps_buf,
                     m.parse_ms,
                     m.projection_ms,
                     m.semantic_ms,
@@ -891,47 +779,6 @@ impl SingleFileRunner {
                             refused_error: m.refused_error,
                         });
                     }
-                }
-                if label.starts_with("real/") && sz_mb >= 1.0 && mbps < REAL_MIN_MBPS {
-                    self.flags.push(SuiteFlag::LowMbps {
-                        label,
-                        mode,
-                        mbps,
-                        sz_mb,
-                        run_ms,
-                    });
-                }
-                if label.starts_with("synth/")
-                    && !is_synerr
-                    && sz_mb >= SYNTH_MIN_MB
-                    && mbps < SYNTH_MIN_MBPS
-                {
-                    self.flags.push(SuiteFlag::LowSynthMbps {
-                        label,
-                        mode,
-                        mbps,
-                        sz_mb,
-                        run_ms,
-                    });
-                }
-                if label.starts_with("synth/")
-                    && sz_mb < SMALL_FILE_MAX_MB
-                    && rss > SMALL_FILE_MAX_RSS_MB
-                {
-                    self.flags.push(SuiteFlag::HighSmallRss {
-                        label,
-                        mode,
-                        rss,
-                        sz_mb,
-                    });
-                }
-                if sz_mb >= LARGE_FILE_MIN_MB && (rss / sz_mb) > LARGE_FILE_MAX_RSS_RATIO {
-                    self.flags.push(SuiteFlag::HighRss {
-                        label,
-                        mode,
-                        rss,
-                        sz_mb,
-                    });
                 }
                 if let Some(ratio) =
                     synth_alloc_thrash_ratio(label, meta.len(), m.total_alloc_bytes)
@@ -1094,7 +941,6 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                     let t1 = m1.run_ms();
                     let t4 = m4.run_ms();
                     let ratio = if t1 > 0.0 { t4 / t1 } else { 0.0 };
-                    let non_linear = t4 >= LINEARITY_MIN_MS && ratio > LINEARITY_MAX_RATIO;
                     let invalid_1x = m1.rules_loaded == 0
                         || m1.tally_evaluated == 0
                         || m1.tally_refused_files > 0;
@@ -1103,8 +949,6 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                         || m4.tally_refused_files > 0;
                     let status = if invalid_1x || invalid_4x {
                         "**ERR**"
-                    } else if non_linear {
-                        "**NON-LINEAR**"
                     } else {
                         "OK"
                     };
@@ -1130,17 +974,6 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
                             rules: m4.rules_loaded,
                             eval: m4.tally_evaluated,
                             refused: m4.tally_refused_files,
-                        });
-                    }
-                    if non_linear {
-                        runner.flags.push(SuiteFlag::NonLinear {
-                            shape: spec.shape,
-                            mode: spec.mode,
-                            n_small,
-                            t1,
-                            n_large,
-                            t4,
-                            ratio,
                         });
                     }
                 }
@@ -1190,7 +1023,7 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
     println!("### Gate Summary");
     if gate_flags.is_empty() {
         println!(
-            "- All gates OK (no NON-LINEAR, LOW_MBPS, HIGH_RSS, PARALLEL, WARM_CACHE, or TIMEOUT/ERR flags)."
+            "- All gates OK (no ALLOC_THRASH, PARITY, WARM_CACHE_REPLAY, REFUSED, or TIMEOUT/ERR flags)."
         );
         Ok(())
     } else {

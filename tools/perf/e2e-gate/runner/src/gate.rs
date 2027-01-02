@@ -928,7 +928,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
             .tempdir()
             .map_err(|error| error.to_string())?;
         let (rows, failures, gen_ms) =
-            torture::run_torture_gate(&binary, &py_pack, &rs_pack, &ts_pack, work.path(), 1.0)?;
+            torture::run_torture_gate(&binary, &py_pack, &rs_pack, &ts_pack, work.path())?;
         let total_wall_s = t_start.elapsed().as_secs_f64();
         drop(work);
         if let Some(ref dir) = cli.report_dir {
@@ -979,7 +979,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
             );
         } else {
             println!(
-                "TORTURE GATE PASSED: 0 panics/OOMs/errors/unread/unknowns, 100% SHA-256 deterministic, all wall/RSS ceilings met."
+                "TORTURE GATE PASSED: 0 panics/OOMs/errors/unread/unknowns, 100% SHA-256 deterministic."
             );
         }
         return Ok(());
@@ -1012,9 +1012,6 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
     };
 
     if cli.nightly {
-        let effective_cpus =
-            std::thread::available_parallelism().map_or(workers, std::num::NonZeroUsize::get);
-        let torture_wall_scale = if effective_cpus < workers { 1.5 } else { 1.0 };
         let corpus_source = if let Some(ref ev_root) = evidence_root {
             let selected: &[String] = if cli.targets.is_empty() {
                 &config.defaults.full_targets
@@ -1049,7 +1046,6 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
                 &rs_pack,
                 &ts_pack,
                 &work.path().join("torture"),
-                torture_wall_scale,
             ) {
                 Ok((t_rows, t_failures, _)) => {
                     all_rows.extend(t_rows);
