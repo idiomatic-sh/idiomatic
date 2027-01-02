@@ -74,7 +74,7 @@ fn manifest(error: &ManifestError) -> Next {
                 .to_owned(),
         ),
         ManifestError::Member { .. } => Next::Fix(
-            "make each `members` glob match directories inside the workspace that each hold an `asymptote.toml` of their own, with no `[hooks]` table"
+            "make each `members` glob match directories inside the workspace that each hold an `asymptote.toml` of their own, with no `[hooks]` table or `asymptote` version pin"
                 .to_owned(),
         ),
         ManifestError::Hook { .. } => Next::Fix(

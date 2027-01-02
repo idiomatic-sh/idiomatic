@@ -95,7 +95,7 @@ An `asymptote.toml` may name its `members` (and members may themselves declare n
 members = ["projects/*"]
 ```
 
-`asymptote check` runs the current manifest's tools and recursively every nested member's in sorted path order; inside a leaf member it runs that member alone. `[hooks]` and `asymptote` version pins are read only at the topmost `asymptote.toml`.
+`asymptote check` runs the current manifest's tools and recursively every nested member's in sorted path order; inside a leaf member it runs that member alone. `[hooks]` and `asymptote` version pins are allowed only in the topmost `asymptote.toml` and are refused in nested members.
 
 ### Run
 

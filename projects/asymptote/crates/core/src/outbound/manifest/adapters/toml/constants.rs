@@ -26,6 +26,8 @@ pub(super) const NO_DIRECTORY: &str = "it is no directory, or its glob matches n
 pub(super) const NO_MANIFEST: &str = "it has no asymptote.toml";
 /// Why a member that maps hooks is refused.
 pub(super) const NESTED_HOOKS: &str = "it declares `hooks`, and only the workspace root may";
+/// Why a member that pins asymptote's version is refused.
+pub(super) const NESTED_PIN: &str = "it declares `asymptote`, and only the workspace root may";
 /// Why a hook that maps a group no tool declares is refused.
 pub(super) const UNDECLARED: &str = "no tool of the workspace is in the group";
 /// What joins the words of a reason.

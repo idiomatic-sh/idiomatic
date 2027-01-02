@@ -170,8 +170,8 @@ or ancestors; inside a leaf member, `check` runs that member alone, and so do `u
 manifest, `up` and `down` reach the products `check` reaches there, the manifest's own tools when it has any and then
 each nested member, each against its own lock and last check, every line prefixed with the product's path; `up`'s
 selectors apply within each product. A glob that matches no directory, a path that does not exist, a directory with no
-`asymptote.toml`, or a member that declares `[hooks]` are errors naming the member; `[hooks]` is allowed only in the
-topmost `asymptote.toml`.
+`asymptote.toml`, or a member that declares `[hooks]` or `asymptote` are errors naming the member; `[hooks]` and
+`asymptote` version pins are allowed only in the topmost `asymptote.toml`.
 
 The topmost `asymptote.toml` may pin the asymptote the repository needs. A full version is that version exactly;
 `^0.1` (or `0.1`) is Cargo's caret requirement, met by any 0.1.x, compared as numbers:

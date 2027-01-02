@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use globset::{GlobBuilder, GlobMatcher};
 
 use super::constants::{
-    CURRENT, ESCAPES_ROOT, FILE, INSTALLED, NESTED_HOOKS, NO_DIRECTORY, NO_MANIFEST, OUTSIDE_ROOT,
-    SPACE, UNDECLARED,
+    CURRENT, ESCAPES_ROOT, FILE, INSTALLED, NESTED_HOOKS, NESTED_PIN, NO_DIRECTORY, NO_MANIFEST,
+    OUTSIDE_ROOT, SPACE, UNDECLARED,
 };
 use super::schemas::{manifest, written};
 use crate::outbound::manifest::errors::ManifestError;
@@ -95,14 +95,19 @@ fn expand_glob(
     Ok(next)
 }
 
+/// Canonicalizes `path`, turning OS errors into `ManifestError::Unreadable`.
+fn canonicalize_path(path: &Path) -> Result<PathBuf, ManifestError> {
+    dunce::canonicalize(path).map_err(|error| ManifestError::Unreadable {
+        path: path.display().to_string(),
+        reason: error.to_string(),
+    })
+}
+
 /// The directories `member`, relative to `root`, names: each segment without a glob character is joined as it is,
 /// and each with one lists the directories at that depth that match it, rejecting any traversal or symlink escape.
 pub(super) fn expand(root: &Path, member: &Member) -> Result<Vec<PathBuf>, ManifestError> {
     validate_member(member)?;
-    let canonical_root = dunce::canonicalize(root).map_err(|error| ManifestError::Unreadable {
-        path: root.display().to_string(),
-        reason: error.to_string(),
-    })?;
+    let canonical_root = canonicalize_path(root)?;
     let mut found = vec![root.to_path_buf()];
     for segment in member
         .0
@@ -194,6 +199,23 @@ fn expand_level(
     Ok(directories)
 }
 
+/// Refuses topmost-only manifest settings (`[hooks]` and `asymptote` version pin) inside a nested member.
+fn reject_nested_root_keys(label: &ProductPath, read: &Manifest) -> Result<(), ManifestError> {
+    if !read.hooks.is_empty() {
+        return Err(ManifestError::Member {
+            member: label.0.to_string(),
+            reason: NESTED_HOOKS.to_owned(),
+        });
+    }
+    if matches!(read.asymptote, Pin::Pinned(_)) {
+        return Err(ManifestError::Member {
+            member: label.0.to_string(),
+            reason: NESTED_PIN.to_owned(),
+        });
+    }
+    Ok(())
+}
+
 /// Reads and validates one discovered workspace member directory beneath `base`.
 fn read_member(
     adapter: &ManifestTomlAdapter,
@@ -209,12 +231,7 @@ fn read_member(
     }
     let member = ProductRoot(directory.display().to_string().into());
     let read = adapter.read(&member)?;
-    if !read.hooks.is_empty() {
-        return Err(ManifestError::Member {
-            member: label.0.to_string(),
-            reason: NESTED_HOOKS.to_owned(),
-        });
-    }
+    reject_nested_root_keys(&label, &read)?;
     Ok(read)
 }
 
@@ -245,6 +262,12 @@ impl ManifestPort for ManifestTomlAdapter {
                 installed: INSTALLED.to_owned(),
             });
         }
+        let canonical_found = canonicalize_path(Path::new(&*found.0))?;
+        let canonical_top = canonicalize_path(Path::new(&*top.0))?;
+        if canonical_found != canonical_top {
+            let read = self.read(&found)?;
+            reject_nested_root_keys(&relative_label(&canonical_top, &canonical_found), &read)?;
+        }
         Ok(found)
     }
 
@@ -271,21 +294,13 @@ impl ManifestPort for ManifestTomlAdapter {
         if manifest.members.is_empty() {
             return Ok(Products::default());
         }
-        let canonical_base =
-            dunce::canonicalize(base).map_err(|error| ManifestError::Unreadable {
-                path: base.display().to_string(),
-                reason: error.to_string(),
-            })?;
+        let canonical_base = canonicalize_path(base)?;
         let mut visited = BTreeSet::from([canonical_base]);
         let mut discovered = BTreeSet::new();
         let mut pending = VecDeque::from([(base.to_path_buf(), manifest.members)]);
         while let Some((current, patterns)) = pending.pop_front() {
             for directory in expand_level(base, &current, &patterns)? {
-                let canonical =
-                    dunce::canonicalize(&directory).map_err(|error| ManifestError::Unreadable {
-                        path: directory.display().to_string(),
-                        reason: error.to_string(),
-                    })?;
+                let canonical = canonicalize_path(&directory)?;
                 if !visited.insert(canonical) {
                     continue;
                 }

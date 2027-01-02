@@ -41,6 +41,12 @@ enum Question {
     NestedHooksFromDeepMember,
     /// A deeply nested member that declares `[hooks]` is refused by full relative path.
     NestedMemberDeclaresHooks,
+    /// A deeply nested member that declares `asymptote` version pin is refused by full relative path.
+    NestedMemberDeclaresPin,
+    /// `find()` directly refuses a nested manifest declaring `[hooks]`.
+    FindNestedHooksRefused,
+    /// `find()` directly refuses a nested manifest declaring an `asymptote` version pin.
+    FindNestedPinRefused,
     /// A nested member glob matching a directory without a manifest is refused by full relative path.
     NestedMemberWithoutManifest,
     /// The root's `[hooks]`, asked for from a member beneath it.
@@ -204,6 +210,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Question::NestedMemberDeclaresHooks,
         expect: Expect::Refusal(|error| {
             refused_member(error, "projects/demo/crates/alpha", "declares `hooks`")
+        }),
+    },
+    Case {
+        name: CaseName("a_deeply_nested_member_that_declares_a_pin_is_refused_by_path"),
+        word: Word::Refuses,
+        input: || Question::NestedMemberDeclaresPin,
+        expect: Expect::Refusal(|error| {
+            refused_member(error, "projects/demo/crates/alpha", "declares `asymptote`")
+        }),
+    },
+    Case {
+        name: CaseName("find_refuses_a_nested_manifest_declaring_hooks"),
+        word: Word::Refuses,
+        input: || Question::FindNestedHooksRefused,
+        expect: Expect::Refusal(|error| {
+            refused_member(error, "projects/demo/crates/alpha", "declares `hooks`")
+        }),
+    },
+    Case {
+        name: CaseName("find_refuses_a_nested_manifest_declaring_a_pin"),
+        word: Word::Refuses,
+        input: || Question::FindNestedPinRefused,
+        expect: Expect::Refusal(|error| {
+            refused_member(error, "projects/demo/crates/alpha", "declares `asymptote`")
         }),
     },
     Case {
@@ -473,6 +503,38 @@ fn nested_workspace(question: Question, base: &std::path::Path) -> Result<Value,
             );
             ManifestTomlAdapter.members(&root(base)).map(|_| true)
         }
+        Question::NestedMemberDeclaresPin => {
+            product(base, ".", &manifest("[\"projects/*\"]"));
+            product(base, "projects/demo", &manifest("[\"crates/*\"]"));
+            product(
+                base,
+                "projects/demo/crates/alpha",
+                &format!("asymptote = \"{}\"\n{TOOL}", env!("CARGO_PKG_VERSION")),
+            );
+            ManifestTomlAdapter.members(&root(base)).map(|_| true)
+        }
+        Question::FindNestedHooksRefused => {
+            product(base, ".", TOOL);
+            product(
+                base,
+                "projects/demo/crates/alpha",
+                &format!("[hooks]\npre-commit = [\"lint\"]\n{TOOL}"),
+            );
+            ManifestTomlAdapter
+                .find(&root(&base.join("projects/demo/crates/alpha")))
+                .map(|_| true)
+        }
+        Question::FindNestedPinRefused => {
+            product(base, ".", TOOL);
+            product(
+                base,
+                "projects/demo/crates/alpha",
+                &format!("asymptote = \"{}\"\n{TOOL}", env!("CARGO_PKG_VERSION")),
+            );
+            ManifestTomlAdapter
+                .find(&root(&base.join("projects/demo/crates/alpha")))
+                .map(|_| true)
+        }
         Question::NestedMemberWithoutManifest => {
             product(base, ".", &manifest("[\"projects/*\"]"));
             product(base, "projects/demo", &manifest("[\"crates/*\"]"));
@@ -545,6 +607,9 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
         | Question::NestedSelfCycleDeduplicated
         | Question::NestedHooksFromDeepMember
         | Question::NestedMemberDeclaresHooks
+        | Question::NestedMemberDeclaresPin
+        | Question::FindNestedHooksRefused
+        | Question::FindNestedPinRefused
         | Question::NestedMemberWithoutManifest => nested_workspace(question, base),
         Question::HooksFromMember => {
             root(&format!(
@@ -635,6 +700,9 @@ fn subject(question: Input) -> Result<Value, Failure> {
         | Question::NestedSelfCycleDeduplicated
         | Question::NestedHooksFromDeepMember
         | Question::NestedMemberDeclaresHooks
+        | Question::NestedMemberDeclaresPin
+        | Question::FindNestedHooksRefused
+        | Question::FindNestedPinRefused
         | Question::NestedMemberWithoutManifest
         | Question::HooksFromMember
         | Question::HooksDefault

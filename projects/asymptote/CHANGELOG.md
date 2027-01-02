@@ -4,7 +4,7 @@
 
 ### Features
 
-- *(asymptote)* support recursive/nested workspace `members` across arbitrary directory depths with deterministic sorted traversal, canonical-path cycle/duplicate deduplication, and topmost-only `[hooks]` enforcement
+- *(asymptote)* support recursive/nested workspace `members` across arbitrary directory depths with deterministic sorted traversal, canonical-path cycle/duplicate deduplication, and topmost-only `[hooks]` and `asymptote` pin enforcement ([#1281](https://github.com/idiomatic-sh/idiomatic/pull/1281))
 
 ## [0.2.8](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.7...idiomatic-sh-asymptote-v0.2.8) - 2026-12-20
 
