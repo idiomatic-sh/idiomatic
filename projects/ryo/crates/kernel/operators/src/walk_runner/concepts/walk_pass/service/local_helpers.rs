@@ -586,11 +586,7 @@ pub(super) fn collect_fused_bucket_clauses(
         collector.out.extend_from_slice(cids);
     }
     collector.out.extend_from_slice(&bucket.kind_only);
-    let has_chunks = match live_chunks {
-        LiveChunkList::All => !bucket.regex_chunks.is_empty(),
-        LiveChunkList::Precomputed(indices) => !indices.is_empty(),
-    };
-    if !has_chunks {
+    if live_chunks.0.is_empty() {
         return;
     }
     let mut has_ascii_non_ws = Flag::Lowered;
@@ -609,18 +605,9 @@ pub(super) fn collect_fused_bucket_clauses(
         has_ascii_non_ws,
         has_digit,
     };
-    match live_chunks {
-        LiveChunkList::All => {
-            for chunk in &bucket.regex_chunks {
-                collector.collect_regex_chunk(chunk, profile);
-            }
-        }
-        LiveChunkList::Precomputed(indices) => {
-            for &idx in indices {
-                if let Some(chunk) = bucket.regex_chunks.get(idx) {
-                    collector.collect_regex_chunk(chunk, profile);
-                }
-            }
+    for &idx in live_chunks.0 {
+        if let Some(chunk) = bucket.regex_chunks.get(idx) {
+            collector.collect_regex_chunk(chunk, profile);
         }
     }
 }

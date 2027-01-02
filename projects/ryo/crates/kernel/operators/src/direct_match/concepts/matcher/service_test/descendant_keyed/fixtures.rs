@@ -628,7 +628,7 @@ pub(super) fn eval_roots_with_ancestors(
     );
     {
         let mut table_sess = make_screener_session(&screener_svc, &mut screen_scratch, tree);
-        let _tok_plan = table_sess.prepare_tables(&prog, SourceBytes(&src));
+        let _tok_plan = table_sess.prepare_tables(&prog);
     }
     let active = screener_svc.active_view(&screen_scratch);
     let mut dag_session = make_dag_session(&dag_svc, &mut dag_scratch, tree);

@@ -385,12 +385,12 @@ pub(super) fn prepare_tables_for<S>(
     scratch: &mut ScreenScratch,
     tree: &CountingTree<'_>,
     program: &DirectProgram,
-    source: SourceBytes<'_>,
+    _source: SourceBytes<'_>,
 ) where
     S: ScreenerServicePort,
 {
     let mut tbl = S::TableSession::from((sc, scratch, tree));
-    let _plan = tbl.prepare_tables(program, source);
+    let _plan = tbl.prepare_tables(program);
 }
 
 pub(super) fn dispatch_single_root<S, D>(

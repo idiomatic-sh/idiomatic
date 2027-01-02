@@ -253,7 +253,8 @@ impl<
     #[inline]
     fn interest(&self, kind: KindBits) -> NodeInterest {
         if self.state.token_plan.check_tokens == Flag::Raised
-            && self.state.token_pruned_depth.0 == 0
+            && (self.state.token_plan.all_owners_eligible == Flag::Raised
+                || self.state.token_plan.owner_kind_mask[kind] == Flag::Raised)
         {
             return NodeInterest::Visit;
         }
@@ -310,15 +311,16 @@ impl<
         self.scratch.clear_line_starts();
         let mut tbl =
             Sc::TableSession::from((&self.owner.screener, &mut self.scratch.screener, self.tree));
-        let plan = tbl.prepare_tables(program, self.input.source);
+        let plan = tbl.prepare_tables(program);
         self.instruments.leave(start, &[]);
         plan
     }
 
     fn prepare_exclude(&mut self, program: &DirectProgram) -> ExcludePlan {
+        TokenRootsServicePort::reset_file(&self.owner.token_roots, &mut self.scratch.token_roots);
         let mut tbl =
             Sc::TableSession::from((&self.owner.screener, &mut self.scratch.screener, self.tree));
-        tbl.prepare_exclude_tables(program, self.input.source)
+        tbl.prepare_exclude_tables(program)
     }
 
     #[inline]
@@ -344,11 +346,11 @@ impl<
         } else {
             RootTokenCache::Direct
         };
-        let (program, source, mut lazy_bytes) =
-            (self.input.program, self.input.source, LazyBytes::Unloaded);
-        let mut hits = self.state.take_pass_hits();
-        let res = (|| -> Result<(), WalkError> {
-            if run_n {
+        let (program, source) = (self.input.program, self.input.source);
+        if run_n {
+            let mut lazy_bytes = LazyBytes::Unloaded;
+            let mut hits = self.state.take_pass_hits();
+            let res = (|| -> Result<(), WalkError> {
                 let loop_started = self.prof_now();
                 let nbytes = lazy_bytes.ensure(source, facts.span)?;
                 let hits_before = hits.headers.len();
@@ -494,39 +496,43 @@ impl<
                 self.scratch.clear_candidates();
                 self.input
                     .on_node_loop_end(loop_started, self.prof_now(), kidx, match_acc_ns);
+                Ok(())
+            })();
+            self.state.put_pass_hits(hits);
+            res?;
+        }
+        if chk_t {
+            let tok_started = self.prof_now();
+            let active = self.owner.screener.active_view(&self.scratch.screener);
+            {
+                let mut tr = Tr::Session::from((
+                    &self.owner.token_roots,
+                    &mut self.scratch.token_roots,
+                    self.tree,
+                ));
+                TokenRootsSessionServicePort::eval_node(
+                    &mut tr,
+                    active,
+                    RootScanInput {
+                        program,
+                        source,
+                        line_starts: &mut self.scratch.line_starts,
+                        token_plan: self.state.token_plan,
+                        node,
+                        facts,
+                        ancestors: &self.state.ancestors,
+                    },
+                    &mut self.scratch.token_hits,
+                )?;
             }
-            if chk_t {
-                let (nbytes, tok_started) =
-                    (lazy_bytes.ensure(source, facts.span)?, self.prof_now());
+            if !self.scratch.token_hits.0.is_empty() {
                 let owner = AncestorFrame {
                     node,
                     kind: facts.kind,
                 };
-                let active = self.owner.screener.active_view(&self.scratch.screener);
-                {
-                    let mut tr = Tr::Session::from((
-                        &self.owner.token_roots,
-                        &mut self.scratch.token_roots,
-                        self.tree,
-                    ));
-                    TokenRootsSessionServicePort::eval_node(
-                        &mut tr,
-                        active,
-                        RootScanInput {
-                            program,
-                            source,
-                            line_starts: &mut self.scratch.line_starts,
-                            token_plan: self.state.token_plan,
-                            node,
-                            facts,
-                            ancestors: &self.state.ancestors,
-                            nbytes,
-                        },
-                        &mut self.scratch.token_hits,
-                    )?;
-                }
-                if !self.scratch.token_hits.0.is_empty() {
-                    self.state.clear_extra_anc();
+                self.state.clear_extra_anc();
+                let mut hits = self.state.take_pass_hits();
+                let res = (|| -> Result<(), WalkError> {
                     for idx in 0..self.scratch.token_hits.0.len() {
                         let Some(&hit) = self.scratch.token_hits.0.get(idx) else {
                             continue;
@@ -566,13 +572,13 @@ impl<
                             Count(hits.headers.len().saturating_sub(before)),
                         );
                     }
-                }
-                self.input.on_tokens_end(tok_started, self.prof_now());
+                    Ok(())
+                })();
+                self.state.put_pass_hits(hits);
+                res?;
             }
-            Ok(())
-        })();
-        self.state.put_pass_hits(hits);
-        res?;
+            self.input.on_tokens_end(tok_started, self.prof_now());
+        }
         self.input.on_visit_leave(started, self.prof_now());
         Ok(())
     }

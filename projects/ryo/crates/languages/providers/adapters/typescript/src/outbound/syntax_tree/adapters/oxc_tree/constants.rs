@@ -84,6 +84,8 @@ pub(super) const KW_CATCH: &str = "catch";
 pub(super) const KW_CLASS: &str = "class";
 /// `const` keyword.
 pub(super) const KW_CONST: &str = "const";
+/// `using` contextual declaration keyword.
+pub(super) const KW_USING: &str = "using";
 /// `continue` keyword.
 pub(super) const KW_CONTINUE: &str = "continue";
 /// `debugger` keyword.

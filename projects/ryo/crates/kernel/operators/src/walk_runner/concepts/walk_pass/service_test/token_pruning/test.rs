@@ -1,5 +1,6 @@
-//! Focused proof that token-pruned subtrees receive `WalkDecision::DescendStructuralOnly`
-//! and prune non-interested kinds via `PreorderVisitorServicePort::structural_interest`.
+//! Regression proof that AST-owned token-root plans preserve `NodeInterest::SkipSubtree`
+//! and `NodeInterest::DescendOnly` during `preorder_walk` and never invoke `file_tokens`
+//! as a prefilter pass.
 
 use super::super::super::factory;
 use super::super::super::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
@@ -37,7 +38,7 @@ use ryo_plan::pattern_plan::types::{
     MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest,
 };
 use ryo_relations::description::types::WordText;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 struct SiblingNode {
     kind: KindBits,
@@ -51,8 +52,10 @@ struct TokenPruneTree {
     nodes: Vec<SiblingNode>,
     decisions: RefCell<Vec<(usize, WalkDecision)>>,
     visited: RefCell<Vec<usize>>,
+    root_active_interest: RefCell<NodeInterest>,
     root_ignored_active: RefCell<NodeInterest>,
     root_ignored_structural: RefCell<NodeInterest>,
+    file_tokens_calls: Cell<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -85,11 +88,6 @@ impl<V: PreorderVisitorServicePort<PruneNode>> PreorderVisitorServicePort<PruneN
     }
 
     fn enter(&mut self, node: PruneNode, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
-        if node.0 == 0 {
-            *self.tree.root_ignored_active.borrow_mut() = self.inner.interest(IGNORED_KIND);
-            *self.tree.root_ignored_structural.borrow_mut() =
-                self.inner.structural_interest(IGNORED_KIND);
-        }
         self.tree.visited.borrow_mut().push(node.0);
         let decision = self.inner.enter(node, facts)?;
         self.tree.decisions.borrow_mut().push((node.0, decision));
@@ -121,6 +119,9 @@ impl<V: PreorderVisitorServicePort<PruneNode>> PreorderWalkServicePort for Token
             tree,
             inner: self.1,
         };
+        *tree.root_active_interest.borrow_mut() = proxy.interest(ROOT_KIND);
+        *tree.root_ignored_active.borrow_mut() = proxy.interest(IGNORED_KIND);
+        *tree.root_ignored_structural.borrow_mut() = proxy.structural_interest(IGNORED_KIND);
         let nodes = &tree.nodes;
         let mut leaves: Vec<(usize, usize, Flag)> = Vec::new();
         let mut struct_depth = 0_usize;
@@ -254,6 +255,8 @@ impl SyntaxTreeServicePort for TokenPruneTree {
         self.tokens(node, selection, out);
     }
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        self.file_tokens_calls
+            .set(self.file_tokens_calls.get().saturating_add(1_usize));
         for node in &self.nodes {
             for &tok in &node.tokens {
                 if selection[TokenProbe {
@@ -317,6 +320,7 @@ impl SyntaxTreeServicePort for TokenPruneTree {
     }
 }
 
+const ROOT_KIND: KindBits = KindBits(0);
 const IGNORED_KIND: KindBits = KindBits(3);
 
 fn drive_token_prune<P, M, Td>(
@@ -540,13 +544,15 @@ fn build_token_prune_tree(
         ],
         decisions: RefCell::new(Vec::new()),
         visited: RefCell::new(Vec::new()),
+        root_active_interest: RefCell::new(NodeInterest::Visit),
         root_ignored_active: RefCell::new(NodeInterest::SkipSubtree),
         root_ignored_structural: RefCell::new(NodeInterest::Visit),
+        file_tokens_calls: Cell::new(0_usize),
     }
 }
 
 #[test]
-fn token_pruned_subtree_returns_descend_structural_only_and_prunes_via_structural_interest() {
+fn owner_scoped_token_root_preserves_skip_subtree_descend_only_and_skips_file_tokens() {
     let root_kind = KindBits(0);
     let block_kind = KindBits(1);
     let wanted_kind = KindBits(2);
@@ -584,39 +590,49 @@ fn token_pruned_subtree_returns_descend_structural_only_and_prunes_via_structura
     );
 
     assert_eq!(
+        *tree.root_active_interest.borrow(),
+        NodeInterest::AncestorsOnly,
+        "non-owner ancestor root_kind must remain AncestorsOnly (never forced to Visit)"
+    );
+    assert_eq!(
         *tree.root_ignored_active.borrow(),
-        NodeInterest::Visit,
-        "global active interest must visit ignored_kind while check_tokens is active"
+        NodeInterest::SkipSubtree,
+        "owner-scoped token-root plan must prune unrelated ignored_kind via SkipSubtree"
     );
     assert_eq!(
         *tree.root_ignored_structural.borrow(),
         NodeInterest::SkipSubtree,
         "structural_interest must prune ignored_kind"
     );
+    assert_eq!(
+        tree.file_tokens_calls.get(),
+        0,
+        "AST-owned token-root plan must never invoke file_tokens as a prefilter pass"
+    );
     let decisions = tree.decisions.borrow();
     assert!(
         decisions.contains(&(1, WalkDecision::Descend)),
-        "hot block overlapping active_tok_spans must receive Descend: {decisions:?}"
-    );
-    assert!(
-        decisions.contains(&(3, WalkDecision::DescendStructuralOnly)),
-        "cold sibling block outside active_tok_spans must receive DescendStructuralOnly: {decisions:?}"
+        "owner block must receive Descend: {decisions:?}"
     );
     let visited = tree.visited.borrow();
     assert!(
-        visited.contains(&2),
-        "ignored node inside hot block is visited under active interest"
+        !visited.contains(&0),
+        "non-owner root must not be visited when DescendOnly applies: {visited:?}"
+    );
+    assert!(
+        !visited.contains(&2),
+        "ignored node inside owner block must be pruned via SkipSubtree: {visited:?}"
     );
     assert!(
         visited.contains(&4),
-        "wanted node inside cold block must still be visited under structural_interest"
+        "wanted node inside sibling block must still be visited: {visited:?}"
     );
     assert!(
         !visited.contains(&5),
-        "ignored node inside cold block must be pruned via structural_interest: {visited:?}"
+        "ignored node inside sibling block must be pruned via SkipSubtree: {visited:?}"
     );
     assert_eq!(
         hit_count, 2,
-        "both the token-root hit in hot block and AST hit in cold block must fire"
+        "both the token-root hit in block and AST hit in sibling block must fire"
     );
 }

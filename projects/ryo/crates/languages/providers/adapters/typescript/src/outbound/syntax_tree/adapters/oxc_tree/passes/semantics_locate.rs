@@ -1,13 +1,13 @@
 //! O(log N) span-guided declaration locator and `BindingKind` resolver over `Scoping` + cached children.
 
 use super::super::constants::{
-    CATCH, CLASS, ENUM, FUNCTION, IMPORT, IMPORT_EQUALS, INTERFACE, KW_LET, KW_VAR, NAMESPACE,
-    PARAMETER, TYPE, VARIABLE,
+    CATCH, CLASS, ENUM, FUNCTION, IMPORT, IMPORT_EQUALS, INTERFACE, KW_CONST, KW_LET, KW_USING,
+    KW_VAR, NAMESPACE, PARAMETER, TYPE, VARIABLE,
 };
 use super::super::schemas;
 use super::super::types::{
     HopDepth, OxcFactMiss, OxcKind, OxcNode, OxcResolvedTarget, ResolveCtx, SemanticEdgeQuery,
-    SymbolLookup,
+    SourceText, SymbolLookup,
 };
 use super::imports::{
     self as import_pass, ImportBindings, ImportExportName, ImportNameLookup, ImportNext,
@@ -22,7 +22,6 @@ use oxc_ast::ast::{BindingPattern, Program, TSModuleDeclarationName};
 use oxc_semantic::{Scoping, SymbolFlags, SymbolId};
 use oxc_span::GetSpan as _;
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeLookup, SemanticEdge};
 use ryo_language::{ByteSpan, FieldCode, Flag, Offset};
 
@@ -78,6 +77,17 @@ enum InitResolutionState<'ast> {
     Unresolved,
 }
 
+/// Cached file-wide scan result for the `using` declaration keyword.
+#[derive(Clone, Copy)]
+enum UsingScanState {
+    /// Not yet checked against the current file source.
+    Unchecked,
+    /// Confirmed absent from the file source.
+    Absent,
+    /// Keyword bytes `"using"` appear in the file source.
+    Present,
+}
+
 /// Per-file cache and per-parent projected child index for O(log N) span descent.
 pub(in super::super) struct LocateCache<'ast> {
     /// Memoized `SymbolId -> CachedLocate` entries for the current file.
@@ -90,6 +100,8 @@ pub(in super::super) struct LocateCache<'ast> {
     resolve_path: Vec<SymbolId>,
     /// Memoized sorted projected children per visited parent.
     child_index: ChildIndex<'ast>,
+    /// Lazily cached presence of `"using"` in the file source to skip AST descent for `const`.
+    has_using: UsingScanState,
 }
 
 impl LocateCache<'_> {
@@ -101,6 +113,7 @@ impl LocateCache<'_> {
             init_targets: FxHashMap::with_hasher(FxBuildHasher),
             resolve_path: Vec::new(),
             child_index: ChildIndex::empty(),
+            has_using: UsingScanState::Unchecked,
         }
     }
 
@@ -117,6 +130,23 @@ impl LocateCache<'_> {
             self.resolve_path.shrink_to(RESOLVE_PATH_RETAIN_CAP);
         }
         self.resolve_path.shrink_to(0);
+        self.has_using = UsingScanState::Unchecked;
+    }
+
+    /// Return `Flag::Raised` iff `"using"` appears anywhere in `source` (cached once per file).
+    fn file_has_using(&mut self, source: SourceText<'_>) -> Flag {
+        if matches!(self.has_using, UsingScanState::Unchecked) {
+            self.has_using = if source.0.contains(KW_USING) {
+                UsingScanState::Present
+            } else {
+                UsingScanState::Absent
+            };
+        }
+        if matches!(self.has_using, UsingScanState::Present) {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
     }
 }
 
@@ -659,13 +689,33 @@ pub(in super::super) fn resolve_target_from_scoping<'ast>(
     cache.resolve_target(ctx, kind)
 }
 
+/// Read-only file context for `scoping_binding_kind_str` without introducing a module cycle.
+#[derive(Clone, Copy)]
+pub(in super::super) struct BindingKindCtx<'a, 'ast> {
+    /// Precomputed root `OxcNode`.
+    pub root: OxcNode<'ast>,
+    /// Validated UTF-8 source text.
+    pub source: SourceText<'ast>,
+    /// Source byte length.
+    pub source_len: Offset,
+    /// Parsed Oxc program root.
+    pub program: &'ast Program<'ast>,
+    /// Lazy pure-AST ES import table.
+    pub imports: &'a OnceCell<ImportBindings<'ast>>,
+}
+
+/// Non-variable symbol flags that override plain `const`/`var` declaration classification.
+const NON_VAR_DECL_FLAGS: SymbolFlags = SymbolFlags::Function
+    .union(SymbolFlags::Class)
+    .union(SymbolFlags::Import)
+    .union(SymbolFlags::Enum)
+    .union(SymbolFlags::Interface)
+    .union(SymbolFlags::Type);
+
 /// Answer `SyntaxProperty::BindingKind` label as `BindingKindLabel` without building `AstNodes` or `CFG`.
 pub(in super::super) fn scoping_binding_kind_str<'ast>(
     scopes: &Scoping,
-    root: OxcNode<'ast>,
-    source_len: Offset,
-    program: &'ast Program<'ast>,
-    imports: &OnceCell<ImportBindings<'ast>>,
+    file: BindingKindCtx<'_, 'ast>,
     kind: AstKind<'_>,
     cache: &mut LocateCache<'ast>,
 ) -> Result<BindingKindLabel, OxcFactMiss> {
@@ -681,7 +731,9 @@ pub(in super::super) fn scoping_binding_kind_str<'ast>(
         if flags.is_function() {
             FUNCTION
         } else if flags.is_import() {
-            let table = imports.get_or_init(|| import_pass::collect_imports(program));
+            let table = file
+                .imports
+                .get_or_init(|| import_pass::collect_imports(file.program));
             let matched = match import_pass::lookup_import_name(
                 table,
                 LocalImportName(scopes.symbol_name(sym)),
@@ -714,42 +766,27 @@ pub(in super::super) fn scoping_binding_kind_str<'ast>(
             VARIABLE
         }
     } else if flags.contains(SymbolFlags::BlockScopedVariable)
-        && !flags.contains(SymbolFlags::ConstVariable)
         && !flags.is_catch_variable()
+        && !flags.contains(SymbolFlags::ConstVariable)
     {
         KW_LET
+    } else if flags.contains(SymbolFlags::BlockScopedVariable)
+        && !flags.is_catch_variable()
+        && cache.file_has_using(file.source) == Flag::Lowered
+        && !flags.intersects(NON_VAR_DECL_FLAGS)
+    {
+        KW_CONST
     } else if flags.contains(SymbolFlags::FunctionScopedVariable)
-        && !flags.intersects(
-            SymbolFlags::Function
-                | SymbolFlags::Class
-                | SymbolFlags::Import
-                | SymbolFlags::Enum
-                | SymbolFlags::Interface
-                | SymbolFlags::Type,
-        )
+        && !flags.intersects(NON_VAR_DECL_FLAGS)
         && scopes.scope_flags(scopes.symbol_scope_id(sym)).is_top()
     {
         KW_VAR
     } else {
         let target = schemas::byte_span(scopes.symbol_span(sym));
-        match cache.locate_decl_kind(root, source_len, target, sym) {
+        match cache.locate_decl_kind(file.root, file.source_len, target, sym) {
             DeclKindHint::Label(found) => found.0,
             DeclKindHint::Absent => VARIABLE,
         }
     };
     Ok(BindingKindLabel(label))
-}
-
-/// Answer `SyntaxProperty::BindingKind` from `Scoping` + lazy imports without building `AstNodes` or `CFG`.
-pub(in super::super) fn scoping_binding_kind_fact<'ast>(
-    scopes: &Scoping,
-    root: OxcNode<'ast>,
-    source_len: Offset,
-    program: &'ast Program<'ast>,
-    imports: &OnceCell<ImportBindings<'ast>>,
-    kind: AstKind<'_>,
-    cache: &mut LocateCache<'ast>,
-) -> Result<SyntaxValue, OxcFactMiss> {
-    scoping_binding_kind_str(scopes, root, source_len, program, imports, kind, cache)
-        .map(|label| SyntaxValue::Text(label.0.into()))
 }

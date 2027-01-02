@@ -1,10 +1,8 @@
-//! Precheck token regex evaluation and SWAR Unicode character-class scanning helpers.
+//! SWAR Unicode character-class scanning helpers.
 
-use super::super::types::{
-    AsciiMaskPair, ByteNeedle, PrecheckTokenCtx, ScreenByteOffset, SwarWord,
-};
+use super::super::types::{ScreenByteOffset, SwarWord};
 use crate::direct_match::concepts::screen_ir::schema::RegexScreenEntry;
-use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, SourceBytes};
+use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
 use ryo_language::Flag;
 use std::cmp::Ordering;
 use std::str;
@@ -21,72 +19,6 @@ const BYTE_WORD_MASK: u8 = 63;
 const LANE_BIT_SHIFT: u32 = 3;
 /// Width of one 8-byte SWAR chunk.
 const SWAR_CHUNK_BYTES: usize = 8;
-
-impl PrecheckTokenCtx<'_> {
-    /// Evaluate a compiled token regex against `self.tbytes`.
-    pub(super) fn compiled_regex_matches(&self, regex: &CompiledRegex) -> Flag {
-        let hay = self.tbytes;
-        let matched = match regex {
-            CompiledRegex::StartsWith(prefix) => hay.0.starts_with(prefix),
-            CompiledRegex::EndsWith(suffix) => hay.0.ends_with(suffix),
-            CompiledRegex::ExactOneOf(set) => set.iter().any(|word| word.as_ref() == hay.0),
-            CompiledRegex::SingleByteClass(mask) => {
-                hay.0.len() == 1
-                    && hay.0.first().is_some_and(|&byte| {
-                        AsciiMaskPair(*mask).contains_byte(ByteNeedle(byte)) == Flag::Raised
-                    })
-            }
-            CompiledRegex::PrefixAsciiClass(detail) => {
-                hay.0.starts_with(&detail.prefix)
-                    && hay.0.len() >= detail.prefix.len() + usize::from(detail.min_rep)
-                    && hay.0.get(detail.prefix.len()..).is_some_and(|tail| {
-                        tail.iter().all(|&byte| {
-                            AsciiMaskPair(detail.class).contains_byte(ByteNeedle(byte))
-                                == Flag::Raised
-                        })
-                    })
-            }
-            CompiledRegex::AnyAsciiOrWords(detail) => {
-                hay.0.iter().any(|&byte| {
-                    AsciiMaskPair(detail.mask).contains_byte(ByteNeedle(byte)) == Flag::Raised
-                }) || detail
-                    .words
-                    .iter()
-                    .any(|word| memchr::memmem::find(hay.0, word).is_some())
-            }
-            CompiledRegex::StartsWithOneOf(detail) => {
-                if hay.0.len() < detail.min_len {
-                    false
-                } else if detail.has_first_byte == Flag::Raised
-                    && let Some(&byte) = hay.0.first()
-                    && AsciiMaskPair(detail.first_byte).contains_byte(ByteNeedle(byte))
-                        == Flag::Lowered
-                {
-                    false
-                } else {
-                    detail
-                        .prefixes
-                        .iter()
-                        .any(|prefix| hay.0.starts_with(prefix))
-                }
-            }
-            CompiledRegex::Full(detail) => {
-                if hay.0.len() < detail.min_len {
-                    false
-                } else if detail.has_first_byte == Flag::Raised
-                    && let Some(&byte) = hay.0.first()
-                    && AsciiMaskPair(detail.first_byte).contains_byte(ByteNeedle(byte))
-                        == Flag::Lowered
-                {
-                    false
-                } else {
-                    detail.regex.0.is_match(hay.0)
-                }
-            }
-        };
-        if matched { Flag::Raised } else { Flag::Lowered }
-    }
-}
 
 /// Inspect only the non-ASCII lanes of an 8-byte SWAR chunk for sorted Unicode range matches.
 #[inline]

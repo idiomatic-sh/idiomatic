@@ -132,6 +132,90 @@ fn selection_wants_trivia(selection: TokenSelection) -> Flag {
     Flag::Lowered
 }
 
+/// Whether `selection` requests only comment/hashbang trivia (`Line`, `Block`, `Hashbang`).
+pub(in super::super) fn selection_wants_only_comments(selection: TokenSelection) -> Flag {
+    let TokenSelection::Only(mask) = selection else {
+        return Flag::Lowered;
+    };
+    let allowed: KindMask = [
+        syntax_types::kind_bits(Kind::Token(Token::Line)),
+        syntax_types::kind_bits(Kind::Token(Token::Block)),
+        syntax_types::kind_bits(Kind::Extra(Extra::Hashbang)),
+    ]
+    .into_iter()
+    .collect();
+    if mask
+        .as_ref()
+        .iter()
+        .zip(allowed.as_ref())
+        .all(|(&lhs, &rhs)| (lhs & !rhs) == 0)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Sink emitting selected comment/hashbang trivia directly into `out`.
+struct CommentSink<'a> {
+    /// Active token selection filter.
+    selection: TokenSelection,
+    /// Destination token buffer.
+    out: &'a mut Vec<SyntaxToken>,
+}
+
+impl CommentSink<'_> {
+    /// Append `entry` into `self.out` when accepted by `self.selection`.
+    #[inline]
+    fn push(&mut self, entry: TriviaEntry) {
+        let bits = syntax_types::kind_bits(entry.kind);
+        if self.selection[TokenProbe {
+            kind: bits,
+            significance: TokenSignificance::Trivia,
+        }] == Flag::Raised
+        {
+            self.out.push(SyntaxToken {
+                kind: bits,
+                field: FieldCode::NO_FIELD,
+                span: schemas::byte_span(entry.span),
+                significance: TokenSignificance::Trivia,
+            });
+        }
+    }
+}
+
+/// Emit all file-level comment/hashbang trivia matching `selection` directly without walking the AST.
+pub(in super::super) fn emit_file_comment_tokens(
+    parsed: &ParserReturn<'_>,
+    source_len: Offset,
+    selection: TokenSelection,
+    out: &mut Vec<SyntaxToken>,
+) {
+    let end = u32::from(source_len);
+    let mut sink = CommentSink { selection, out };
+    if let Some(hb) = &parsed.program.hashbang
+        && hb.span.end <= end
+    {
+        sink.push(TriviaEntry {
+            span: hb.span,
+            kind: Kind::Extra(Extra::Hashbang),
+        });
+    }
+    for comment in &parsed.program.comments {
+        if comment.span.end <= end {
+            let kind = Kind::Token(if comment.is_line() {
+                Token::Line
+            } else {
+                Token::Block
+            });
+            sink.push(TriviaEntry {
+                span: comment.span,
+                kind,
+            });
+        }
+    }
+}
+
 /// Whether `selection` requests only template/regex token kinds that `node` cannot own.
 fn skip_by_template_or_regex_owner(node: OxcNode<'_>, selection: TokenSelection) -> Flag {
     let TokenSelection::Only(mask) = selection else {
@@ -596,6 +680,36 @@ impl<'ast> TokenScratch<'ast> {
             start: OxcBytePos(start),
             end: OxcBytePos(end),
         };
+        if selection_wants_only_comments(selection) == Flag::Raised {
+            if parsed.program.comments.is_empty() && parsed.program.hashbang.is_none() {
+                return;
+            }
+            self.slice_trivia(parsed, bounds);
+            if self.trivia.is_empty() {
+                return;
+            }
+            self.fill_direct_child_spans(node, source_len);
+            let mut sink = CommentSink { selection, out };
+            let mut child_idx = 0_usize;
+            let mut triv_idx = 0_usize;
+            while let Some(&entry) = self.trivia.get(triv_idx) {
+                if let Some(child_bounds) = self.child_spans.get(child_idx) {
+                    if child_bounds.end.0 <= entry.span.start {
+                        child_idx += 1;
+                        continue;
+                    }
+                    if entry.span.start >= child_bounds.start.0
+                        && entry.span.start < child_bounds.end.0
+                    {
+                        triv_idx += 1;
+                        continue;
+                    }
+                }
+                sink.push(entry);
+                triv_idx += 1;
+            }
+            return;
+        }
         self.fill_direct_child_spans(node, source_len);
         let wants_trivia = selection_wants_trivia(selection);
         if has_direct_context(node) == Flag::Raised {

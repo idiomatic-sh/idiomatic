@@ -332,12 +332,12 @@ fn prepare_screener_tables<S>(
     scratch: &mut ScreenScratch,
     tree: &FixtureTree<'_>,
     program: &DirectProgram,
-    source: SourceBytes<'_>,
+    _source: SourceBytes<'_>,
 ) where
     S: ScreenerServicePort,
 {
     let mut session = S::TableSession::from((scr, scratch, tree));
-    let token_plan = session.prepare_tables(program, source);
+    let token_plan = session.prepare_tables(program);
     assert_eq!(token_plan.check_tokens, Flag::Lowered);
 }
 

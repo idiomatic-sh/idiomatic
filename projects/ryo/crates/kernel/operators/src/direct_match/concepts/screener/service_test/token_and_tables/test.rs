@@ -59,6 +59,7 @@ struct TokenStreamTree {
     masks: TokenKindMasks,
     absent_nodes: AbsentNodeMask,
     semantic_summary_calls: Cell<usize>,
+    file_tokens_calls: Cell<usize>,
 }
 
 impl TokenStreamTree {
@@ -90,6 +91,7 @@ impl TokenStreamTree {
             masks: TokenKindMasks::supported(present, adjacent),
             absent_nodes: AbsentNodeMask::Unsupported,
             semantic_summary_calls: Cell::new(0),
+            file_tokens_calls: Cell::new(0),
         }
     }
 
@@ -205,6 +207,7 @@ impl SyntaxTreeServicePort for TokenStreamTree {
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
+        self.file_tokens_calls.set(self.file_tokens_calls.get() + 1);
         match selection {
             TokenSelection::All | TokenSelection::SignificantOnly => {
                 out.0.extend_from_slice(&self.tokens);
@@ -258,17 +261,17 @@ fn prepare_for_tree<S>(
     scratch: &mut ScreenScratch,
     tree: &TokenStreamTree,
     program: &DirectProgram,
-    source: SourceBytes<'_>,
+    _source: SourceBytes<'_>,
 ) -> TokenRootPlan
 where
     S: ScreenerServicePort,
 {
     let mut session = S::TableSession::from((screener, scratch, tree));
-    session.prepare_tables(program, source)
+    session.prepare_tables(program)
 }
 
 #[test]
-fn adjacent_token_root_precheck_prunes_non_adjacent_tokens_from_active_spans() {
+fn adjacent_token_root_plan_uses_kind_masks_without_file_tokens_walk() {
     let lpar = KindBits(10);
     let ident = KindBits(11);
     let comp = compiler::factory::new(Off);
@@ -329,15 +332,10 @@ fn adjacent_token_root_precheck_prunes_non_adjacent_tokens_from_active_spans() {
         SourceBytes(src_one_pair),
     );
     assert_eq!(hit_plan.check_tokens, Flag::Raised);
-    let hit_view = screener.active_view(&scratch);
-    assert_eq!(hit_view.has_exact_tok_spans, Flag::Raised);
     assert_eq!(
-        hit_view.active_tok_spans,
-        &[ByteSpan {
-            start: Offset(13),
-            end: Offset(14),
-        }],
-        "only the second `(` of the single adjacent `((` pair may survive into active_tok_spans"
+        tree_one_pair.file_tokens_calls.get(),
+        0,
+        "prepare_tables must build TokenRootPlan from token_kind_masks without calling file_tokens"
     );
 
     let src_no_pair = b"(a(b(c(d(e(f(g(h(i(j";
@@ -359,9 +357,11 @@ fn adjacent_token_root_precheck_prunes_non_adjacent_tokens_from_active_spans() {
         SourceBytes(src_no_pair),
     );
     assert_eq!(empty_plan.check_tokens, Flag::Lowered);
-    let empty_view = screener.active_view(&scratch);
-    assert_eq!(empty_view.has_exact_tok_spans, Flag::Lowered);
-    assert_eq!(empty_view.active_tok_spans, []);
+    assert_eq!(
+        tree_no_pair.file_tokens_calls.get(),
+        0,
+        "prepare_tables must never call file_tokens even when adjacent pair is absent"
+    );
 }
 
 #[test]

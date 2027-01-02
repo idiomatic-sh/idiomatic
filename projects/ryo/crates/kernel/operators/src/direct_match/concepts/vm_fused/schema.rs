@@ -179,11 +179,7 @@ pub(crate) enum OwnerKindQuery {
     Kind(KindBits),
 }
 
-/// Optional pre-filtered live regex-chunk index slice supplied to fused bucket dispatch.
+/// Pre-filtered live regex-chunk index slice supplied to fused bucket dispatch.
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum LiveChunkList<'a> {
-    /// Evaluate every chunk in `bucket.regex_chunks` (checking clause admission per chunk).
-    All,
-    /// Evaluate only the precomputed live chunk indices.
-    Precomputed(&'a [usize]),
-}
+pub(crate) struct LiveChunkList<'a>(pub(crate) &'a [usize]);

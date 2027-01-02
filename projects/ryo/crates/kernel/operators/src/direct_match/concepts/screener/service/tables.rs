@@ -3,14 +3,15 @@
 use super::super::constants::{KF_ACTIVE, KF_CACHE_TOKS, KF_DESCEND};
 use super::super::types::{
     DescendWordCount, ExcludeActivation, ExcludePlan, LexicalRootPlan, ProgramCacheId, RawBitMask,
-    ScreenWorkerScratch, TableMerger, TablePrepareCtx, TokenRootPlan, TokenScopeMode,
-    TreeKindMasks, WordIndex,
+    ScreenWorkerScratch, TableMerger, TablePrepareCtx, TokenRootKindMatch, TokenRootPlan,
+    TokenScopeMode, TreeKindMasks, WordIndex,
 };
+use super::tables_screens;
 use crate::direct_match::concepts::program_ir::constants::{
     SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS,
 };
 use crate::direct_match::concepts::program_ir::schema::{
-    BaseAdmitState, ScreenedClauseDelta, TokenRootPresence,
+    AdjacentSameKind, BaseAdmitState, ScreenedClauseDelta, TokenRootMeta, TokenRootPresence,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, ClauseId, DESCEND_BITS_EMPTY, DescendBits, KindFlagBits, KindTokCount, SourceBytes,
@@ -298,13 +299,6 @@ impl ScreenWorkerScratch {
         }
     }
 
-    /// Sort and deduplicate `active_tok_spans` ascending by `(start, end)`.
-    pub(super) fn sort_dedup_active_tok_spans(&mut self) {
-        self.active_tok_spans
-            .sort_unstable_by_key(|span| (span.start.0, span.end.0));
-        self.active_tok_spans.dedup();
-    }
-
     /// Prepare lexical-only token screening and flat token selection from resolved `token_masks`.
     pub(super) fn prepare_lexical_with_masks(
         &mut self,
@@ -317,9 +311,6 @@ impl ScreenWorkerScratch {
         self.active_token_roots.shrink_to(TABLE_RETAIN_FLOOR);
         self.active_flat_token_roots.clear();
         self.active_flat_token_roots.shrink_to(TABLE_RETAIN_FLOOR);
-        self.active_tok_spans.clear();
-        self.active_tok_spans.shrink_to(TABLE_RETAIN_FLOOR);
-        self.has_exact_tok_spans = Flag::Lowered;
         self.last_semantic_summary = FileSemanticSummary::Unsupported;
         let empty_source_no_tokens = source.0.is_empty() && token_masks.present == KindMask::EMPTY;
         let mut flat_scope = TokenScopeMode::OnlyMasked;
@@ -447,12 +438,140 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         }
     }
 
-    /// Populate Phase-1 active screening tables, semantic pruning, and token-root plan.
-    pub(super) fn prepare_emit_tables_session(
+    /// Resolve the matched token-kind mask for one token-root clause against `masks` and `self.tree`.
+    fn match_token_root_kinds(
+        &self,
+        meta: &TokenRootMeta,
+        masks: &TokenKindMasks,
+    ) -> TokenRootKindMatch {
+        if meta.kinds.is_empty() {
+            return TokenRootKindMatch::Matched(KindMask::EMPTY);
+        }
+        let has_bulk = masks.availability == MaskAvailability::Supported;
+        let require_adj = meta.require_adjacent_same_kind != AdjacentSameKind::None;
+        let mut active = Flag::Lowered;
+        let mut matched_mask = KindMask::EMPTY;
+        for &kind in &meta.kinds {
+            let present = if has_bulk {
+                if require_adj {
+                    masks.adjacent[kind]
+                } else {
+                    masks.present[kind]
+                }
+            } else {
+                self.tree.has_token_kind(kind)
+            };
+            if present == Flag::Raised {
+                matched_mask.extend([kind]);
+                active = Flag::Raised;
+            }
+        }
+        if active == Flag::Raised {
+            TokenRootKindMatch::Matched(matched_mask)
+        } else {
+            TokenRootKindMatch::Absent
+        }
+    }
+
+    /// Build the per-file `TokenRootPlan` strictly from kind masks without scanning `file_tokens`.
+    fn build_token_root_plan(
         &mut self,
         program: &DirectProgram,
-        source: SourceBytes<'_>,
+        token_masks: &TokenKindMasks,
     ) -> TokenRootPlan {
+        self.scratch.active_token_roots.clear();
+        if self.scratch.active_token_roots.capacity() > TABLE_RETAIN_FLOOR {
+            self.scratch
+                .active_token_roots
+                .shrink_to(TABLE_RETAIN_FLOOR);
+        }
+        self.scratch.active_flat_token_roots.clear();
+        if self.scratch.active_flat_token_roots.capacity() > TABLE_RETAIN_FLOOR {
+            self.scratch
+                .active_flat_token_roots
+                .shrink_to(TABLE_RETAIN_FLOOR);
+        }
+        let mut check_tokens = Flag::Lowered;
+        let mut tok_mask = KindMask::EMPTY;
+        let mut tok_whole = Flag::Lowered;
+        let mut owner_kind_mask = KindMask::EMPTY;
+        let mut all_owners_eligible = Flag::Lowered;
+        let mut needs_anc_mask = Flag::Lowered;
+        let mut has_flat_tokens = Flag::Lowered;
+        let mut flat_mask = KindMask::EMPTY;
+        let mut flat_whole = Flag::Lowered;
+        if self.scratch.has_token_roots == Flag::Raised {
+            let queried_masks;
+            let masks = if token_masks.availability == MaskAvailability::Supported {
+                token_masks
+            } else {
+                queried_masks = self.tree.token_kind_masks();
+                &queried_masks
+            };
+            for &cid in &program.body.token_root_clauses {
+                if self.scratch.bit_is_set(cid) == Flag::Lowered {
+                    continue;
+                }
+                let Some(clause) = program.body.clauses.get(cid.0) else {
+                    continue;
+                };
+                let TokenRootPresence::Token(meta) = &clause.token_root else {
+                    continue;
+                };
+                let TokenRootKindMatch::Matched(matched_mask) =
+                    self.match_token_root_kinds(meta, masks)
+                else {
+                    continue;
+                };
+                if meta.flat_scope == Flag::Raised {
+                    has_flat_tokens = Flag::Raised;
+                    if meta.kinds.is_empty() {
+                        flat_whole = Flag::Raised;
+                    } else {
+                        flat_mask = tables_screens::union_kind_masks(flat_mask, matched_mask);
+                    }
+                    self.scratch.active_flat_token_roots.push(cid);
+                } else {
+                    check_tokens = Flag::Raised;
+                    if meta.has_owner_kinds == Flag::Lowered {
+                        all_owners_eligible = Flag::Raised;
+                    } else {
+                        owner_kind_mask =
+                            tables_screens::union_kind_masks(owner_kind_mask, *meta.owner_kinds);
+                    }
+                    if meta.has_req_anc == Flag::Raised || meta.has_req_proper_anc == Flag::Raised {
+                        needs_anc_mask = Flag::Raised;
+                    }
+                    if meta.kinds.is_empty() || meta.whole_tokens == Flag::Raised {
+                        tok_whole = Flag::Raised;
+                    } else {
+                        tok_mask = tables_screens::union_kind_masks(tok_mask, matched_mask);
+                    }
+                    self.scratch.active_token_roots.push(cid);
+                }
+            }
+        }
+        TokenRootPlan {
+            check_tokens,
+            selection: if tok_whole == Flag::Raised {
+                TokenSelection::All
+            } else {
+                TokenSelection::Only(tok_mask)
+            },
+            owner_kind_mask,
+            all_owners_eligible,
+            needs_anc_mask,
+            has_flat_tokens,
+            flat_selection: if flat_whole == Flag::Raised {
+                TokenSelection::All
+            } else {
+                TokenSelection::Only(flat_mask)
+            },
+        }
+    }
+
+    /// Populate Phase-1 active screening tables, semantic pruning, and token-root plan.
+    pub(super) fn prepare_emit_tables_session(&mut self, program: &DirectProgram) -> TokenRootPlan {
         self.apply_node_tree_screens(program);
         let token_masks = self.apply_token_tree_screens(program);
         let sem_pruned = self.apply_semantic_summary_screens(program);
@@ -474,18 +593,17 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
             scratch.effective_kind_trie.fill(TRIE_EMPTY);
             scratch.active_token_roots.clear();
             scratch.active_flat_token_roots.clear();
-            scratch.active_tok_spans.clear();
-            scratch.has_exact_tok_spans = Flag::Lowered;
             return TokenRootPlan {
                 check_tokens: Flag::Lowered,
                 selection: TokenSelection::Only(KindMask::EMPTY),
                 owner_kind_mask: KindMask::EMPTY,
                 all_owners_eligible: Flag::Lowered,
+                needs_anc_mask: Flag::Lowered,
                 has_flat_tokens: Flag::Lowered,
                 flat_selection: TokenSelection::Only(KindMask::EMPTY),
             };
         }
-        let token_plan = self.build_token_root_plan(program, source, &token_masks);
+        let token_plan = self.build_token_root_plan(program, &token_masks);
         let base = &program.body.base_admit;
         let scratch = &mut *self.scratch;
         let extra_descend = compute_extra_descend(&scratch.file_descend, &base.descend_bits);
@@ -500,7 +618,6 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
     pub(super) fn prepare_exclude_tables_session(
         &mut self,
         program: &DirectProgram,
-        source: SourceBytes<'_>,
     ) -> ExcludePlan {
         let base = &program.body.base_admit;
         let tree_masks = if self.scratch.needs_tokens == Flag::Raised {
@@ -552,7 +669,7 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         } else {
             TokenKindMasks::UNSUPPORTED
         };
-        let token_plan = self.build_token_root_plan(program, source, &exclude_token_masks);
+        let token_plan = self.build_token_root_plan(program, &exclude_token_masks);
         ExcludePlan::Active(Box::new(token_plan))
     }
 

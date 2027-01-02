@@ -98,18 +98,7 @@ where
             self.owner.screener().file_flags(&self.scratch.screener),
             facts.kind,
         );
-        let (mut chk_t, mut pruned_here) = (TokenSpanMatch::None, Flag::Lowered);
-        if self.state.token_plan.check_tokens == Flag::Raised
-            && self.state.token_pruned_depth.0 == 0
-        {
-            let active = self.owner.screener().active_view(&self.scratch.screener);
-            if lines::span_contains_any_tok(facts.span, active.active_tok_spans) == Flag::Raised {
-                chk_t = TokenSpanMatch::Overlaps;
-            } else {
-                pruned_here = Flag::Raised;
-            }
-        }
-        let eval_tok = if chk_t == TokenSpanMatch::Overlaps
+        let eval_tok = if self.state.token_plan.check_tokens == Flag::Raised
             && (self.state.token_plan.all_owners_eligible == Flag::Raised
                 || self.state.token_plan.owner_kind_mask[facts.kind] == Flag::Raised)
         {
@@ -129,10 +118,7 @@ where
                 lines::classify_dispatch(kf, eval_tok),
             )?;
         }
-        if (kf.0 & KF_DESCEND) == 0
-            && chk_t != TokenSpanMatch::Overlaps
-            && self.input.is_profiled() != Flag::Raised
-        {
+        if (kf.0 & KF_DESCEND) == 0 && self.input.is_profiled() != Flag::Raised {
             if self.state.pass_headers.len() >= HIT_SLAB_FLUSH_THRESHOLD {
                 let mut chunk = self.state.take_pass_hits();
                 let res = (self.on_chunk)(&mut chunk);
@@ -150,7 +136,6 @@ where
         Ok(EnterStep::Proceed(EnterGuardStep {
             kidx,
             next_depth: Count(self.state.walk_depth.0 + 1),
-            pruned_here,
         }))
     }
 
@@ -163,9 +148,6 @@ where
         step: EnterGuardStep,
     ) -> Result<WalkDecision, WalkError> {
         self.state.walk_depth = step.next_depth;
-        if step.pruned_here == Flag::Raised {
-            self.state.token_pruned_depth = self.state.walk_depth;
-        }
         if self.state.needs_ancestors == Flag::Raised {
             self.state.push_ancestor(node, kind);
             if self.state.track_anc_counts == Flag::Raised {
@@ -184,11 +166,7 @@ where
             self.state.put_pass_hits(chunk);
             res?;
         }
-        Ok(if step.pruned_here == Flag::Raised {
-            WalkDecision::DescendStructuralOnly
-        } else {
-            WalkDecision::Descend
-        })
+        Ok(WalkDecision::Descend)
     }
 
     /// Enter an ancestor-only node, advancing depth and ancestor counts.
@@ -224,9 +202,6 @@ where
     pub(super) fn leave_node(&mut self, node: T::Node) {
         if self.state.live_guards_mask.0 != 0 {
             self.state.leave_scoped_guards();
-        }
-        if self.state.token_pruned_depth == self.state.walk_depth {
-            self.state.token_pruned_depth = Count(0);
         }
         match self.state.walk_depth.0.checked_sub(1) {
             Some(next) => self.state.walk_depth.0 = next,
@@ -282,16 +257,8 @@ where
             facts.kind,
         );
         let chk_t = if self.state.token_plan.check_tokens == Flag::Raised
-            && self.state.token_pruned_depth.0 == 0
             && (self.state.token_plan.all_owners_eligible == Flag::Raised
                 || self.state.token_plan.owner_kind_mask[facts.kind] == Flag::Raised)
-            && lines::span_contains_any_tok(
-                facts.span,
-                self.owner
-                    .screener()
-                    .active_view(&self.scratch.screener)
-                    .active_tok_spans,
-            ) == Flag::Raised
         {
             TokenSpanMatch::Overlaps
         } else {
