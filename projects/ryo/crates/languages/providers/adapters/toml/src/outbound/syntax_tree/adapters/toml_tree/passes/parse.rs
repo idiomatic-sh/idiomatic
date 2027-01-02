@@ -248,7 +248,9 @@ impl ArenaBuilder<'_, '_> {
             TomlText(EMPTY_TEXT)
         };
         self.storage.decode_buf.0.clear();
-        self.storage.decode_buf.0.shrink_to(1_024_usize);
+        if self.storage.decode_buf.0.capacity() > 1_024_usize {
+            self.storage.decode_buf.0.shrink_to(1_024_usize);
+        }
         let raw = schemas::raw_from_form(raw_slice, form, span);
         let mut decode_errors: Vec<ByteSpan> = Vec::new();
         let bom = self.bom;
@@ -310,7 +312,9 @@ impl ArenaBuilder<'_, '_> {
             TomlText(EMPTY_TEXT)
         };
         self.storage.decode_buf.0.clear();
-        self.storage.decode_buf.0.shrink_to(1_024_usize);
+        if self.storage.decode_buf.0.capacity() > 1_024_usize {
+            self.storage.decode_buf.0.shrink_to(1_024_usize);
+        }
         let raw = schemas::raw_from_form(raw_slice, form, span);
         let mut decode_errors: Vec<ByteSpan> = Vec::new();
         let bom = self.bom;

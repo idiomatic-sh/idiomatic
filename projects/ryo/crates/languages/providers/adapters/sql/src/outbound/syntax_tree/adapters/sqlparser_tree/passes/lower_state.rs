@@ -512,12 +512,9 @@ impl<'a> LowerDriver<'a> {
             .ok_or(LowerError::EmptyValueStack)
     }
 
-    /// Truncate the value stack to `base` and release excess capacity above a bounded watermark.
+    /// Truncate the value stack to `base`.
     #[inline]
     pub(super) fn truncate_results(&mut self, base: StackBase) {
         self.results.truncate(base.0);
-        if self.results.capacity() > 256_usize && self.results.len() <= 64_usize {
-            self.results.shrink_to(256_usize);
-        }
     }
 }

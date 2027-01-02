@@ -337,9 +337,6 @@ impl<'a> JumpTracker<'a> {
             return Err(WalkError::Library);
         }
         self.open_tc.truncate(self.open_tc.len().saturating_sub(1));
-        if self.open_tc.capacity() > SCRATCH_CAP {
-            self.open_tc.shrink_to(SCRATCH_CAP);
-        }
         Ok(())
     }
 
@@ -479,16 +476,10 @@ impl<'a> JumpTracker<'a> {
         {
             self.nearest_breakable
                 .truncate(self.nearest_breakable.len().saturating_sub(1));
-            if self.nearest_breakable.capacity() > SCRATCH_CAP {
-                self.nearest_breakable.shrink_to(SCRATCH_CAP);
-            }
         }
         if frame.kind == TargetKind::Loop && self.nearest_loop.last().copied() == Some(target_idx) {
             self.nearest_loop
                 .truncate(self.nearest_loop.len().saturating_sub(1));
-            if self.nearest_loop.capacity() > SCRATCH_CAP {
-                self.nearest_loop.shrink_to(SCRATCH_CAP);
-            }
         }
         for undo in self.label_names.drain(frame.labels_start.0..).rev() {
             match undo.prev {

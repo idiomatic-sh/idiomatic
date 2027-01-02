@@ -9,9 +9,6 @@ use oxc_ast::ast::{
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
 
-/// Soft capacity cap retained on `ModuleInstSolver::pending` after truncating an instantiated block.
-const PENDING_RETAIN_CAP: usize = 64_usize;
-
 /// First pending pattern stored inline to avoid heap allocation for simple `BindingIdentifier`s.
 enum FirstPat<'a> {
     /// Inline slot already consumed.
@@ -239,9 +236,6 @@ impl<'a> ModuleInstSolver<'a, '_> {
                         StmtInstClass::NestedNamespace(inner) => self.pending.push(inner),
                         StmtInstClass::Instantiated => {
                             self.pending.truncate(pending_start.0);
-                            if self.pending.capacity() > PENDING_RETAIN_CAP {
-                                self.pending.shrink_to(PENDING_RETAIN_CAP);
-                            }
                             self.cache
                                 .entries
                                 .extend([(addr, ModuleInstantiation::Instantiated)]);

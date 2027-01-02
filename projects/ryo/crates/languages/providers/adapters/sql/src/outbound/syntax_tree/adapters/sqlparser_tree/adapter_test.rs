@@ -11,7 +11,6 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as SqlToken;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -22,6 +21,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxVa
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, FieldChild, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator,
     SemanticEdge, WalkDecision,
@@ -171,20 +171,6 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
         } else {
             // Other SQL productions carry no extra summary fields here.
         }
-        Ok(())
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
         Ok(())
     }
 }
@@ -348,7 +334,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            SessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },
@@ -447,7 +433,7 @@ fn open_inspect<P: SyntaxTreeOutboundPort>(
     let mut storage = adapter.storage();
     let mut session = P::Session::from((
         adapter,
-        SessionState {
+        TreeSessionContext {
             consumer,
             storage: &mut storage,
         },
@@ -466,7 +452,7 @@ fn open_count<P: SyntaxTreeOutboundPort>(
     let mut storage = adapter.storage();
     let mut session = P::Session::from((
         adapter,
-        SessionState {
+        TreeSessionContext {
             consumer,
             storage: &mut storage,
         },

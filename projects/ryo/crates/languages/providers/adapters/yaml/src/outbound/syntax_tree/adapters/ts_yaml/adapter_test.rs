@@ -9,7 +9,6 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::YamlSessionState;
 use core::fmt::Write as _;
 use ryo_language::RawNameNormalization;
 use ryo_language::author::types::ByteSlice;
@@ -19,12 +18,14 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeInterest, NodeList, SyntaxFactBytesView, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort as _, SyntaxTreeSessionServicePort as _,
 };
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -32,17 +33,6 @@ use ryo_language::{ByteSpan, Flag, KindBits, NameText, SyntaxAcceptance, SyntaxP
 use ryo_parser::tree::types::{FlatNode, ParserSource};
 use ryo_parser_yaml::{Field, NodeKind};
 
-struct NoopLexicalWalk;
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
 macro_rules! impl_tree_consumer {
     ($consumer:ty, $walk:ident) => {
         impl<'a, T> From<(&'a mut $consumer, &'a T)> for $walk<'a, T> {
@@ -95,7 +85,7 @@ where
     let status = {
         let mut session = P::Session::from((
             adapter,
-            YamlSessionState {
+            TreeSessionContext {
                 consumer: &mut consumer,
                 storage: &mut storage,
             },
@@ -232,7 +222,7 @@ where
     let status = {
         let mut session = P::Session::from((
             adapter,
-            YamlSessionState {
+            TreeSessionContext {
                 consumer: &mut consumer,
                 storage: &mut storage,
             },
@@ -318,7 +308,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, YamlSessionState { consumer, storage }));
+    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
     session.open_tree(NameText::from(file), ByteSlice::from(yaml))
 }
 

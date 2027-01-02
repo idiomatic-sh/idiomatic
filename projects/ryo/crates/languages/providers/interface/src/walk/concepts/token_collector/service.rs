@@ -1,10 +1,9 @@
 //! Measured preorder token collector and mask constructors for `SyntaxTreeServicePort` adapters.
 
 use super::interface::TokenCollectorServicePort;
-use crate::Flag;
 use crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use crate::walk::concepts::syntax_tree::schema::{
-    KindMask, MaskAvailability, NodeList, SemanticSummaryMask, SyntaxTokenList, TokenKindMasks,
+    KindMask, MaskAvailability, SemanticSummaryMask, SyntaxTokenList, TokenKindMasks,
     TokenSelection,
 };
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
@@ -66,6 +65,36 @@ impl TokenKindMasks {
     }
 }
 
+/// Collect lexical tokens in preorder over any [`SyntaxTreeServicePort`] subtree.
+#[macro_export]
+macro_rules! collect_tree_tokens {
+    ($tree:expr, $node:expr, $selection:expr, $out:expr) => {{
+        let tree = $tree;
+        let selection = $selection;
+        let out = $out;
+        let mut stack = ::std::vec![$node];
+        let mut children =
+            $crate::walk::concepts::syntax_tree::schema::NodeList(::std::vec::Vec::new());
+        while let ::core::option::Option::Some(cur) = stack.pop() {
+            $crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort::tokens(
+                tree, cur, selection, out,
+            );
+            if $crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort::is_leaf(
+                tree, cur,
+            ) == $crate::Flag::Lowered
+            {
+                children.0.clear();
+                $crate::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort::children(
+                    tree,
+                    cur,
+                    &mut children,
+                );
+                stack.extend(children.0.iter().rev().copied());
+            }
+        }
+    }};
+}
+
 /// Measured preorder token collector bound to one native syntax tree reference.
 pub(super) struct TokenCollectorService<'a, I: Instruments, T: ?Sized> {
     /// Measurement kit bound at construction.
@@ -100,18 +129,7 @@ where
                 stringify!(::),
                 stringify!(TokenCollectorService.collect_span_tokens)
             )),
-            || {
-                let mut stack = vec![node];
-                let mut children = NodeList(Vec::new());
-                while let Some(cur) = stack.pop() {
-                    self.tree.tokens(cur, selection, out);
-                    if self.tree.is_leaf(cur) == Flag::Lowered {
-                        children.0.clear();
-                        self.tree.children(cur, &mut children);
-                        stack.extend(children.0.iter().rev().copied());
-                    }
-                }
-            },
+            || crate::collect_tree_tokens!(self.tree, node, selection, out),
         );
     }
 

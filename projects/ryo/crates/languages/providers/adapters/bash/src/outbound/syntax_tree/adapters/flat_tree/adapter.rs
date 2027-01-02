@@ -1,6 +1,6 @@
 //! Zero-copy pure-Rust flat-preorder `SyntaxTreeServicePort` and `PreorderWalkServicePort` for Bash.
 
-use super::constants::{EXPR_KEY_SCRATCH_CAP, IDENTITY_BASH3, IDENTITY_BASH4, IDENTITY_BASH5};
+use super::constants::{IDENTITY_BASH3, IDENTITY_BASH4, IDENTITY_BASH5};
 use super::passes::facts::BorrowedFactLookup;
 use super::passes::parser_frames::ParseFrame;
 use super::passes::{bindings, expr_key, facts, flatten, parser, tokens};
@@ -12,7 +12,6 @@ use super::types::{
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::BashSessionState;
 use crate::settings::{Settings, Version};
 use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
@@ -33,6 +32,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -189,13 +189,13 @@ pub(super) struct FlatTreeSessionService<'a, I, G, F, S, C> {
 impl<'a, I, G, F, S, C>
     From<(
         &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
-        BashSessionState<'a, C, FlatTreeStorage<ParseFrame>>,
+        TreeSessionContext<'a, C, FlatTreeStorage<ParseFrame>>,
     )> for FlatTreeSessionService<'a, I, G, F, S, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeFlatTreeAdapter<I, G, F, S>,
-            BashSessionState<'a, C, FlatTreeStorage<ParseFrame>>,
+            TreeSessionContext<'a, C, FlatTreeStorage<ParseFrame>>,
         ),
     ) -> Self {
         Self {
@@ -505,9 +505,6 @@ where
                 SyntaxFactBytes::Absent
             };
             scratch.0.clear();
-            if scratch.0.capacity() > EXPR_KEY_SCRATCH_CAP {
-                scratch.0.shrink_to(EXPR_KEY_SCRATCH_CAP);
-            }
             *self.expr_key_scratch.borrow_mut() = scratch;
             return Ok(outcome);
         }
@@ -575,29 +572,11 @@ where
             out.0.clear();
             return;
         }
-        let mut stack = vec![node];
-        let mut children = NodeList(Vec::new());
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        let mut stack = vec![self.root()];
-        let mut children = NodeList(Vec::new());
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
 
     fn absent_node_mask(&self) -> AbsentNodeMask {

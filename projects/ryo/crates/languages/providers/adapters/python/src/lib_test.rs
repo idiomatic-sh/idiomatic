@@ -7,6 +7,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
 };
@@ -30,20 +31,6 @@ struct RootWalk<'a, T>(&'a mut RootConsumer, &'a T);
 impl<'a, T> From<(&'a mut RootConsumer, &'a T)> for RootWalk<'a, T> {
     fn from((consumer, tree): (&'a mut RootConsumer, &'a T)) -> Self {
         Self(consumer, tree)
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, L> From<(&'a mut RootConsumer, &'a L)> for NoopLexicalWalk {
-    fn from((_consumer, _lexical): (&'a mut RootConsumer, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
     }
 }
 
@@ -83,7 +70,7 @@ where
     let mut session = P::Session::from((
         provider,
         TreeSessionContext {
-            consumer: consumer,
+            consumer,
             storage: &mut storage,
         },
     ));

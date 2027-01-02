@@ -147,7 +147,9 @@ impl<'s> ScalarBytesResolver<'_, 's> {
             .and_then(|rest| rest.strip_suffix(quote_char))
             .ok_or(FactMiss::Inapplicable)?;
         self.scratch.0.clear();
-        self.scratch.0.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
+        if self.scratch.0.capacity() > FACT_SCRATCH_RETAIN_BYTES {
+            self.scratch.0.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
+        }
         if is_double {
             scalar::decode_double_quoted_into(YamlSlice(body), self.scratch)?;
         } else {
@@ -197,7 +199,9 @@ impl<'s> ScalarBytesResolver<'_, 's> {
                 .map_err(|SpanError::OutOfBounds| FactMiss::Invariant)?;
             let trimmed = scalar::trim_ascii_yaml_ws_str(raw);
             self.scratch.0.clear();
-            self.scratch.0.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
+            if self.scratch.0.capacity() > FACT_SCRATCH_RETAIN_BYTES {
+                self.scratch.0.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
+            }
             scalar::fold_plain_scalar_into(trimmed, self.scratch);
             return Ok(YamlBytes(self.scratch.0.as_bytes()));
         }
@@ -209,7 +213,9 @@ impl<'s> ScalarBytesResolver<'_, 's> {
         }
         if flat.kind() == NodeKind::BlockScalar {
             self.scratch.0.clear();
-            self.scratch.0.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
+            if self.scratch.0.capacity() > FACT_SCRATCH_RETAIN_BYTES {
+                self.scratch.0.shrink_to(FACT_SCRATCH_RETAIN_BYTES);
+            }
             scalar::decode_block_scalar_into(
                 node,
                 flat,

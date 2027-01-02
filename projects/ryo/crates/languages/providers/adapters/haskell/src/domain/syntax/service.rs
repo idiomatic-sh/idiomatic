@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::schema::{
-    BuiltGrammarClosure, ClosureRowSpec, LeafClosureSpec,
+    BuiltGrammarClosure, LeafClosureSpec, MappedClosureRowSpec,
 };
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
@@ -68,15 +68,7 @@ where
 /// Includes all tokens and extras so lexical/extra queries are never pruned, while
 /// allowing the engine to skip descending into pure terminal AST productions.
 fn grammar() -> Vec<GrammarClosure> {
-    let nodes = ryo_language::kinds!(@count Node);
-    let lexical = KindRange {
-        start: KindBits(nodes),
-        end: KindBits(
-            nodes
-                .saturating_add(ryo_language::kinds!(@count Token))
-                .saturating_add(ryo_language::kinds!(@count Extra)),
-        ),
-    };
+    let lexical = ryo_language::kinds!(@lexical Node, Token, Extra);
     let node_bits = |node| types::kind_bits(Kind::Node(node));
     let leaf_nodes = [
         Node::AbstractFamily,
@@ -136,13 +128,12 @@ fn closure_row(
     descendants: &[Node],
     lexical: KindRange,
 ) -> GrammarClosure {
-    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
-    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
-    BuiltGrammarClosure::from(ClosureRowSpec {
+    BuiltGrammarClosure::from(MappedClosureRowSpec {
         root,
-        children: &child_bits,
-        descendants: &desc_bits,
+        children,
+        descendants,
         lexical,
+        map_kind: node_bits,
     })
     .0
 }

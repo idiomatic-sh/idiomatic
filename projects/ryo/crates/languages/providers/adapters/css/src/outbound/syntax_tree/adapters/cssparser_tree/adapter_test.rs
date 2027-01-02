@@ -13,7 +13,6 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token as Lexeme;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::CssSessionState;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -24,6 +23,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, NodeFacts, NodeInterest, NodeList, NodeOperator, SyntaxFactBytesView,
     SyntaxTokenList, TokenSelection, WalkDecision,
@@ -158,20 +158,6 @@ impl<T: SyntaxTreeServicePort> RecordVisitor<'_, T> {
     }
 }
 
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
-
 impl TreeConsumerServicePort for InspectConsumer {
     fn finish_unreported(&mut self) {}
 
@@ -240,7 +226,7 @@ where
     let mut storage = adapter.storage();
     let mut session = P::Session::from((
         adapter,
-        CssSessionState {
+        TreeSessionContext {
             consumer,
             storage: &mut storage,
         },
@@ -369,7 +355,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            CssSessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },
@@ -526,7 +512,7 @@ fn run_expr_key_reuse() -> Result<Value, Failure> {
     };
     let status_a = CssSessionService::from((
         &adapter,
-        CssSessionState {
+        TreeSessionContext {
             consumer: &mut consumer_a,
             storage: &mut storage,
         },
@@ -546,7 +532,7 @@ fn run_expr_key_reuse() -> Result<Value, Failure> {
     };
     let status_b = CssSessionService::from((
         &adapter,
-        CssSessionState {
+        TreeSessionContext {
             consumer: &mut consumer_b,
             storage: &mut storage,
         },

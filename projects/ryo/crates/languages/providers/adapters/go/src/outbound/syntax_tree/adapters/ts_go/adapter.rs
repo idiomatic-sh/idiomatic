@@ -13,7 +13,6 @@ use super::types::{
 use crate::domain::syntax::types::{self as syntax_types, GoFileRecognition, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::GoSessionState;
 use core::cell::{OnceCell, RefCell};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -29,6 +28,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -122,13 +122,13 @@ pub(super) struct TsGoSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeTsGoAdapter<I>,
-        GoSessionState<'a, C, TsGoStorage>,
+        TreeSessionContext<'a, C, TsGoStorage>,
     )> for TsGoSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeTsGoAdapter<I>,
-            GoSessionState<'a, C, TsGoStorage>,
+            TreeSessionContext<'a, C, TsGoStorage>,
         ),
     ) -> Self {
         Self {
@@ -646,29 +646,11 @@ impl<I: Instruments> SyntaxTreeServicePort for TsGoTreeService<'_, I> {
             out.0.clear();
             return;
         }
-        let mut stack = vec![node];
-        let mut children = NodeList(Vec::new());
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        let zero = Offset::from(0_u32);
-        self.span_tokens(
-            self.root(),
-            ByteSpan {
-                start: zero,
-                end: zero,
-            },
-            selection,
-            out,
-        );
+        ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
 
     #[inline]

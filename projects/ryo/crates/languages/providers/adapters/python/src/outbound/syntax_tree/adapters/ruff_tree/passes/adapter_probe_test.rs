@@ -22,7 +22,6 @@ use super::storage::RuffTreeStorage;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use crate::settings::Settings;
 use compact_str::CompactString;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -115,7 +114,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            SessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },
@@ -767,12 +766,6 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((
-        provider,
-        TreeSessionContext {
-            consumer: consumer,
-            storage: storage,
-        },
-    ));
+    let mut session = P::Session::from((provider, TreeSessionContext { consumer, storage }));
     session.open_tree(file, source)
 }

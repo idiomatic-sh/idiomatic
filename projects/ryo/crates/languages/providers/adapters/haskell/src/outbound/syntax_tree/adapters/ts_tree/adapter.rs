@@ -10,7 +10,6 @@ use super::types::{
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::HsSessionState;
 use crate::settings::Settings;
 use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
@@ -33,6 +32,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -147,13 +147,13 @@ pub(super) struct TsTreeSessionService<'a, I, G, F, S, C> {
 impl<'a, I, G, F, S, C>
     From<(
         &'a SyntaxTreeTsTreeAdapter<I, G, F, S>,
-        HsSessionState<'a, C, TsTreeStorage>,
+        TreeSessionContext<'a, C, TsTreeStorage>,
     )> for TsTreeSessionService<'a, I, G, F, S, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeTsTreeAdapter<I, G, F, S>,
-            HsSessionState<'a, C, TsTreeStorage>,
+            TreeSessionContext<'a, C, TsTreeStorage>,
         ),
     ) -> Self {
         Self {
@@ -654,7 +654,7 @@ where
     }
 
     fn semantic_diagnostics(&self, out: &mut DiagnosticSpanList) {
-        out.0.reserve(0_usize);
+        out.0.clear();
     }
 
     #[inline]
@@ -673,21 +673,11 @@ where
             out.0.clear();
             return;
         }
-        let mut stack = vec![node];
-        let mut children = NodeList(Vec::new());
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        let z = Offset::from(0_u32);
-        self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
+        ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported

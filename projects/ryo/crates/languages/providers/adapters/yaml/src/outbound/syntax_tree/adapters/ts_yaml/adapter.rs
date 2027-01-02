@@ -11,7 +11,6 @@ use super::types::{
 use crate::domain::fields::types::Field;
 use crate::domain::syntax::types::YamlFileRecognition;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::YamlSessionState;
 use core::cell::{OnceCell, RefCell};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -27,6 +26,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     SyntaxTokenList, TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -107,13 +107,13 @@ pub(super) struct TsYamlSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeTsYamlAdapter<I>,
-        YamlSessionState<'a, C, TsYamlStorage>,
+        TreeSessionContext<'a, C, TsYamlStorage>,
     )> for TsYamlSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeTsYamlAdapter<I>,
-            YamlSessionState<'a, C, TsYamlStorage>,
+            TreeSessionContext<'a, C, TsYamlStorage>,
         ),
     ) -> Self {
         Self {

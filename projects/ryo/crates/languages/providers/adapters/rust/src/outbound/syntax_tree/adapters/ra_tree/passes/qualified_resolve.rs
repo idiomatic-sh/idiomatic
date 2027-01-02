@@ -301,9 +301,6 @@ impl<'ast> UseTreeCollector<'_, 'ast> {
             }
         }
         self.prefix.0.truncate(saved_len.0);
-        if self.prefix.0.capacity() > 512_usize && self.prefix.0.is_empty() {
-            self.prefix.0.shrink_to(512_usize);
-        }
     }
 
     /// Flatten all enqueued `USE` roots in one unified worklist.
@@ -317,9 +314,6 @@ impl<'ast> UseTreeCollector<'_, 'ast> {
                 UseWork::FinishTree(item) => self.finish_tree(item),
                 UseWork::RestorePrefix(saved_len) => {
                     self.prefix.0.truncate(saved_len.0);
-                    if self.prefix.0.capacity() > 512_usize && self.prefix.0.is_empty() {
-                        self.prefix.0.shrink_to(512_usize);
-                    }
                 }
             }
         }

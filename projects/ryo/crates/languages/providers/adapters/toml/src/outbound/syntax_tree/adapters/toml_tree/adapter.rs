@@ -12,7 +12,6 @@ use crate::domain::fields::types::Field;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, TomlFileRecognition};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::TomlSessionState;
 use core::cell::{OnceCell, RefCell};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -28,6 +27,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenProbe, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -109,13 +109,13 @@ pub(super) struct TomlTreeSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeTomlTreeAdapter<I>,
-        TomlSessionState<'a, C, TomlTreeStorage>,
+        TreeSessionContext<'a, C, TomlTreeStorage>,
     )> for TomlTreeSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeTomlTreeAdapter<I>,
-            TomlSessionState<'a, C, TomlTreeStorage>,
+            TreeSessionContext<'a, C, TomlTreeStorage>,
         ),
     ) -> Self {
         Self {
@@ -327,8 +327,13 @@ where
                             Flag::Lowered
                         }
                         NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                            let node_facts = self.tree.node(node_id);
-                            match self.visitor.enter(node_id, node_facts)? {
+                            let decision = if interest == NodeInterest::AncestorsOnly {
+                                self.visitor.enter_ancestor(node_id, kind)?
+                            } else {
+                                let node_facts = self.tree.node(node_id);
+                                self.visitor.enter(node_id, node_facts)?
+                            };
+                            match decision {
                                 WalkDecision::Descend => {
                                     stack.push(TomlWalkFrame::Leave(node_id));
                                     Flag::Raised

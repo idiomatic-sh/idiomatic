@@ -472,7 +472,9 @@ impl HtmlTreeBuilder<'_> {
         }
         if !has_non_ws && matches!(self.phase, DocPhase::BeforeHtml | DocPhase::BeforeHead) {
             self.cur_text.0.clear();
-            self.cur_text.0.shrink_to(RETAIN_SCRATCH_CAP);
+            if self.cur_text.0.capacity() > RETAIN_SCRATCH_CAP {
+                self.cur_text.0.shrink_to(RETAIN_SCRATCH_CAP);
+            }
             return;
         }
 
@@ -514,7 +516,9 @@ impl HtmlTreeBuilder<'_> {
             arena_ops::append_child(self.arena, parent, idx);
         }
         self.cur_text.0.clear();
-        self.cur_text.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_text.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_text.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
     }
 
     /// Resolve an explicit `=` attribute value's decoded `TextRef`, closing span offset, and flags.
@@ -594,9 +598,13 @@ impl HtmlTreeBuilder<'_> {
         }
         if self.cur_tag_kind != ActiveTagKind::Start {
             self.cur_attr_name.0.clear();
-            self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+            if self.cur_attr_name.0.capacity() > RETAIN_SCRATCH_CAP {
+                self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+            }
             self.cur_attr_val.0.clear();
-            self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+            if self.cur_attr_val.0.capacity() > RETAIN_SCRATCH_CAP {
+                self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+            }
             self.attr_has_value = Flag::Lowered;
             return;
         }
@@ -640,9 +648,13 @@ impl HtmlTreeBuilder<'_> {
             prefix_len,
         });
         self.cur_attr_name.0.clear();
-        self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_attr_name.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.cur_attr_val.0.clear();
-        self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_attr_val.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.attr_has_value = Flag::Lowered;
     }
 }

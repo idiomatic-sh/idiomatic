@@ -1,9 +1,9 @@
 //! Outbound port lending read-only native CSS syntax trees to the engine walker.
 
-use super::types::CssSessionState;
 use ryo_language::NameText;
 use ryo_language::ProviderCapabilities;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 
 /// Outbound syntax-tree provider exposing pure CSS language facts.
@@ -22,7 +22,7 @@ pub(crate) trait SyntaxTreeOutboundPort: Sized + Send + Sync + 'static {
 
     /// Borrowed per-file session binding this adapter, a tree consumer, and worker storage.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
-        + From<(&'a Self, CssSessionState<'a, C, Self::Storage>)>
+        + From<(&'a Self, TreeSessionContext<'a, C, Self::Storage>)>
     where
         Self: 'a;
 }

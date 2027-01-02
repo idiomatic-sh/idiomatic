@@ -13,7 +13,6 @@ use super::types::{
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::{self as syntax_types, CssFileRecognition, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::CssSessionState;
 use core::cell::{OnceCell, RefCell};
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
@@ -33,6 +32,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -237,13 +237,13 @@ pub(super) struct CssSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeCssparserTreeAdapter<I>,
-        CssSessionState<'a, C, CssStorage>,
+        TreeSessionContext<'a, C, CssStorage>,
     )> for CssSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeCssparserTreeAdapter<I>,
-            CssSessionState<'a, C, CssStorage>,
+            TreeSessionContext<'a, C, CssStorage>,
         ),
     ) -> Self {
         Self {
@@ -451,14 +451,19 @@ where
             return Ok(());
         };
         let mut entered_structural = Flag::Lowered;
-        let root_leave = match self
-            .visitor
-            .interest(syntax_types::kind_bits(Kind::Node(root_rec.kind)))
-        {
+        let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
+        let root_interest = self.visitor.interest(root_bits);
+        let root_leave = match root_interest {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => FrameLeave::None,
+            NodeInterest::AncestorsOnly if root_rec.first_child == NodeLink::None => return Ok(()),
             NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                match self.visitor.enter(root, children::record_facts(root_rec))? {
+                let decision = if root_interest == NodeInterest::AncestorsOnly {
+                    self.visitor.enter_ancestor(root, root_bits)?
+                } else {
+                    self.visitor.enter(root, children::record_facts(root_rec))?
+                };
+                match decision {
                     WalkDecision::Descend => FrameLeave::Leave(root),
                     WalkDecision::DescendStructuralOnly => {
                         entered_structural = Flag::Raised;
@@ -501,11 +506,16 @@ where
                         stack.push(record.first_child, FrameLeave::None);
                         continue;
                     }
-                    let facts = children::record_facts(record);
                     if is_leaf == Flag::Raised {
-                        self.visitor.visit_leaf(node, facts)?;
+                        self.visitor
+                            .visit_leaf(node, children::record_facts(record))?;
                     } else {
-                        match self.visitor.enter(node, facts)? {
+                        let decision = if interest == NodeInterest::AncestorsOnly {
+                            self.visitor.enter_ancestor(node, bits)?
+                        } else {
+                            self.visitor.enter(node, children::record_facts(record))?
+                        };
+                        match decision {
                             WalkDecision::Descend => {
                                 stack.push(record.first_child, FrameLeave::Leave(node));
                             }
@@ -685,21 +695,11 @@ where
             out.0.clear();
             return;
         }
-        let mut stack = vec![node];
-        let mut children = NodeList(Vec::new());
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        let z = Offset::from(0_u32);
-        self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
+        ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported

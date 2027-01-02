@@ -1,9 +1,9 @@
 //! Outbound contract for borrowing a parsed Elixir syntax tree without a shadow copy.
 
-use super::types::ElixirSessionState;
 use ryo_language::NameText;
 use ryo_language::ProviderCapabilities;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::TreeConsumerServicePort;
 
 /// Parser-backed native syntax-tree provider for Elixir files.
@@ -13,7 +13,7 @@ pub(crate) trait SyntaxTreeOutboundPort: Send + Sync + 'static {
 
     /// Bound session lending one parsed native tree to `C` per file.
     type Session<'a, C: TreeConsumerServicePort + 'a>: SyntaxTreeSessionServicePort
-        + From<(&'a Self, ElixirSessionState<'a, C, Self::Storage>)>
+        + From<(&'a Self, TreeSessionContext<'a, C, Self::Storage>)>
     where
         Self: 'a;
 

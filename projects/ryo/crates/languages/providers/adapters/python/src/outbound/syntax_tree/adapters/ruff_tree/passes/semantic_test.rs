@@ -6,9 +6,7 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk as NoopLex;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use crate::settings::{Settings, TargetVersion};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -17,8 +15,10 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     BindingState, SyntaxItem, SyntaxItemKey, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk as NoopLex;
 use ryo_language::walk::concepts::syntax_tree::schema::{DiagnosticSpanList, NodeList};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -86,7 +86,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, SessionState { consumer, storage }));
+    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
     session.open_tree(NameText::from(file), ByteSlice::from(source))
 }
 

@@ -8,9 +8,7 @@ use super::super::super::factory as ts_go_factory;
 use super::super::super::types::TsGoStorage;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax_tree::fixtures::contract::NoopLexicalWalk;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::GoSessionState;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -19,6 +17,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingState, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     BindingNodeFilter, FileSemanticSummary, NodeList, SEMANTIC_SUMMARY_HAS_ALT_DECL_BINDING,
     SEMANTIC_SUMMARY_HAS_IMPLICIT_RETURN, SEMANTIC_SUMMARY_HAS_SHADOWED_BINDING,
@@ -85,7 +84,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            GoSessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },
@@ -308,7 +307,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, GoSessionState { consumer, storage }));
+    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
     session.open_tree(NameText::from("audit.go"), ByteSlice::from(source))
 }
 

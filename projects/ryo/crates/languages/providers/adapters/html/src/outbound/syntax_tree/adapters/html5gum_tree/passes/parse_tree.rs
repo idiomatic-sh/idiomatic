@@ -222,7 +222,9 @@ impl HtmlTreeBuilder<'_> {
         self.record_token(Token::StartTag, tag_span, TokenSignificance::Significant);
 
         self.last_start_tag.0.clear();
-        self.last_start_tag.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.last_start_tag.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.last_start_tag.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.last_start_tag
             .0
             .extend_from_slice(&self.cur_tag_name.0);
@@ -314,9 +316,13 @@ impl HtmlTreeBuilder<'_> {
             self.arena.diagnostics.push(diag);
         }
         self.pending_attrs.clear();
-        self.pending_attrs.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.pending_attrs.capacity() > RETAIN_SCRATCH_CAP {
+            self.pending_attrs.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.last_start_tag.0.clear();
-        self.last_start_tag.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.last_start_tag.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.last_start_tag.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
 
         let tag_span = schemas::offset_span(self.taglike_start.0, self.pos.0, self.bom);
         self.record_token(Token::EndTag, tag_span, TokenSignificance::Significant);

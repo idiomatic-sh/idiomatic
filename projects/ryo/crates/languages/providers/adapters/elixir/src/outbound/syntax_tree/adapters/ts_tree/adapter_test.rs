@@ -15,6 +15,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, SemanticEdge, WalkDecision,
 };
@@ -140,20 +141,6 @@ where
 
     fn visit_leaf(&mut self, node: T::Node, _: NodeFacts) -> Result<(), WalkError> {
         self.inspect(node);
-        Ok(())
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
         Ok(())
     }
 }

@@ -197,7 +197,9 @@ impl PointerBuilder {
     /// Format an RFC 6901 escaped key segment (`/<escaped>`) into `self.seg_scratch`.
     fn format_key_segment(&mut self, token: YamlSlice<'_>) {
         self.seg_scratch.0.clear();
-        self.seg_scratch.0.shrink_to(POINTER_SEG_SCRATCH_CAP);
+        if self.seg_scratch.0.capacity() > POINTER_SEG_SCRATCH_CAP {
+            self.seg_scratch.0.shrink_to(POINTER_SEG_SCRATCH_CAP);
+        }
         self.seg_scratch.0.push('/');
         let raw = token.0;
         let mut chunk_start = 0_usize;
@@ -221,7 +223,9 @@ impl PointerBuilder {
     /// Format a sequence index segment (`/<index>`) into `self.seg_scratch`.
     fn format_index_segment(&mut self, index: SeqIndex) -> Result<(), PointerError> {
         self.seg_scratch.0.clear();
-        self.seg_scratch.0.shrink_to(POINTER_SEG_SCRATCH_CAP);
+        if self.seg_scratch.0.capacity() > POINTER_SEG_SCRATCH_CAP {
+            self.seg_scratch.0.shrink_to(POINTER_SEG_SCRATCH_CAP);
+        }
         if write!(self.seg_scratch.0, "/{}", index.0).is_err() {
             return Err(PointerError::Invariant);
         }

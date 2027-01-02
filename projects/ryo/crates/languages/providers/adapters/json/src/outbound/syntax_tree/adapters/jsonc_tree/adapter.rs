@@ -11,7 +11,6 @@ use super::types::{
 };
 use crate::domain::syntax::types::JsonDialect;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::JsonSessionState;
 use core::cell::{OnceCell, RefCell};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -27,6 +26,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -104,13 +104,13 @@ pub(super) struct JsonTreeSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeJsoncTreeAdapter<I>,
-        JsonSessionState<'a, C, JsonTreeStorage>,
+        TreeSessionContext<'a, C, JsonTreeStorage>,
     )> for JsonTreeSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeJsoncTreeAdapter<I>,
-            JsonSessionState<'a, C, JsonTreeStorage>,
+            TreeSessionContext<'a, C, JsonTreeStorage>,
         ),
     ) -> Self {
         Self {

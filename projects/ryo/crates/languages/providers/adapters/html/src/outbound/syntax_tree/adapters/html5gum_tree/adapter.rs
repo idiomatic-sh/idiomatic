@@ -14,7 +14,6 @@ use super::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, HtmlDialect, Kind};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use core::cell::{OnceCell, RefCell};
 use core::convert::Infallible;
 use html5gum::{Emitter, Error as GumError, State, Tokenizer};
@@ -32,6 +31,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -255,13 +255,13 @@ pub(super) struct HtmlTreeSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeHtml5gumTreeAdapter<I>,
-        SessionState<'a, C, HtmlTreeStorage>,
+        TreeSessionContext<'a, C, HtmlTreeStorage>,
     )> for HtmlTreeSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeHtml5gumTreeAdapter<I>,
-            SessionState<'a, C, HtmlTreeStorage>,
+            TreeSessionContext<'a, C, HtmlTreeStorage>,
         ),
     ) -> Self {
         Self {
@@ -407,8 +407,13 @@ where
                             Flag::Lowered
                         }
                         NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                            let node_facts = self.tree.node(node);
-                            match self.visitor.enter(node, node_facts)? {
+                            let decision = if interest == NodeInterest::AncestorsOnly {
+                                self.visitor.enter_ancestor(node, kind)?
+                            } else {
+                                let node_facts = self.tree.node(node);
+                                self.visitor.enter(node, node_facts)?
+                            };
+                            match decision {
                                 WalkDecision::Descend => {
                                     stack.push(HtmlWalkFrame::Leave(node));
                                     Flag::Raised

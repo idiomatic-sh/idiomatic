@@ -85,9 +85,6 @@ fn classify_effect(kind: AstKind<'_>) -> EffectClass {
     }
 }
 
-/// Upper bound on retained `EffectTask` stack capacity across calls.
-const EFFECT_STACK_RETAIN_CAP: usize = 256_usize;
-
 /// Explicit stack frame for iterative memoized `expression_effect` evaluation.
 pub(in super::super) enum EffectTask<'ast> {
     /// Evaluate a native `AstKind`.
@@ -273,9 +270,6 @@ pub(in super::super) fn expression_effect<'ast>(
     }
     let initial_scratch = buffers.scratch.len();
     buffers.effect_stack.clear();
-    if buffers.effect_stack.capacity() > EFFECT_STACK_RETAIN_CAP {
-        buffers.effect_stack.shrink_to(EFFECT_STACK_RETAIN_CAP);
-    }
     let mut eval = EffectEvaluator {
         len,
         pure_cache: buffers.pure_cache,

@@ -8,7 +8,6 @@ use crate::domain::fields::factory as fields_factory;
 use crate::domain::labels::factory as labels_factory;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::RustSessionState;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -82,7 +81,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            RustSessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },
@@ -305,13 +304,7 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((
-        provider,
-        TreeSessionContext {
-            consumer: consumer,
-            storage: storage,
-        },
-    ));
+    let mut session = P::Session::from((provider, TreeSessionContext { consumer, storage }));
     session.open_tree(file, source)
 }
 

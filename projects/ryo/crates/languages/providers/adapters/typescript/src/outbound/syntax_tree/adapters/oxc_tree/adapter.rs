@@ -23,7 +23,6 @@ use crate::domain::syntax::types::{
     self as syntax_types, DecodedDigits, Dialect, Kind, WrittenDigits,
 };
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use core::cell::{OnceCell, RefCell};
 use oxc_allocator::Allocator;
 use oxc_parser::{Parser, ParserReturn};
@@ -43,6 +42,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -161,13 +161,13 @@ where
 impl<'a, I, D, C>
     From<(
         &'a SyntaxTreeOxcTreeAdapter<I, D>,
-        SessionState<'a, C, OxcTreeStorage>,
+        TreeSessionContext<'a, C, OxcTreeStorage>,
     )> for OxcTreeSessionService<'a, I, D, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeOxcTreeAdapter<I, D>,
-            SessionState<'a, C, OxcTreeStorage>,
+            TreeSessionContext<'a, C, OxcTreeStorage>,
         ),
     ) -> Self {
         Self {
@@ -643,24 +643,11 @@ where
         if span.start >= span.end {
             return;
         }
-        let mut stack = vec![node];
-        let mut children = NodeList(Vec::new());
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        let span = ByteSpan {
-            start: Offset::from(0_u32),
-            end: Offset::from(1_u32),
-        };
-        self.span_tokens(self.root(), span, selection, out);
+        ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
 
     #[inline]

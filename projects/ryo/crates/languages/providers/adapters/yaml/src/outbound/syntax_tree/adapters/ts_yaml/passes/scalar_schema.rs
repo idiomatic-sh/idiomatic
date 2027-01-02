@@ -2,7 +2,7 @@
 
 use super::super::constants::{
     ESCAPED_BACKSLASH, ESCAPED_CR, ESCAPED_DOUBLE_QUOTE, ESCAPED_LF, ESCAPED_TAB,
-    EXPR_OUT_HARD_CAP, EXPR_REORDER_RETAIN_BYTES, EXPR_STACK_RETAIN_CAP, HEX_PREFIX, OCT_PREFIX,
+    EXPR_REORDER_RETAIN_BYTES, EXPR_STACK_RETAIN_CAP, HEX_PREFIX, OCT_PREFIX,
 };
 use super::super::types::{ByteLen, CanonicalScratch, EntryIndex, FactMiss, YamlInt, YamlSlice};
 
@@ -74,17 +74,11 @@ pub(super) fn finish_mapping(
     out_start: ByteLen,
 ) -> Result<(), FactMiss> {
     scratch.reorder_buf.0.clear();
-    if scratch.reorder_buf.0.capacity() > EXPR_REORDER_RETAIN_BYTES {
-        scratch.reorder_buf.0.shrink_to(EXPR_REORDER_RETAIN_BYTES);
-    }
     let Some(raw_slice) = scratch.out.0.get(out_start.0..) else {
         return Err(FactMiss::Invariant);
     };
     scratch.reorder_buf.0.push_str(raw_slice);
     scratch.out.0.truncate(out_start.0);
-    if scratch.out.0.capacity() > EXPR_OUT_HARD_CAP && scratch.out.0.is_empty() {
-        scratch.out.0.shrink_to(EXPR_OUT_HARD_CAP);
-    }
 
     let Some(slice) = scratch.entries.get_mut(entry_base.0..) else {
         return Err(FactMiss::Invariant);
@@ -111,8 +105,5 @@ pub(super) fn finish_mapping(
     scratch.out.0.push('}');
 
     scratch.entries.truncate(entry_base.0);
-    if scratch.entries.capacity() > EXPR_STACK_RETAIN_CAP && entry_base.0 == 0_usize {
-        scratch.entries.shrink_to(EXPR_STACK_RETAIN_CAP);
-    }
     Ok(())
 }

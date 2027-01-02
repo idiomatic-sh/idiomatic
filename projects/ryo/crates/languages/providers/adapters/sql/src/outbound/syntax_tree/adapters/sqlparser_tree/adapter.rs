@@ -12,7 +12,6 @@ use super::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, SqlFileRecognition};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -31,6 +30,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -132,13 +132,13 @@ pub(super) struct SqlSessionService<'a, I, F, S, C> {
 impl<'a, I, F, S, C>
     From<(
         &'a SyntaxTreeSqlparserTreeAdapter<I, F, S>,
-        SessionState<'a, C, SqlStorage>,
+        TreeSessionContext<'a, C, SqlStorage>,
     )> for SqlSessionService<'a, I, F, S, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeSqlparserTreeAdapter<I, F, S>,
-            SessionState<'a, C, SqlStorage>,
+            TreeSessionContext<'a, C, SqlStorage>,
         ),
     ) -> Self {
         Self {
@@ -189,12 +189,16 @@ where
                     self.consumer.syntax_diagnostic(span);
                 }
                 self.storage.diagnostics.clear();
-                self.storage.diagnostics.shrink_to(64_usize);
+                if self.storage.diagnostics.capacity() > 64_usize {
+                    self.storage.diagnostics.shrink_to(64_usize);
+                }
                 return Err(WalkError::Rejected);
             }
             Err(ParseFailure::LowerInvariant(_)) => {
                 self.storage.diagnostics.clear();
-                self.storage.diagnostics.shrink_to(64_usize);
+                if self.storage.diagnostics.capacity() > 64_usize {
+                    self.storage.diagnostics.shrink_to(64_usize);
+                }
                 return Err(WalkError::Library);
             }
         };
