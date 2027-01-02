@@ -1,7 +1,8 @@
-//! Pure-Rust E2E parity, determinism, wall-time, Peak RSS, and nightly telemetry gate for Ryo.
+//! Pure-Rust E2E parity, determinism, and Asymptote BMF telemetry gate for Ryo.
 //!
 //! Replaces the legacy Python orchestrator (`e2e-gate.py`) and oracle helpers (`oxlint_oracle.py`,
 //! `ruff_oracle.py`, `torture.py`) directly inside the `e2e-shootout` binary via `e2e-shootout gate`.
+//! Wall-time, CPU, and Peak RSS performance ratchets live exclusively in Asymptote BMF.
 
 mod compare;
 mod eval;
@@ -173,12 +174,10 @@ pub struct GateRow {
     pub rules: usize,
     pub parity: String,
     pub wall_s: f64,
-    pub wall_budget_s: f64,
     pub cpu_s: f64,
     pub process_wall_s: f64,
     pub process_cpu_s: f64,
     pub rss_mb: f64,
-    pub rss_budget_mb: f64,
     pub det: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_workers: Option<usize>,
@@ -201,12 +200,14 @@ pub struct GateRow {
 }
 
 #[derive(Debug, Deserialize)]
-struct BudgetsFile {
+#[serde(deny_unknown_fields)]
+struct CorporaFile {
     defaults: DefaultsConfig,
-    targets: BTreeMap<String, TargetConfig>,
+    targets: BTreeMap<String, TargetCorpus>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DefaultsConfig {
     workers: usize,
     fast_targets: Vec<String>,
@@ -216,7 +217,10 @@ struct DefaultsConfig {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub(crate) struct TargetConfig {
+#[serde(deny_unknown_fields)]
+pub(crate) struct TargetCorpus {
+    #[serde(default)]
+    lang: Option<String>,
     mode: String,
     #[serde(default)]
     repo_rel: Option<String>,
@@ -232,6 +236,7 @@ pub(crate) struct TargetConfig {
     request_rel: Option<String>,
     #[serde(default)]
     oracle_rel: Option<String>,
+    #[serde(default)]
     unsorted_oracle_rel: Option<String>,
     #[serde(default, deserialize_with = "deserialize_publication_pin")]
     sha256_unsorted: Option<String>,
@@ -267,20 +272,6 @@ pub(crate) struct TargetConfig {
     max_unknowns: usize,
     #[serde(default)]
     max_refused_files: usize,
-    max_cold_10w_wall_s: f64,
-    max_cold_10w_rss_mb: f64,
-    max_warm_10w_wall_s: f64,
-    max_warm_10w_rss_mb: f64,
-    max_cold_1w_wall_s: f64,
-    max_cold_1w_rss_mb: f64,
-    #[serde(default)]
-    max_inc_1f_wall_s: Option<f64>,
-    #[serde(default)]
-    max_inc_1f_rss_mb: Option<f64>,
-    #[serde(default)]
-    max_inc_full_wall_s: Option<f64>,
-    #[serde(default)]
-    max_inc_full_rss_mb: Option<f64>,
 }
 
 fn deserialize_publication_pin<'de, D: Deserializer<'de>>(
@@ -332,7 +323,7 @@ struct GateCli {
     report_dir: Option<PathBuf>,
     targets: Vec<String>,
     workers: Option<usize>,
-    budgets: Option<PathBuf>,
+    corpora: Option<PathBuf>,
     binary: Option<PathBuf>,
     evidence_root: Option<PathBuf>,
     targets_cache: Option<PathBuf>,
@@ -350,7 +341,7 @@ fn parse_gate_cli(args: Vec<String>) -> Result<GateCli, String> {
         report_dir: None,
         targets: Vec::with_capacity(4),
         workers: None,
-        budgets: None,
+        corpora: None,
         binary: None,
         evidence_root: None,
         targets_cache: None,
@@ -419,13 +410,13 @@ fn parse_gate_cli(args: Vec<String>) -> Result<GateCli, String> {
                 }
                 cli.workers = Some(parsed);
             }
-            "--budgets" => {
+            "--corpora" => {
                 let Some(val) = iter.next() else {
                     err_buf.clear();
                     write!(&mut err_buf, "{arg} requires a value").unwrap_or(());
                     return Err(err_buf);
                 };
-                cli.budgets = Some(PathBuf::from(val));
+                cli.corpora = Some(PathBuf::from(val));
             }
             "--binary" => {
                 let Some(val) = iter.next() else {
@@ -456,7 +447,7 @@ fn parse_gate_cli(args: Vec<String>) -> Result<GateCli, String> {
                 err_buf.push_str(
                     "usage: e2e-shootout gate [--fast|--full|--nightly|--torture|--incremental] \
                      [--incremental-scope file|full] [--bmf] [--report-dir <dir>] [--target <name>]... \
-                     [--workers <n>] [--budgets <path>] [--binary <path>] [--evidence-root <path>] \
+                     [--workers <n>] [--corpora <path>] [--binary <path>] [--evidence-root <path>] \
                      [--targets-cache <path>]",
                 );
                 return Err(err_buf);
@@ -620,19 +611,19 @@ pub(crate) fn locate_repo_root() -> Result<PathBuf, String> {
     // Prefer Cargo compile-time manifest dir when running inside the repository tree.
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     if let Some(root) = manifest_dir.ancestors().nth(4)
-        && root.join("tools/perf/e2e-gate/budgets.toml").is_file()
+        && root.join("tools/perf/e2e-gate/corpora.toml").is_file()
     {
         return Ok(root.to_path_buf());
     }
     let cwd = env::current_dir()
         .map_err(|err| format_error(format_args!("failed to read cwd: {err}")))?;
     for ancestor in cwd.ancestors() {
-        if Path::join(ancestor, "tools/perf/e2e-gate/budgets.toml").is_file() {
+        if Path::join(ancestor, "tools/perf/e2e-gate/corpora.toml").is_file() {
             return Ok(ancestor.to_path_buf());
         }
     }
     Err(String::from(
-        "could not locate repository root containing tools/perf/e2e-gate/budgets.toml",
+        "could not locate repository root containing tools/perf/e2e-gate/corpora.toml",
     ))
 }
 
@@ -679,7 +670,7 @@ fn discover_targets_cache(cli_value: Option<&Path>) -> PathBuf {
 }
 
 pub(crate) fn resolve_repo_path(
-    cfg: &TargetConfig,
+    cfg: &TargetCorpus,
     evidence_root: Option<&Path>,
     targets_cache: &Path,
 ) -> Result<PathBuf, String> {
@@ -701,7 +692,7 @@ pub(crate) fn resolve_repo_path(
 }
 
 pub(crate) fn build_base_args(
-    cfg: &TargetConfig,
+    cfg: &TargetCorpus,
     evidence_root: Option<&Path>,
     targets_cache: &Path,
     py_pack: &Path,
@@ -891,10 +882,21 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
     let cli = parse_gate_cli(args)?;
     let repo_root = locate_repo_root()?;
     let gate_dir = repo_root.join("tools/perf/e2e-gate");
-    let budgets_path = cli.budgets.unwrap_or_else(|| gate_dir.join("budgets.toml"));
-    let budgets_raw = read_bounded_string(&budgets_path)?;
-    let config: BudgetsFile = toml::from_str(&budgets_raw)
-        .map_err(|err| format_error(format_args!("invalid {}: {err}", budgets_path.display())))?;
+    let corpora_path = cli.corpora.unwrap_or_else(|| gate_dir.join("corpora.toml"));
+    let corpora_raw = read_bounded_string(&corpora_path)?;
+    let config: CorporaFile = toml::from_str(&corpora_raw)
+        .map_err(|err| format_error(format_args!("invalid {}: {err}", corpora_path.display())))?;
+    if let Some((name, _)) = config.targets.iter().find(|(_, target)| {
+        target
+            .lang
+            .as_deref()
+            .is_some_and(|lang| lang.trim().is_empty())
+    }) {
+        return Err(format_error(format_args!(
+            "invalid {}: target {name:?} has empty lang",
+            corpora_path.display()
+        )));
+    }
 
     let binary = match cli.binary {
         Some(path) => path,
@@ -926,7 +928,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
             .tempdir()
             .map_err(|error| error.to_string())?;
         let (rows, failures, gen_ms) =
-            torture::run_torture_gate(&binary, &py_pack, &rs_pack, &ts_pack, work.path(), 1.0)?;
+            torture::run_torture_gate(&binary, &py_pack, &rs_pack, &ts_pack, work.path())?;
         let total_wall_s = t_start.elapsed().as_secs_f64();
         drop(work);
         if let Some(ref dir) = cli.report_dir {
@@ -977,7 +979,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
             );
         } else {
             println!(
-                "TORTURE GATE PASSED: 0 panics/OOMs/errors/unread/unknowns, 100% SHA-256 deterministic, all wall/RSS ceilings met."
+                "TORTURE GATE PASSED: 0 panics/OOMs/errors/unread/unknowns, 100% SHA-256 deterministic."
             );
         }
         return Ok(());
@@ -994,7 +996,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let mut all_rows = Vec::with_capacity(16);
     let mut all_failures = Vec::with_capacity(16);
-    let mut run = GateRun {
+    let run = GateRun {
         binary: &binary,
         gate_dir: &gate_dir,
         evidence_root: evidence_root.as_deref(),
@@ -1007,17 +1009,9 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
         include_incremental: !cli.nightly && cli.incremental,
         incremental_scope: &cli.incremental_scope,
         work_dir: work.path(),
-        multiworker_wall_scale: 1.0,
-        single_wall_scale: 1.0,
     };
 
     if cli.nightly {
-        let effective_cpus =
-            std::thread::available_parallelism().map_or(workers, std::num::NonZeroUsize::get);
-        if effective_cpus < workers {
-            run.multiworker_wall_scale = workers as f64 / effective_cpus as f64;
-            run.single_wall_scale = 1.5;
-        }
         let corpus_source = if let Some(ref ev_root) = evidence_root {
             let selected: &[String] = if cli.targets.is_empty() {
                 &config.defaults.full_targets
@@ -1052,7 +1046,6 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
                 &rs_pack,
                 &ts_pack,
                 &work.path().join("torture"),
-                run.single_wall_scale,
             ) {
                 Ok((t_rows, t_failures, _)) => {
                     all_rows.extend(t_rows);
@@ -1146,7 +1139,7 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
             );
         } else {
             println!(
-                "NIGHTLY E2E GATE PASSED ({corpus_source}): 100% parity, 0 errors/unread, 100% {} SHA-256 determinism, all wall/RSS budgets met.",
+                "NIGHTLY E2E GATE PASSED ({corpus_source}): 100% parity, 0 errors/unread, 100% {} SHA-256 determinism.",
                 nightly_determinism(nightly_effective_workers(&all_rows, workers))
             );
         }
@@ -1268,11 +1261,11 @@ pub fn run_gate(args: Vec<String>) -> Result<(), String> {
         );
     } else if cli.incremental {
         println!(
-            "GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, 100% 1-file incremental parity & .ryocache outcome-cache persistence/replay, all wall/RSS budgets met."
+            "GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, 100% 1-file incremental parity & .ryocache outcome-cache persistence/replay."
         );
     } else {
         println!(
-            "GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, all wall/RSS budgets met."
+            "GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism."
         );
     }
     Ok(())

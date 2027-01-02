@@ -4,7 +4,7 @@
 //! and a multi-language Tastemaker barrel fan-in project inside a temporary directory
 //! in <50 ms (zero external git clones or evidence checkouts required), then executes
 //! the release `e2e-shootout` binary against all four packs and enforces strict
-//! Peak RSS, wall-time, health, and SHA-256 determinism ceilings.
+//! health, refusal, and SHA-256 determinism checks while emitting BMF telemetry.
 
 use crate::gate::{GateRow, parse_summary, run_child};
 use serde_json::json;
@@ -15,20 +15,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Static budget specification for one synthetic torture pack.
+/// Deterministic invariants for one synthetic torture pack.
 pub struct TorturePackSpec {
     pub name: &'static str,
     pub mode: &'static str,
     pub expected_files: usize,
     pub expected_rules: usize,
     pub min_rows: usize,
-    pub max_wall_s: f64,
-    pub max_rss_mb: f64,
 }
 
-/// Tight ceilings per torture pack (1-worker cold pass, release `--features jemalloc`).
-/// Anchored to measured floors with ~25% headroom so any quadratic AST/operator blowup
-/// or multi-GB RSS regression fails immediately.
+/// Deterministic invariants per torture pack (1-worker cold pass, release `--features jemalloc`).
+/// Wall-time and Peak RSS ratchets are enforced exclusively by Asymptote BMF.
 pub const TORTURE_PACKS: [TorturePackSpec; 4] = [
     TorturePackSpec {
         name: "torture-python",
@@ -36,8 +33,6 @@ pub const TORTURE_PACKS: [TorturePackSpec; 4] = [
         expected_files: 5,
         expected_rules: 418,
         min_rows: 3,
-        max_wall_s: 2.50,
-        max_rss_mb: 480.0,
     },
     TorturePackSpec {
         name: "torture-rust",
@@ -45,8 +40,6 @@ pub const TORTURE_PACKS: [TorturePackSpec; 4] = [
         expected_files: 4,
         expected_rules: 70,
         min_rows: 1,
-        max_wall_s: 1.00,
-        max_rss_mb: 80.0,
     },
     TorturePackSpec {
         name: "torture-typescript",
@@ -54,8 +47,6 @@ pub const TORTURE_PACKS: [TorturePackSpec; 4] = [
         expected_files: 4,
         expected_rules: 96,
         min_rows: 1,
-        max_wall_s: 2.50,
-        max_rss_mb: 200.0,
     },
     TorturePackSpec {
         name: "torture-tastemaker",
@@ -63,8 +54,6 @@ pub const TORTURE_PACKS: [TorturePackSpec; 4] = [
         expected_files: 109,
         expected_rules: 5,
         min_rows: 404,
-        max_wall_s: 1.00,
-        max_rss_mb: 60.0,
     },
 ];
 
@@ -680,16 +669,6 @@ enum TortureFailure {
         p2_sha: ShaPrefix,
         p2_tally_files: usize,
     },
-    WallOverBudget {
-        name: &'static str,
-        wall_s: f64,
-        budget_s: f64,
-    },
-    RssOverBudget {
-        name: &'static str,
-        rss_mb: f64,
-        budget_mb: f64,
-    },
 }
 
 impl fmt::Display for TortureFailure {
@@ -761,22 +740,6 @@ impl fmt::Display for TortureFailure {
                 p1_sha.as_str(),
                 p2_sha.as_str()
             ),
-            Self::WallOverBudget {
-                name,
-                wall_s,
-                budget_s,
-            } => write!(
-                f,
-                "{name} cold 1w wall {wall_s:.3}s > budget {budget_s:.3}s"
-            ),
-            Self::RssOverBudget {
-                name,
-                rss_mb,
-                budget_mb,
-            } => write!(
-                f,
-                "{name} cold 1w RSS {rss_mb:.1} MB > budget {budget_mb:.1} MB"
-            ),
         }
     }
 }
@@ -787,12 +750,10 @@ struct PackRunSummary {
     rules: usize,
     rows_emitted: usize,
     wall_s: f64,
-    wall_budget_s: f64,
     cpu_s: f64,
     process_wall_s: f64,
     process_cpu_s: f64,
     rss_mb: f64,
-    rss_budget_mb: f64,
     det_ok: bool,
     effective_workers: usize,
     sha256_all: String,
@@ -820,12 +781,10 @@ fn build_gate_row(summary: PackRunSummary) -> GateRow {
         rules: summary.rules,
         parity,
         wall_s: summary.wall_s,
-        wall_budget_s: summary.wall_budget_s,
         cpu_s: summary.cpu_s,
         process_wall_s: summary.process_wall_s,
         process_cpu_s: summary.process_cpu_s,
         rss_mb: summary.rss_mb,
-        rss_budget_mb: summary.rss_budget_mb,
         det: det_label,
         effective_workers: Some(summary.effective_workers),
         sha256_all: Some(summary.sha256_all),
@@ -847,7 +806,6 @@ pub fn run_torture_gate(
     rs_pack: &Path,
     ts_pack: &Path,
     work_dir: &Path,
-    wall_scale: f64,
 ) -> Result<(Vec<GateRow>, Vec<String>, f64), String> {
     let (fixture_specs, gen_ms) =
         generate_all_torture_fixtures(&work_dir.join("torture-fixtures"))?;
@@ -955,7 +913,6 @@ pub fn run_torture_gate(
         let wall_s = p1.wall_ms.max(p2.wall_ms) / 1000.0;
         let cpu_s = p1.cpu_ms.max(p2.cpu_ms) / 1000.0;
         let rss_mb = p1.peak_rss_mb.max(p2.peak_rss_mb);
-        let wall_budget = cfg.max_wall_s * wall_scale;
 
         let mut pack_ok = true;
         if rss_mb <= 0.0 {
@@ -1047,22 +1004,6 @@ pub fn run_torture_gate(
                 p2_tally_files: p2.tally_files,
             });
         }
-        if wall_s > wall_budget {
-            pack_ok = false;
-            raw_failures.push(TortureFailure::WallOverBudget {
-                name: cfg.name,
-                wall_s,
-                budget_s: wall_budget,
-            });
-        }
-        if rss_mb > cfg.max_rss_mb {
-            pack_ok = false;
-            raw_failures.push(TortureFailure::RssOverBudget {
-                name: cfg.name,
-                rss_mb,
-                budget_mb: cfg.max_rss_mb,
-            });
-        }
 
         summaries.push(PackRunSummary {
             name: cfg.name,
@@ -1070,7 +1011,6 @@ pub fn run_torture_gate(
             rules: p1.rules_loaded,
             rows_emitted: p1.rows_emitted,
             wall_s,
-            wall_budget_s: wall_budget,
             cpu_s,
             process_wall_s: p1
                 .proc_wall_s
@@ -1078,7 +1018,6 @@ pub fn run_torture_gate(
                 .max(r1.proc_wall_s.max(r2.proc_wall_s)),
             process_cpu_s: p1.proc_cpu_s.max(p2.proc_cpu_s),
             rss_mb,
-            rss_budget_mb: cfg.max_rss_mb,
             det_ok,
             effective_workers: p1.effective_workers,
             sha256_all: p1.sha256_all,

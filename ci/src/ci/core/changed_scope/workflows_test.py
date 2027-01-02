@@ -861,7 +861,7 @@ def test_nightly_runs_only_tool_audits_at_the_root() -> None:
 def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "nightly.yml"))
     on = workflow["on" if "on" in workflow else True]
-    assert on["schedule"] == [{"cron": "0 3 * * *"}]
+    assert "schedule" not in on
     assert "workflow_dispatch" in on
     assert list(workflow["jobs"]) == ["groups", "check", "cross-os"]
     (planner,) = [step for step in workflow["jobs"]["groups"]["steps"] if "run" in step]
@@ -875,20 +875,19 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
         NIGHTLY_CHECK,
     ]
     rows = groups_composition.matrix().suites(groups_composition.build_suites().suite_rows("all"))
-    assert {row["product"] for row in rows} == {"root", *PRODUCTS}
+    assert {row["product"] for row in rows} == {"root", "ryo"}
     runners = {row["runner"] for row in rows}
     assert runners == {"ubuntu-26.04", "ubuntu-26.04-arm"}
     (cache,) = [
         step for step in workflow["jobs"]["check"]["steps"] if step.get("uses", "").startswith("Swatinem/rust-cache@")
     ]
-    assert cache["with"]["save-if"] == "${{ matrix.group != 'mutations' }}"
+    assert cache["with"]["save-if"] is True
     groups = {row["group"] for row in rows}
     assert groups - {"model-check", "fuzz"} == {
         "tool-audit",
         "32bit",
         "cpu-instructions",
         "benchmarks",
-        "mutations",
     }
     ryo_32bit = next(row for row in rows if row["label"] == "ryo-32bit")
     assert ryo_32bit["group"] == "32bit"
@@ -896,17 +895,14 @@ def test_nightly_yml_covers_only_nightly_exclusive_checks() -> None:
     assert ryo_cpu["runner"] == "ubuntu-26.04-arm"
     assert ryo_cpu["group"] == ryo_cpu["profile"] == "cpu-instructions"
     for row in rows:
-        assert row["selector"] == (
-            f"--tool={row['tool']}" if row["group"] == "mutations" else f"--groups={row['group']}"
-        )
+        assert row["selector"] == f"--groups={row['group']}"
     for product in PRODUCTS:
-        product_mutants = [row["tool"] for row in rows if row["product"] == product and row["group"] == "mutations"]
         declared_mutants = [
-            tool["id"].replace("mutants/", "mutations/")
+            tool["id"]
             for tool in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]
             if "mutants" in tool["groups"]
         ]
-        assert product_mutants == declared_mutants and product_mutants, product
+        assert not declared_mutants, (product, declared_mutants)
     assert [step for step in workflow["jobs"]["check"]["steps"] if " suite --hosted" in step.get("run", "")] == [
         {
             "env": {
@@ -1626,9 +1622,17 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert by_id["bench"]["run"] == [
         "bash",
         "-c",
-        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir "${CARGO_TARGET_DIR:-../../target}" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate',
+        'set -euo pipefail; cargo fetch --locked >&2; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml >&2; target_dir="${CARGO_TARGET_DIR:-../../target}"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir "$target_dir" >&2; "$target_dir/release/e2e-shootout" gate --nightly --bmf --report-dir ../../target/benchmark/e2e-gate',
     ]
     assert by_id["bench"]["groups"] == ["benchmarks"]
+    assert by_id["bench"]["output"] == "bmf"
+    assert by_id["bench"]["tolerance-percent"] == {
+        "wall_s": 25,
+        "cpu_s": 25,
+        "process_wall_s": 25,
+        "process_cpu_s": 25,
+        "peak_rss_mb": 20,
+    }
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
         "-c",

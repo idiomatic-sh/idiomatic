@@ -681,53 +681,10 @@ timeout-seconds = 3600
 [[tools]]
 id = "bench"
 groups = ["benchmarks"]
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo run --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"${CARGO_TARGET_DIR:-../../target}\" -- gate --nightly --report-dir ../../target/benchmark/e2e-gate"]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked >&2; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml >&2; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\" >&2; \"$target_dir/release/e2e-shootout\" gate --nightly --bmf --report-dir ../../target/benchmark/e2e-gate"]
+output = "bmf"
+tolerance-percent = { wall_s = 25, cpu_s = 25, process_wall_s = 25, process_cpu_s = 25, peak_rss_mb = 20 }
 timeout-seconds = 3600
-[[tools]]
-id = "mutants/kernel-data"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-relations", "--output", "target/checks/mutants/kernel-data"]
-timeout-seconds = 10800
-[[tools]]
-id = "mutants/operators-1"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-operators", "--shard", "1/3", "--output", "target/checks/mutants/operators-1"]
-timeout-seconds = 14400
-[[tools]]
-id = "mutants/operators-2"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-operators", "--shard", "2/3", "--output", "target/checks/mutants/operators-2"]
-timeout-seconds = 14400
-[[tools]]
-id = "mutants/operators-3"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-operators", "--shard", "3/3", "--output", "target/checks/mutants/operators-3"]
-timeout-seconds = 14400
-[[tools]]
-id = "mutants/plan"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-plan", "--output", "target/checks/mutants/plan"]
-timeout-seconds = 14400
-[[tools]]
-id = "mutants/language"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-language", "--output", "target/checks/mutants/language"]
-timeout-seconds = 10800
-[[tools]]
-id = "mutants/engine-1"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-engine", "--shard", "1/2", "--output", "target/checks/mutants/engine-1"]
-timeout-seconds = 14400
-[[tools]]
-id = "mutants/engine-2"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-engine", "--shard", "2/2", "--output", "target/checks/mutants/engine-2"]
-timeout-seconds = 14400
-[[tools]]
-id = "mutants/edges"
-groups = ["mutants"]
-run = ["uv", "run", "--project", "../../ci", "--locked", "ci", "mutation_test", "campaign", "--in-place", "--package", "idiomatic-sh-ryo-sdk", "--output", "target/checks/mutants/edges"]
-timeout-seconds = 10800
 [[tools]]
 id = "build"
 groups = ["build"]

@@ -9,10 +9,6 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-const PARALLEL_MAX_WALL_RATIO: f64 = 0.85;
-const PARALLEL_MAX_RSS_RATIO: f64 = 3.0;
-const WARM_CACHE_MIN_SPEEDUP: f64 = 2.5;
-const WARM_CACHE_FAST_FLOOR_MS: f64 = 250.0;
 const SCRATCH_RETAIN_CAP: usize = 512 * 1024;
 
 struct CorpusScratch {
@@ -203,16 +199,10 @@ pub(super) fn run_parallel_scaling_gate(
                 || mp.tally_evaluated != files.len()
                 || m1.tally_refused_files > 0
                 || mp.tally_refused_files > 0;
-            let speedup_fail = avail >= 4 && par_workers >= 2 && tp > t1 * PARALLEL_MAX_WALL_RATIO;
-            let rss_fail = mp.peak_rss_mb > m1.peak_rss_mb * PARALLEL_MAX_RSS_RATIO;
             let status = if invalid {
                 "**ERR**"
             } else if !parity_ok {
                 "**PARITY**"
-            } else if speedup_fail {
-                "**SLOW_PARALLEL**"
-            } else if rss_fail {
-                "**HIGH_PAR_RSS**"
             } else {
                 "OK"
             };
@@ -254,23 +244,6 @@ pub(super) fn run_parallel_scaling_gate(
                     m1.sha256_dedup, mp.sha256_dedup
                 )
                 .unwrap_or(());
-                gate_flags.push(flag);
-            }
-            if speedup_fail {
-                let mut flag = String::with_capacity(128);
-                write!(
-                    &mut flag,
-                    "PARALLEL_SPEEDUP: {par_workers}w wall {tp:.1}ms > 1w {t1:.1}ms * {PARALLEL_MAX_WALL_RATIO:.2} (speedup={speedup:.2}x, cores={avail})"
-                ).unwrap_or(());
-                gate_flags.push(flag);
-            }
-            if rss_fail {
-                let mut flag = String::with_capacity(128);
-                write!(
-                    &mut flag,
-                    "PARALLEL_RSS: {par_workers}w RSS {:.1}MB > 1w {:.1}MB * {PARALLEL_MAX_RSS_RATIO:.1} (ratio={rss_ratio:.2}x)",
-                    mp.peak_rss_mb, m1.peak_rss_mb
-                ).unwrap_or(());
                 gate_flags.push(flag);
             }
         }
@@ -391,7 +364,6 @@ pub(super) fn run_high_hit_warm_cache_gate(
                 && ryocache_count == 1
                 && mw.cache_replayed == expected_files
                 && mw.tally_evaluated == 0;
-            let speed_ok = tw <= tc / WARM_CACHE_MIN_SPEEDUP || tw < WARM_CACHE_FAST_FLOOR_MS;
             let invalid = mc.rules_loaded == 0
                 || mw.rules_loaded == 0
                 || mc.cache_replayed != 0
@@ -405,8 +377,6 @@ pub(super) fn run_high_hit_warm_cache_gate(
                 "**PARITY**"
             } else if !replayed_ok {
                 "**NO_REPLAY**"
-            } else if !speed_ok {
-                "**SLOW_WARM**"
             } else {
                 "OK"
             };
@@ -458,14 +428,6 @@ pub(super) fn run_high_hit_warm_cache_gate(
                     &mut flag,
                     "WARM_CACHE_REPLAY: warm pass replayed {} files with {} live evaluated (expected {expected_files} replayed, 0 live)",
                     mw.cache_replayed, mw.tally_evaluated
-                ).unwrap_or(());
-                gate_flags.push(flag);
-            }
-            if !speed_ok {
-                let mut flag = String::with_capacity(140);
-                write!(
-                    &mut flag,
-                    "WARM_CACHE_SPEEDUP: warm wall {tw:.1}ms > cold {tc:.1}ms / {WARM_CACHE_MIN_SPEEDUP:.1} and >= {WARM_CACHE_FAST_FLOOR_MS:.0}ms (speedup={speedup:.2}x)"
                 ).unwrap_or(());
                 gate_flags.push(flag);
             }

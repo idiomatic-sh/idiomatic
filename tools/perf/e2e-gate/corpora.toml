@@ -1,9 +1,8 @@
-# Pinned parity, determinism, wall-time (seconds), and Peak RSS (MB, 1 MB = 1024 KiB)
-# budgets for the pure-Rust Ryo E2E gate (`e2e-shootout gate`).
+# Corpus topology, oracle parity, and determinism pins for the pure-Rust Ryo E2E gate (`e2e-shootout gate`).
 #
-# Defaults are anchored to verified Wave-3 floors with ~20% headroom (plus sub-second
-# floor padding on fast runs) so any perf, memory, parity, or determinism regression
-# fails immediately with a non-zero exit code.
+# Wall-time, CPU, and Peak RSS performance ratchets live exclusively in Asymptote BMF
+# (`projects/ryo/asymptote.toml` `bench` and `e2e-bmf-ratchet`); this manifest holds zero
+# hand-maintained timing or RSS ceilings.
 #
 # sha256_unsorted pins the SDK publication order, including duplicates and JSONL
 # newlines, as 64 lowercase hex characters. Both sorted and unsorted streams
@@ -27,13 +26,6 @@ use_rust_pack = true
 expected_rules = 70
 expected_findings = 42
 require_exact_oracle = true
-# Wave-3 floors: cold 10w = 0.204s / 363.7 MB, warm 10w = 0.017s / 22.8 MB, cold 1w = 0.747s / 129.5 MB
-max_cold_10w_wall_s = 0.35
-max_cold_10w_rss_mb = 440.0
-max_warm_10w_wall_s = 0.08
-max_warm_10w_rss_mb = 40.0
-max_cold_1w_wall_s = 0.95
-max_cold_1w_rss_mb = 160.0
 
 [targets.fastapi]
 lang = "Python (Ruff 418)"
@@ -47,13 +39,6 @@ expected_rules = 418
 archived_findings = 2802
 expected_findings = 3726
 require_exact_oracle = true
-# Wave-3 floors: cold 10w = 1.963s / 773.9 MB, warm 10w = 0.051s / 26.7 MB, cold 1w = 5.565s / 345.3 MB
-max_cold_10w_wall_s = 2.45
-max_cold_10w_rss_mb = 930.0
-max_warm_10w_wall_s = 0.15
-max_warm_10w_rss_mb = 45.0
-max_cold_1w_wall_s = 6.75
-max_cold_1w_rss_mb = 420.0
 
 [targets.django]
 lang = "Python (Ruff 418)"
@@ -69,13 +54,6 @@ archived_findings = 8659
 expected_findings = 8986
 require_exact_oracle = true
 dedup_compare = true
-# Wave-3 floors: cold 10w = 4.631s / 2196.9 MB, warm 10w = 0.143s / 48.0 MB, cold 1w = 24.548s / 605.8 MB
-max_cold_10w_wall_s = 5.60
-max_cold_10w_rss_mb = 2640.0
-max_warm_10w_wall_s = 0.30
-max_warm_10w_rss_mb = 70.0
-max_cold_1w_wall_s = 29.50
-max_cold_1w_rss_mb = 730.0
 
 [targets.pandas]
 lang = "Python (Ruff 418)"
@@ -89,13 +67,6 @@ expected_rules = 418
 archived_findings = 8708
 expected_findings = 9375
 require_exact_oracle = true
-# Wave-3 floors: cold 10w = 5.255s / 2482.6 MB, warm 10w = 0.153s / 50.5 MB, cold 1w = 29.202s / 609.8 MB
-max_cold_10w_wall_s = 6.40
-max_cold_10w_rss_mb = 2980.0
-max_warm_10w_wall_s = 0.30
-max_warm_10w_rss_mb = 75.0
-max_cold_1w_wall_s = 35.10
-max_cold_1w_rss_mb = 740.0
 
 [targets.dagster]
 lang = "Python (Ruff 418)"
@@ -111,13 +82,6 @@ expected_findings = 57328
 require_exact_oracle = false
 max_oracle_missing = 0
 max_oracle_extra = 2
-# Wave-3 floors: cold 10w = 10.434s / 1852.0 MB, warm 10w = 0.259s / 73.6 MB, cold 1w = 47.528s / 726.4 MB
-max_cold_10w_wall_s = 12.60
-max_cold_10w_rss_mb = 2230.0
-max_warm_10w_wall_s = 0.50
-max_warm_10w_rss_mb = 100.0
-max_cold_1w_wall_s = 57.10
-max_cold_1w_rss_mb = 880.0
 
 [targets.ruff-mixed]
 lang = "Mixed Rust+Python (488)"
@@ -127,13 +91,6 @@ use_python_pack = true
 use_rust_pack = true
 expected_rules = 488
 require_exact_oracle = false
-# Wave-3 floors: cold 10w = 5.916s / 1969.5 MB, warm 10w = 0.309s / 147.3 MB, cold 1w = 28.178s / 718.9 MB
-max_cold_10w_wall_s = 7.20
-max_cold_10w_rss_mb = 2370.0
-max_warm_10w_wall_s = 0.60
-max_warm_10w_rss_mb = 190.0
-max_cold_1w_wall_s = 33.90
-max_cold_1w_rss_mb = 870.0
 
 [targets.tastemaker-on-ryo]
 lang = "Tastemaker 9-lang (366)"
@@ -147,13 +104,6 @@ expected_rules = 366
 expected_findings = 121
 require_exact_oracle = true
 max_unknowns = 54
-# Wave-C0 floors: cold 10w = ~11.3s (6.6s no-cache) / 1639 MB, warm 10w = ~0.60s / 156 MB, cold 1w = ~25.2s / 1547 MB
-max_cold_10w_wall_s = 15.00
-max_cold_10w_rss_mb = 2100.0
-max_warm_10w_wall_s = 1.20
-max_warm_10w_rss_mb = 250.0
-max_cold_1w_wall_s = 33.00
-max_cold_1w_rss_mb = 2000.0
 
 [targets.vite]
 lang = "TypeScript (oxlint 96)"
@@ -165,13 +115,6 @@ use_typescript_pack = true
 expected_rules = 96
 expected_findings = 134
 require_exact_oracle = true
-# Phase-4 baselines (1651 files): cold 10w = 0.397s / 314.0 MB, warm 10w = 0.035s / 28.4 MB, cold 1w = 1.825s / 120.1 MB
-max_cold_10w_wall_s = 0.65
-max_cold_10w_rss_mb = 420.0
-max_warm_10w_wall_s = 0.12
-max_warm_10w_rss_mb = 45.0
-max_cold_1w_wall_s = 2.40
-max_cold_1w_rss_mb = 160.0
 
 [targets.ruff]
 lang = "Rust (Clippy 70)"
@@ -181,13 +124,6 @@ sha256_unsorted = "9aa961556c3e3d41040c0d5c9510deeb9bc29b4cbd750e6b29502c02a16a8
 use_rust_pack = true
 expected_rules = 70
 require_exact_oracle = false
-# Phase-4 baselines (2055 files, 0 unknowns): cold 10w = 1.621s / 763.8 MB, warm 10w = 0.187s / 27.7 MB, cold 1w = 8.786s / 211.7 MB
-max_cold_10w_wall_s = 2.15
-max_cold_10w_rss_mb = 980.0
-max_warm_10w_wall_s = 0.35
-max_warm_10w_rss_mb = 45.0
-max_cold_1w_wall_s = 11.20
-max_cold_1w_rss_mb = 280.0
 
 [targets.polars]
 lang = "Rust (Clippy 70)"
@@ -197,13 +133,6 @@ sha256_unsorted = "ad71404ebda0a6414e9c46514a018736ef6c9ab1b15ae5d14dd8272a104ef
 use_rust_pack = true
 expected_rules = 70
 require_exact_oracle = false
-# Phase-4 baselines (2397 files, 0 unknowns): cold 10w = 1.445s / 544.2 MB, warm 10w = 0.143s / 27.5 MB, cold 1w = 8.538s / 165.1 MB
-max_cold_10w_wall_s = 1.95
-max_cold_10w_rss_mb = 700.0
-max_warm_10w_wall_s = 0.30
-max_warm_10w_rss_mb = 45.0
-max_cold_1w_wall_s = 10.90
-max_cold_1w_rss_mb = 220.0
 
 [targets.vscode]
 lang = "TypeScript (oxlint 96)"
@@ -217,13 +146,6 @@ native_oxlint_oracle = true
 oxlint_input_errors = "fixtures/vscode-oxlint-input-errors.jsonl"
 expected_findings = 7924
 require_exact_oracle = true
-# Phase-4 baselines (12661 files under src/, 0 unknowns): cold 10w = 207.0s / 14130.8 MB, warm 10w = 1.280s / 35.9 MB, cold 1w = 341.9s / 13019.8 MB
-max_cold_10w_wall_s = 260.00
-max_cold_10w_rss_mb = 17700.0
-max_warm_10w_wall_s = 2.00
-max_warm_10w_rss_mb = 60.0
-max_cold_1w_wall_s = 430.00
-max_cold_1w_rss_mb = 16300.0
 
 [targets.typescript]
 lang = "TypeScript (oxlint 96)"
@@ -235,10 +157,3 @@ expected_rules = 96
 native_oxlint_oracle = true
 expected_findings = 164
 require_exact_oracle = true
-# Phase-4 baselines (709 files under src/ incl. 3.1 MB checker.ts, 0 unknowns): cold 10w = 7.061s / 4034.1 MB, warm 10w = 0.122s / 27.8 MB, cold 1w = 14.095s / 3565.2 MB
-max_cold_10w_wall_s = 9.00
-max_cold_10w_rss_mb = 5050.0
-max_warm_10w_wall_s = 0.30
-max_warm_10w_rss_mb = 45.0
-max_cold_1w_wall_s = 18.00
-max_cold_1w_rss_mb = 4500.0

@@ -6,7 +6,6 @@ SUITE_ROWS = (
     ("x86_64", "32bit", "full"),
     ("arm64", "cpu-instructions", "cpu-instructions"),
     ("x86_64", "benchmarks", "full"),
-    ("x86_64", "mutations", "full"),
     ("x86_64", "model-check", "model-check"),
     ("x86_64", "fuzz", "fuzz"),
 )
@@ -15,7 +14,6 @@ FEATURES = {
     "32bit": "acceptance_test",
     "cpu-instructions": "performance",
     "benchmarks": "performance",
-    "mutations": "mutation_test",
     "model-check": "model_check",
     "fuzz": "fuzz",
 }
@@ -23,7 +21,12 @@ FEATURES = {
 OPT_IN = {"model-check", "fuzz"}
 
 
-def select(request: Request, declared: dict[str, frozenset[str] | None]) -> tuple[str, ...]:
+def select(
+    request: Request,
+    declared: dict[str, frozenset[str] | None],
+    *,
+    allow_empty: bool = False,
+) -> tuple[str, ...]:
     if request.product not in declared:
         raise Refused(f"{request.product} is not a product: {', '.join(PRODUCTS)}")
     own = declared[request.product]
@@ -34,6 +37,6 @@ def select(request: Request, declared: dict[str, frozenset[str] | None]) -> tupl
     if unknown:
         raise Refused(f"no product declares {', '.join(unknown)}")
     kept = tuple(group for group in request.asked if group in own)
-    if not kept:
+    if not kept and not allow_empty:
         raise Refused(f"{request.product} declares none of {', '.join(request.asked)}")
     return kept

@@ -269,9 +269,19 @@ fn alloc_thrash_ceiling_rejects_excessive_alloc_ratio_and_allows_normal_runs() {
         check_synth_alloc_thrash("synth/tiny", "python", 4 * 1024, 4 * 1024 * 50_000),
         None
     );
-    // Real corpora are checked separately by throughput/RSS budgets, not synth ratio ceiling.
+    // Real corpora are exempt from the synthetic alloc_bytes/source_bytes ratio ceiling.
     assert_eq!(
         check_synth_alloc_thrash("real/django", "python", source_bytes, source_bytes * 10_000),
         None
     );
+}
+
+#[test]
+fn torture_pack_specs_pin_only_deterministic_counts() {
+    assert_eq!(crate::torture::TORTURE_PACKS.len(), 4);
+    for spec in &crate::torture::TORTURE_PACKS {
+        assert!(spec.expected_files > 0, "{}", spec.name);
+        assert!(spec.expected_rules > 0, "{}", spec.name);
+        assert!(spec.min_rows > 0, "{}", spec.name);
+    }
 }
