@@ -12,22 +12,22 @@ use ryo_engine::inbound::use_cases::query::types::{
 use ryo_plan::select::interface::SelectServicePort;
 use std::sync::Arc;
 
-/// Compiled executable handle bound to a [`QueryEntryService`] instance.
+/// Owned compiled executable handle sharing a [`QueryUseCase`] and cloned instrumentation recorder.
 #[derive(Debug)]
-pub(super) struct ProgramHandle<'a, U, I> {
-    /// Borrowed query workflow executing batches and pull streams.
-    operation: &'a U,
-    /// Borrowed instrumentation recorder.
-    instruments: &'a I,
+pub(super) struct ProgramHandle<U, I> {
+    /// Shared query workflow executing batches and pull streams.
+    operation: Arc<U>,
+    /// Instrumentation recorder cloned from the originating [`QueryEntryService`].
+    instruments: I,
     /// Sealed compiled engine pack.
     pack: CompiledPack,
     /// Ordered rule identifiers stamped onto emitted results.
     rule_ids: Arc<[RuleId]>,
 }
 
-impl<U, I> ProgramHandle<'_, U, I>
+impl<U, I> ProgramHandle<U, I>
 where
-    U: QueryUseCase,
+    U: QueryUseCase + Send + Sync,
     I: Instruments,
 {
     fn run_batch(&self, files: Files, recording: CoreProfileRecording) -> Result<Report, Error> {
@@ -71,9 +71,9 @@ where
     }
 }
 
-impl<U, I> Program for ProgramHandle<'_, U, I>
+impl<U, I> Program for ProgramHandle<U, I>
 where
-    U: QueryUseCase,
+    U: QueryUseCase + Send + Sync,
     I: Instruments,
 {
     fn query(&self, files: Files) -> Result<Report, Error> {
@@ -104,24 +104,24 @@ where
 /// Boundary client lowering fluent rules and delegating compilation and execution to `QueryUseCase`.
 #[derive(Debug)]
 pub(super) struct QueryEntryService<U, SL, I> {
-    /// Injected batch query workflow.
-    operation: U,
+    /// Shared batch query workflow passed into compiled [`ProgramHandle`]s.
+    operation: Arc<U>,
     /// Injected fluent selector lowerer.
     select: SL,
-    /// Instrumentation recorder bound at the edge.
+    /// Instrumentation recorder bound at the edge and cloned into compiled [`ProgramHandle`]s.
     instruments: I,
 }
 
 impl<U, SL, I> QueryEntryService<U, SL, I>
 where
-    U: QueryUseCase,
+    U: QueryUseCase + Send + Sync,
     SL: SelectServicePort,
     I: Instruments,
 {
     /// Bind the caller-selected query workflow, selector lowerer, and measurement instruments.
-    pub(super) const fn new(operation: U, select: SL, instruments: I) -> Self {
+    pub(super) fn new(operation: U, select: SL, instruments: I) -> Self {
         Self {
-            operation,
+            operation: Arc::new(operation),
             select,
             instruments,
         }
@@ -130,11 +130,13 @@ where
 
 impl<U, SL, I> Client for QueryEntryService<U, SL, I>
 where
-    U: QueryUseCase,
+    U: QueryUseCase + Send + Sync,
     SL: SelectServicePort,
     I: Instruments,
 {
-    fn compile(&self, rules: Vec<Rule>) -> Result<impl Program + '_, Error> {
+    type Program = ProgramHandle<U, I>;
+
+    fn compile(&self, rules: Vec<Rule>) -> Result<Self::Program, Error> {
         self.instruments.measure(schemas::compile_point(), || {
             let checked = schemas::read_rules(rules)?;
             let lowered = checked
@@ -154,8 +156,8 @@ where
                 .compile(core_req)
                 .map_err(schemas::map_query_error)?;
             Ok(ProgramHandle {
-                operation: &self.operation,
-                instruments: &self.instruments,
+                operation: Arc::clone(&self.operation),
+                instruments: self.instruments.clone(),
                 pack,
                 rule_ids: checked.rule_ids,
             })

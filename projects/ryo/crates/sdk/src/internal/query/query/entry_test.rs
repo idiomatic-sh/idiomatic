@@ -1,7 +1,7 @@
 //! Behavioral unit tests for `Client` and `Program` covering single-file, disk, multi-language, and cross-file queries.
 
 use crate::cases::{self, Case, CaseName, Expect, Word};
-use crate::public::query::client::{Client as _, Program as _};
+use crate::public::query::client::{Client, Program as _};
 use crate::public::query::errors::Error;
 use crate::public::query::types::{
     ByteOffset, ByteSpan, Cache, CacheOutcome, CompileErrorDetail, Diagnostic, DiskFile, Field,
@@ -57,13 +57,14 @@ use ryo_plan::select::types::{
     Arm, BoundBranch, BoundSelector, Branch, CountPred, CountSelector, CrossSelector, EmitValue,
     Expr, MatchKey, NodeVar, PropRef, Property, Query, Selector, SpanPoint,
 };
+use std::collections::HashMap;
 use std::fs::{self, File, Permissions};
 use std::io::ErrorKind;
 use std::num::NonZeroUsize;
 #[cfg(unix)]
 use std::os::unix::fs::{self as unix_fs, PermissionsExt as _};
 use std::path::PathBuf;
-#[cfg(feature = "instrumentation")]
+use std::sync::Arc;
 use std::thread;
 use std::thread::Builder;
 
@@ -445,6 +446,7 @@ enum CaseInput {
     DefaultLangExclusionOrderIndependent,
     DuplicateDiskFilesWithOverride,
     StreamParityAndAbort,
+    OwnedProgramAndArcLanguages,
     #[cfg(feature = "instrumentation")]
     InstrumentedRecording,
 }
@@ -2089,6 +2091,184 @@ fn run_instrumented_recording_case() -> Result<Report, Error> {
     Ok(report)
 }
 
+fn assert_static_send_sync<T: Send + Sync + 'static>(_: &T) {}
+
+struct CachedProgramStore<C: Client + 'static> {
+    client: C,
+    programs: HashMap<u64, C::Program>,
+}
+
+impl<C: Client + 'static> CachedProgramStore<C> {
+    fn compile_cached(&mut self, digest: u64, rules: Vec<Rule>) -> Result<(), Error> {
+        let program = self.client.compile(rules)?;
+        assert_static_send_sync(&program);
+        drop(self.programs.insert(digest, program));
+        Ok(())
+    }
+
+    fn execute_cached(&self, digest: u64, files: Files) -> Result<Report, Error> {
+        self.programs
+            .get(&digest)
+            .ok_or(Error::Evaluation)?
+            .query(files)
+    }
+}
+
+fn run_owned_program_and_arc_languages_case() -> Result<Report, Error> {
+    // 1. Program returned by a borrowed-provider client outlives dropping the client.
+    let local_provider = TestProvider {
+        identity: "alpha:v1",
+        kind: "item",
+    };
+    let borrowed_program = {
+        let client = crate::factory::new(default_settings(), &local_provider);
+        let program = client.compile(vec![Rule {
+            id: RuleId::from("r-borrowed"),
+            query: Query::from(Selector::ast("item")),
+        }])?;
+        drop(client);
+        program
+    };
+    let borrowed_report = borrowed_program.query(Files::Memory(vec![SourceFile::from((
+        "borrowed.txt",
+        b"body".as_slice(),
+    ))]))?;
+    assert_eq!(borrowed_report.results.len(), 1_usize);
+    assert_eq!(borrowed_report.results[0].rule, RuleId::from("r-borrowed"));
+
+    // 2. Owned Arc<P> builds a 'static + Send + Sync client whose C::Program can be stored
+    //    alongside the client in HashMap<u64, C::Program> and moved to another thread after
+    //    dropping the client with zero `unsafe`.
+    let owned_client = crate::factory::new(
+        default_settings(),
+        Arc::new(TestProvider {
+            identity: "alpha:v1",
+            kind: "item",
+        }),
+    );
+    assert_static_send_sync(&owned_client);
+    let mut store = CachedProgramStore {
+        client: owned_client,
+        programs: HashMap::new(),
+    };
+    store.compile_cached(
+        1_u64,
+        vec![Rule {
+            id: RuleId::from("r-cached-1"),
+            query: Query::from(Selector::ast("item")),
+        }],
+    )?;
+    store.compile_cached(
+        2_u64,
+        vec![Rule {
+            id: RuleId::from("r-cached-2"),
+            query: Query::from(Selector::ast("item")),
+        }],
+    )?;
+    let cached_first = store.execute_cached(
+        1_u64,
+        Files::Memory(vec![SourceFile::from(("cached1.txt", b"abcd".as_slice()))]),
+    )?;
+    assert_eq!(cached_first.results.len(), 1_usize);
+    assert_eq!(cached_first.results[0].rule, RuleId::from("r-cached-1"));
+    let cached_second = store.execute_cached(
+        2_u64,
+        Files::Memory(vec![SourceFile::from(("cached2.txt", b"efgh".as_slice()))]),
+    )?;
+    assert_eq!(cached_second.results.len(), 1_usize);
+    assert_eq!(cached_second.results[0].rule, RuleId::from("r-cached-2"));
+
+    let detached = Arc::new(store.programs.remove(&1_u64).ok_or(Error::Evaluation)?);
+    assert_static_send_sync(&detached);
+    drop(store);
+    let spawned = thread::spawn(move || {
+        detached.query(Files::Memory(vec![SourceFile::from((
+            "spawned.txt",
+            b"wxyz".as_slice(),
+        ))]))
+    })
+    .join()
+    .expect("spawned program thread panicked")?;
+    assert_eq!(spawned.results.len(), 1_usize);
+    assert_eq!(spawned.results[0].rule, RuleId::from("r-cached-1"));
+
+    // 3. Homogeneous Vec<Arc<P>> builds a 'static client whose compiled program outlives the client.
+    let vec_program = {
+        let client = crate::factory::new(
+            default_settings(),
+            vec![
+                Arc::new(TestProvider {
+                    identity: "alpha:v1",
+                    kind: "item",
+                }),
+                Arc::new(TestProvider {
+                    identity: "beta:v1",
+                    kind: "entry",
+                }),
+            ],
+        );
+        assert_static_send_sync(&client);
+        let program = client.compile(vec![
+            Rule {
+                id: RuleId::from("vec-alpha"),
+                query: Query::from(Selector::lang("alpha").ast("item")),
+            },
+            Rule {
+                id: RuleId::from("vec-beta"),
+                query: Query::from(Selector::lang("beta").ast("entry")),
+            },
+        ])?;
+        assert_static_send_sync(&program);
+        drop(client);
+        program
+    };
+    let vec_report = vec_program.query(Files::Memory(vec![SourceFile::from((
+        "vec.txt",
+        b"body".as_slice(),
+    ))]))?;
+    assert_eq!(vec_report.results.len(), 2_usize);
+
+    // 4. Heterogeneous ryo::languages![Arc::new(a), Arc::new(b)] builds a 'static client whose
+    //    compiled program is 'static + Send + Sync and executes across threads after client drop.
+    let pair_program = {
+        let client = crate::factory::new(
+            default_settings(),
+            crate::languages![
+                Arc::new(TestProvider {
+                    identity: "alpha:v1",
+                    kind: "item",
+                }),
+                Arc::new(TestProvider {
+                    identity: "beta:v1",
+                    kind: "entry",
+                }),
+            ],
+        );
+        assert_static_send_sync(&client);
+        let program = client.compile(vec![
+            Rule {
+                id: RuleId::from("arc-alpha"),
+                query: Query::from(Selector::lang("alpha").ast("item")),
+            },
+            Rule {
+                id: RuleId::from("arc-beta"),
+                query: Query::from(Selector::lang("beta").ast("entry")),
+            },
+        ])?;
+        assert_static_send_sync(&program);
+        drop(client);
+        program
+    };
+    thread::spawn(move || {
+        pair_program.query(Files::Memory(vec![SourceFile::from((
+            "owned.txt",
+            b"body".as_slice(),
+        ))]))
+    })
+    .join()
+    .expect("pair program thread panicked")
+}
+
 type Input = CaseInput;
 type Value = Report;
 type Failure = Error;
@@ -2182,6 +2362,7 @@ fn run_case(input: Input) -> Result<Value, Failure> {
         }
         CaseInput::DuplicateDiskFilesWithOverride => run_duplicate_disk_files_with_override_case(),
         CaseInput::StreamParityAndAbort => run_stream_parity_and_abort_case(),
+        CaseInput::OwnedProgramAndArcLanguages => run_owned_program_and_arc_languages_case(),
         #[cfg(feature = "instrumentation")]
         CaseInput::InstrumentedRecording => run_instrumented_recording_case(),
     }
@@ -2991,6 +3172,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 0_usize,
                 0_usize
             ),
+        }),
+    },
+    Case {
+        name: CaseName("owned_program_outlives_client_and_supports_arc_language_sets"),
+        word: Word::Succeeds,
+        input: || CaseInput::OwnedProgramAndArcLanguages,
+        expect: Expect::Value(|| Report {
+            results: vec![
+                QueryResult {
+                    rule: RuleId::from("arc-alpha"),
+                    file: FilePath::from("owned.txt"),
+                    span: Span::Range(ByteSpan {
+                        start: ByteOffset(0_u32),
+                        end: ByteOffset(4_u32),
+                    }),
+                    fields: Vec::new(),
+                },
+                QueryResult {
+                    rule: RuleId::from("arc-beta"),
+                    file: FilePath::from("owned.txt"),
+                    span: Span::Range(ByteSpan {
+                        start: ByteOffset(0_u32),
+                        end: ByteOffset(4_u32),
+                    }),
+                    fields: Vec::new(),
+                },
+            ],
+            rejected_files: Vec::new(),
+            diagnostics: Vec::new(),
+            stats: expect_stats!(["owned.txt"], Vec::<&str>::new(), 2_usize, 0_usize, 0_usize),
         }),
     },
     #[cfg(feature = "instrumentation")]

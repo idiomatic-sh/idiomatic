@@ -26,7 +26,7 @@ use ryo_language::walk::concepts::syntax_tree_provider::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::{Count, Flag, NameText, SyntaxAcceptance};
-use std::ops::AddAssign;
+use std::ops::{AddAssign, Deref};
 use std::sync::Arc;
 
 impl DagCoverageSummary {
@@ -285,8 +285,8 @@ macro_rules! run_canonical_file {
                         ast_walk_ran: &mut ast_walk_ran,
                     },
                 ));
-                P::Session::from((
-                    svc.provider,
+                <P::Target as SyntaxTreeProviderServicePort>::Session::from((
+                    &*svc.provider,
                     TreeSessionContext {
                         consumer: &mut consumer,
                         storage: &mut svc.scratch.storage,
@@ -370,25 +370,30 @@ macro_rules! run_buffered_file {
 }
 
 /// Per-worker direct-pull execution service owning reusable provider and walk-runner scratch.
-pub(super) struct DirectMatchService<'a, P: SyntaxTreeProviderServicePort, R, I> {
-    /// Syntax-tree provider opening native trees for admitted files.
-    provider: &'a P,
+pub(super) struct DirectMatchService<P, R, I>
+where
+    P: Deref,
+    P::Target: SyntaxTreeProviderServicePort,
+{
+    /// Syntax-tree provider handle opening native trees for admitted files.
+    provider: P,
     /// Stateless walk runner executing screening, tree/lexical walks, and evaluation.
     runner: R,
     /// Performance instrumentation recorder.
     instruments: I,
     /// Reusable per-worker scratch buffers allocated once at service construction.
-    scratch: DirectMatchScratch<P::Storage>,
+    scratch: DirectMatchScratch<<P::Target as SyntaxTreeProviderServicePort>::Storage>,
 }
 
-impl<'a, P, R, I> DirectMatchService<'a, P, R, I>
+impl<P, R, I> DirectMatchService<P, R, I>
 where
-    P: SyntaxTreeProviderServicePort,
+    P: Deref,
+    P::Target: SyntaxTreeProviderServicePort,
     R: WalkRunnerServicePort,
     I: Instruments,
 {
     /// Construct a new per-worker direct-match service bound to `provider`, `runner`, and `instruments`.
-    pub(super) fn new(provider: &'a P, runner: R, instruments: I) -> Self {
+    pub(super) fn new(provider: P, runner: R, instruments: I) -> Self {
         let storage = provider.storage();
         let runner_scratch = runner.new_scratch();
         Self {
@@ -430,9 +435,10 @@ impl<'a, Owner, H> From<StreamBind<'a, Owner, H>> for DirectMatchStreamReader<'a
 }
 
 impl<P, R, I, H> DirectMatchStreamServicePort
-    for DirectMatchStreamReader<'_, DirectMatchService<'_, P, R, I>, H>
+    for DirectMatchStreamReader<'_, DirectMatchService<P, R, I>, H>
 where
-    P: SyntaxTreeProviderServicePort,
+    P: Deref,
+    P::Target: SyntaxTreeProviderServicePort,
     R: WalkRunnerServicePort,
     I: Instruments,
     H: DirectHitSinkServicePort,
@@ -512,8 +518,12 @@ where
     }
 }
 
-impl<P: SyntaxTreeProviderServicePort, R: WalkRunnerServicePort, I: Instruments>
-    DirectMatchServicePort for DirectMatchService<'_, P, R, I>
+impl<P, R, I> DirectMatchServicePort for DirectMatchService<P, R, I>
+where
+    P: Deref,
+    P::Target: SyntaxTreeProviderServicePort,
+    R: WalkRunnerServicePort,
+    I: Instruments,
 {
     type StreamSession<'a, H: DirectHitSinkServicePort + 'a>
         = DirectMatchStreamReader<'a, Self, H>

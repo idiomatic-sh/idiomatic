@@ -7,9 +7,9 @@ use ryo_engine::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_plan::select::interface::SelectServicePort;
 
 /// Construct the `query` client around `operation`, `select`, and `instruments`.
-pub(crate) const fn new<U, SL, I>(operation: U, select: SL, instruments: I) -> impl Client
+pub(crate) fn new<U, SL, I>(operation: U, select: SL, instruments: I) -> impl Client
 where
-    U: QueryUseCase,
+    U: QueryUseCase + Send + Sync,
     SL: SelectServicePort,
     I: Instruments,
 {
