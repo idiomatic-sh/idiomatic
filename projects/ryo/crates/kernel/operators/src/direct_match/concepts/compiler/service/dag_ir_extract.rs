@@ -3,10 +3,9 @@
 use super::{classify, gates, trie_select, trie_select_fields};
 use crate::direct_match::concepts::compiler_dag_ir::constants::{
     MAX_FACT_EXACT_WORDS, MAX_OP_EXACT_WORDS, MAX_SOURCE_EXACT_WORDS, NO_CHILD_KIND_ATOM,
-    SELECTIVE_SOURCE_MAX_WORDS,
 };
 use crate::direct_match::concepts::compiler_dag_ir::schema::{
-    DagAtom, FactAtomClass, ScreenPruneHints, ShapeFilterHints, ThroughFieldEntry,
+    DagAtom, FactAtomClass, ShapeFilterHints, ThroughFieldEntry,
 };
 use crate::direct_match::concepts::compiler_dag_ir::types::RequiredByteMask;
 use crate::direct_match::concepts::compiler_shape::types::{
@@ -26,70 +25,6 @@ use ryo_language::{Count, FieldCode, Flag, KindBits, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{CaptureMode, Comparison, EdgePath, MatchElement, Navigation};
 use std::collections::BTreeSet;
 use std::mem;
-
-/// Precompute screen-pruning hints from `root` before `DagAtom` extraction empties `draft.root`.
-pub(super) fn compute_screen_prune_hints(root: &CompiledShape) -> ScreenPruneHints {
-    let keeps_heavy_fact_screen = if root.element == MatchElement::Node
-        && root
-            .fact_tests
-            .iter()
-            .chain(root.edges.iter().flat_map(|ed| ed.target.fact_tests.iter()))
-            .any(|ft| {
-                matches!(
-                    ft.property,
-                    SyntaxProperty::BindingTarget
-                        | SyntaxProperty::PatternStatus
-                        | SyntaxProperty::PatternIssue
-                        | SyntaxProperty::PatternClass
-                        | SyntaxProperty::PatternCharacter
-                        | SyntaxProperty::PatternReference
-                        | SyntaxProperty::PatternSequence
-                ) || (ft.property == SyntaxProperty::StringDecoded
-                    && ft.operator == Comparison::Matches)
-            }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let has_src = root.source_one_of.len() == 1
-        && root
-            .source_one_of
-            .first()
-            .is_some_and(|first| !first.is_empty() && first.len() <= SELECTIVE_SOURCE_MAX_WORDS);
-    let has_name_fact = root.fact_tests.iter().any(|ft| {
-        matches!(
-            ft.property,
-            SyntaxProperty::StaticName
-                | SyntaxProperty::QualifiedName
-                | SyntaxProperty::BindingTarget
-        ) && matches!(ft.operator, Comparison::Equal | Comparison::In)
-    });
-    let has_selective_root_filter = if has_src || has_name_fact {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let has_expensive_root_edge = if root.edges.iter().any(|edge| {
-        matches!(
-            edge.navigation,
-            Navigation::Declaration
-                | Navigation::Shadowed
-                | Navigation::Descendant
-                | Navigation::Ancestor
-                | Navigation::Nearest
-        ) || (edge.navigation == Navigation::Parent && !edge.target.edges.is_empty())
-            || !matches!(edge.through, EdgePath::Direct)
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    ScreenPruneHints {
-        keeps_heavy_fact_screen,
-        has_selective_root_filter,
-        has_expensive_root_edge,
-    }
-}
 
 /// Compute the 256-bit presence mask of bytes appearing in a single needle alternative.
 pub(super) fn bytes_presence_mask(bytes: CompilerBytes<'_>) -> RequiredByteMask {

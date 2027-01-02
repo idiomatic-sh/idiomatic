@@ -1,9 +1,6 @@
 //! Passive data types and reusable per-worker screening scratch.
 
-use crate::direct_match::concepts::program_ir::schema::BaseAdmitState;
-use crate::direct_match::concepts::screen_ir::schema::{
-    ChunkSlot, CiLiteralChunk, LiteralChunk, LiteralLane, RegexScreenEntry,
-};
+use crate::direct_match::concepts::screen_ir::schema::{LiteralChunk, LiteralLane};
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, ClauseId, DescendBits, KindFlagBits, KindTokCount, TrieId,
 };
@@ -13,110 +10,21 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{ByteSpan, Flag};
 
-/// Transparent 128-bit ASCII byte bitmask (`0..128`).
+/// Active phase cached in worker prepared tables (`trie_live`, `kind_flags`, `effective_kind_trie`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct AsciiByteMask(pub(super) u128);
-
-/// Transparent 128-bit high-byte bitmask (`128..256`, shifted by `-128`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct HighByteMask(pub(super) u128);
-
-/// Transparent 32-bit ASCII control-byte bitmask (`0..32`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct ControlByteMask(pub(super) u32);
+pub(super) enum TablePhase {
+    /// Cache is empty or invalidated.
+    Invalid,
+    /// Cache holds Phase-1 emit tables.
+    Emit,
+    /// Cache holds Phase-2 exclude tables.
+    Exclude,
+}
 
 /// Transparent byte offset inside a screened file buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
 pub(super) struct ScreenByteOffset(pub(super) usize);
-
-/// Transparent byte length of a single source line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(transparent)]
-pub(super) struct LineLen(pub(super) usize);
-
-/// Transparent 64-bit SWAR lane word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct SwarWord(pub(super) u64);
-
-/// Transparent 32-byte SWAR chunk block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct SwarBlock(pub(super) [u8; 32]);
-
-/// Transparent four-word `[u64; 4]` SWAR lane quad.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct SwarQuad(pub(super) [u64; 4]);
-
-/// Transparent two-word `[u64; 2]` 128-bit ASCII or UTF-8 lead-byte mask.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct AsciiMaskPair(pub(super) [u64; 2]);
-
-/// Transparent single needle byte for SIMD `memchr`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct ByteNeedle(pub(super) u8);
-
-/// Transparent count of bytes (`0..=3`) in a `NeedleBatch`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct NeedleCount(pub(super) usize);
-
-/// Batch of up to three byte needles extracted from a byte bitmask.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct NeedleBatch {
-    /// Number of valid entries in `needles` (`0..=3`).
-    pub(super) count: NeedleCount,
-    /// Extracted byte values in `needles[..count.0]`.
-    pub(super) needles: [ByteNeedle; 3],
-}
-
-/// Result of a SIMD `memchr`/`memchr2`/`memchr3` search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ByteFind {
-    /// First matching byte offset inside the searched slice.
-    Found(ScreenByteOffset),
-    /// None of the queried bytes appear in the searched slice.
-    Absent,
-}
-
-/// Outcome of pre-checking a `RegexScreenEntry::CharClass` against `FileByteProfile`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CharClassProfileHit {
-    /// A matching ASCII control byte was already observed (guaranteed match).
-    ControlByte,
-    /// No control byte matched, but a matching UTF-8 lead byte exists (verify Unicode scalar ranges).
-    MayHaveUnicode,
-    /// Neither a matching control byte nor any matching UTF-8 lead byte exists in the file.
-    Absent,
-}
-
-/// Accumulated rare-control and high-byte masks updated by cold SWAR block inspection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RareHighMasks {
-    /// Observed rare ASCII control bytes (`0..32` excluding `\t`/`\n`/`\r`).
-    pub(super) rare_ctrl: ControlByteMask,
-    /// Observed high bytes (`128..256`, shifted by `-128`).
-    pub(super) present_high: HighByteMask,
-}
-
-/// Unit-test snapshot of a full SWAR `FileByteProfile` scan.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ByteProfileSnapshot {
-    /// Observed rare ASCII control-byte mask.
-    pub(super) rare_ctrl_mask: ControlByteMask,
-    /// Raised when any byte `>= 0x80` was observed.
-    pub(super) has_non_ascii: Flag,
-    /// Maximum observed single-line length in bytes.
-    pub(super) max_line_len: LineLen,
-}
 
 /// Transparent index into a 64-bit word bitset slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,10 +36,10 @@ pub(super) struct WordIndex(pub(super) usize);
 #[repr(transparent)]
 pub(super) struct RawBitMask(pub(super) u64);
 
-/// Transparent `BaseAdmitState::program_id` cache tag (`0` = invalid).
+/// Transparent 128-bit `BaseAdmitState::program_id` cache tag (`[0, 0]` = invalid).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
-pub(super) struct ProgramCacheId(pub(super) u64);
+pub(super) struct ProgramCacheId(pub(super) [u64; 2]);
 
 /// Transparent literal screen pattern index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,27 +103,18 @@ pub(super) enum TokenScopeMode {
 #[repr(transparent)]
 pub(super) struct DescendWordCount(pub(super) usize);
 
-/// Scan state for a lazy 2-level SIMD Teddy literal chunk or 8-needle sub-chunk.
+/// Scan state for a lazy single-level SIMD Teddy literal chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LitChunkState {
     /// Chunk has not yet been scanned against the current file.
     Unscanned,
     /// Chunk-level Teddy proved zero patterns in this chunk occur in the file.
     AllAbsent,
-    /// Earliest leftmost match start offset observed in this chunk (`resume_at` for sub-chunk / finder checks).
+    /// Earliest leftmost match start offset observed in this chunk.
     HitAt(ScreenByteOffset),
 }
 
-/// Scan state for a lazy case-insensitive literal chunk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ChunkScanState {
-    /// Chunk has not yet been scanned against the current file.
-    Unscanned,
-    /// Chunk has already been scanned against the current file.
-    Scanned,
-}
-
-/// Cached evaluation verdict for a lazy per-file literal finder or regex screen entry.
+/// Cached evaluation verdict for a lazy per-file regex screen entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
     /// Entry has not yet been evaluated for the current file.
@@ -226,43 +125,15 @@ pub(super) enum Verdict {
     Missed,
 }
 
-/// Cached non-ASCII (`>= 0x80`) byte presence resolved lazily via 8-byte SWAR.
+/// Cached whole-file byte-guard scan outcome (`!src.is_ascii()` or rare-control scan).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NonAsciiState {
-    /// Non-ASCII presence has not been checked yet for this file.
+pub(super) enum ByteGuardState {
+    /// Guard has not been scanned yet for the current file.
     Unchecked,
-    /// At least one byte `>= 0x80` exists in this file.
-    Present,
-    /// File is pure 7-bit ASCII (`0x00..=0x7F`).
+    /// No matching byte exists in the current file.
     Absent,
-}
-
-/// Lazy SIMD/SWAR per-file byte-presence and line-length cache.
-///
-/// Dispatches each byte predicate directly to its 20–25 GB/s SIMD (`memchr`/`memchr2`/`memchr3`)
-/// or carry-free 8-byte SWAR primitive and caches resolved verdicts across all screens in one file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FileByteProfile {
-    /// Bitmask of ASCII bytes (`0..128`) already resolved via SIMD `memchr`.
-    pub(super) ascii_checked: AsciiByteMask,
-    /// Bitmask of resolved ASCII bytes (`0..128`) confirmed present in `src`.
-    pub(super) ascii_present: AsciiByteMask,
-    /// Cached presence of any non-ASCII byte (`>= 0x80`).
-    pub(super) non_ascii: NonAsciiState,
-    /// Raised once rare ASCII control bytes and `present_high` have been scanned via SWAR.
-    pub(super) ctrl_high_scanned: Flag,
-    /// Bitmask of observed rare ASCII control bytes (`0..32` excluding `\t`/`\n`/`\r`).
-    pub(super) rare_ctrl_mask: ControlByteMask,
-    /// Bitmask of observed high bytes (`128..256`, shifted by `-128`).
-    pub(super) present_high: HighByteMask,
-    /// Byte offset up to which `MinLineLen` `memchr_iter(b'\n')` has scanned.
-    pub(super) line_len_cursor: ScreenByteOffset,
-    /// Maximum single-line byte length observed within `0..line_len_cursor`.
-    pub(super) max_line_len: LineLen,
-    /// Raised once `MinLineLen` scanning has reached EOF.
-    pub(super) line_len_exhausted: Flag,
-    /// Highest byte offset inspected on this file by byte-profile scans.
-    pub(super) scanned_up_to: ScreenByteOffset,
+    /// At least one matching byte exists in the current file.
+    Present,
 }
 
 /// Token-root scan plan computed per file after parsing.
@@ -318,14 +189,10 @@ pub struct RuleHitSpan {
 /// Zero-copy borrowed view of active per-file screening tables.
 #[derive(Clone, Copy, Debug)]
 pub struct ActiveScreenView<'a> {
-    /// Per-clause admission flags.
-    pub admitted: &'a [Flag],
-    /// Bitset mirror of admitted clauses.
+    /// Canonical per-clause admission bitset (64 clauses per word).
     pub admitted_bits: &'a [BitWord],
-    /// Admitted AST-owned token-root clauses active for this file.
+    /// Admitted direct lexical token-root clauses (populated strictly on rejected-file lexical passes).
     pub active_token_roots: &'a [ClauseId],
-    /// Admitted context-free flat token-root clauses active for this file.
-    pub active_flat_token_roots: &'a [ClauseId],
     /// Sorted byte spans of Phase-1 hits eligible for Phase-2 subtree span pruning.
     pub exclude_hit_spans: &'a [ByteSpan],
     /// Whether Phase-2 exclude walk may skip subtrees disjoint from `exclude_hit_spans`.
@@ -348,20 +215,10 @@ pub struct ActiveScreenView<'a> {
 
 /// Borrowed slices of `LiteralScreen::Automaton` for lazy per-group evaluation.
 pub(super) struct LiteralTables<'a> {
-    /// Length-tiered multi-needle SIMD Teddy chunks scanned lazily at most once per file.
+    /// Single-level multi-needle SIMD Teddy chunks scanned lazily at most once per file.
     pub(super) chunks: &'a [LiteralChunk],
-    /// Dense per-`ScreenId` execution lane dispatch table (`Chunk` or `ByteProfile`).
+    /// Dense per-`ScreenId` execution lane dispatch table (`Byte`, `NonAscii`, or `Chunk`).
     pub(super) lanes: &'a [LiteralLane],
-}
-
-/// Borrowed tables of `RegexScreen::Patterns` for lazy per-clause evaluation.
-pub(super) struct RegexTables<'a> {
-    /// Per-`ScreenId` regex screen entries.
-    pub(super) entries: &'a [RegexScreenEntry],
-    /// Lazy case-insensitive multi-needle chunks.
-    pub(super) ci_chunks: &'a [CiLiteralChunk],
-    /// Map from CI word ordinal to owning chunk index.
-    pub(super) ci_word_chunk: &'a [ChunkSlot],
 }
 
 /// Outcome of filtering Phase-2 exclude clauses for one file.
@@ -373,28 +230,17 @@ pub(super) struct ExcludeActivation {
     pub(super) all_exclude_in_root: Flag,
 }
 
-/// Snapshot of syntax-tree node and token kind presence masks for clause filtering.
+/// Snapshot of syntax-tree node and token kind presence masks for unified post-parse clause filtering.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TreeKindMasks {
     /// Raised when the syntax tree supports absent-node kind masks.
     pub(super) check_nodes: Flag,
     /// Mask of syntax node kinds absent from the parsed tree.
     pub(super) absent_nodes: KindMask,
-    /// Raised when token kind filtering is enabled for this file.
+    /// Raised when token kind filtering is enabled for this pass.
     pub(super) check_tokens: Flag,
     /// Raised when the syntax tree provides bulk token kind masks.
     pub(super) has_token_mask: Flag,
-    /// Mask of token kinds present in the parsed tree.
-    pub(super) present_tokens: KindMask,
-    /// Mask of token kinds with adjacent duplicates in the parsed tree.
-    pub(super) adjacent_tokens: KindMask,
-}
-
-/// Snapshot of bulk token presence/adjacency masks for 64-bit word screening.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct BulkTokenScreenCtx {
-    /// Inverted first 4 words of `present_tokens` for fast missing-kind intersection.
-    pub(super) missing_quad: SwarQuad,
     /// Mask of token kinds present in the parsed tree.
     pub(super) present_tokens: KindMask,
     /// Mask of token kinds with adjacent duplicates in the parsed tree.
@@ -418,37 +264,27 @@ pub(super) struct TablePrepareCtx<'a, T> {
     pub(super) tree: &'a T,
 }
 
-/// Cohesive per-file table merger pairing worker scratch with the compiled `BaseAdmitState`.
-pub(super) struct TableMerger<'a> {
-    /// Reusable per-worker screening buffers.
-    pub(super) scratch: &'a mut ScreenWorkerScratch,
-    /// Compiled base-admit tables and deltas for the active program.
-    pub(super) base: &'a BaseAdmitState,
-}
-
 /// Reusable per-worker screening scratch buffers (zero per-file heap churn).
 #[derive(Debug)]
 pub(super) struct ScreenWorkerScratch {
-    /// Per-clause admission flags for the current file.
-    pub(super) admitted: Vec<Flag>,
-    /// Bitset mirror of admitted clauses for the current file.
+    /// Canonical bitset of admitted clauses for the active phase (64 clauses per word).
     pub(super) admitted_bits: Vec<BitWord>,
+    /// Pre-parse admitted exclude clause bitset preserved across Phase 1 for Phase-2 activation.
+    pub(super) exclude_admitted_bits: Vec<BitWord>,
     /// Bitset of literal screen patterns present in the current file.
     pub(super) present_bits: Vec<BitWord>,
     /// Bitset of literal screen patterns already resolved (present or absent) in the current file.
     pub(super) checked_bits: Vec<BitWord>,
-    /// Per-chunk 2-level SIMD Teddy state for lazy literal multi-needle screening.
+    /// Per-chunk single-level SIMD Teddy state for lazy literal multi-needle screening.
     pub(super) lit_chunk_state: Vec<LitChunkState>,
-    /// Per-8-needle sub-chunk SIMD Teddy state for hit literal chunks.
-    pub(super) lit_sub_state: Vec<LitChunkState>,
-    /// Bitset of case-insensitive screen words present in the current file.
-    pub(super) ci_present_bits: Vec<BitWord>,
-    /// Per-chunk scan completion state for case-insensitive screening.
-    pub(super) ci_chunk_scanned: Vec<ChunkScanState>,
     /// Lazy evaluation cache for regex screen entries.
     pub(super) regex_cache: Vec<Verdict>,
-    /// Unified lazy chunked 8-byte SWAR byte-presence and line-length profile for the current file.
-    pub(super) byte_profile: FileByteProfile,
+    /// Lazy cached non-ASCII (`>= 0x80`) byte presence for the current file.
+    pub(super) non_ascii_state: ByteGuardState,
+    /// Lazy cached non-printable-control or non-ASCII byte presence for the current file.
+    pub(super) non_printable_state: ByteGuardState,
+    /// Lazy cached backslash (`\`) byte presence for `RegexByteGuard::OrBackslashOrNonAscii`.
+    pub(super) backslash_state: ByteGuardState,
     /// Union of syntax kinds that require subtree descent in the current file.
     pub(super) file_descend: DescendBits,
     /// Raised when an active clause requires descending into unknown kinds.
@@ -463,10 +299,8 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) file_needs_ancestors: Flag,
     /// Raised when at least one clause survived file-level path, glob, or flag guards.
     pub(super) file_guards_matched: Flag,
-    /// Admitted AST-owned token-root clauses for the current file.
+    /// Admitted direct lexical token-root clauses (populated strictly on rejected-file lexical passes).
     pub(super) active_token_roots: Vec<ClauseId>,
-    /// Admitted context-free flat token-root clauses for the current file.
-    pub(super) active_flat_token_roots: Vec<ClauseId>,
     /// Sorted Phase-1 hit byte spans used to prune Phase-2 exclude subtrees.
     pub(super) exclude_hit_spans: Vec<ByteSpan>,
     /// Sorted Phase-1 `(rule, span)` hits for per-clause exclude dispatch pruning.
@@ -485,15 +319,21 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) kind_tok_scratch: Vec<KindTokCount>,
     /// Packed per-`TrieNode` liveness bitset for the current file.
     pub(super) trie_live: Vec<BitWord>,
-    /// Non-zero `BaseAdmitState::program_id` currently cached in `trie_live`/`kind_flags`/`effective_kind_trie` (`0` = invalid).
-    pub(super) cached_tables_program: ProgramCacheId,
-    /// Cached masked screened-delta words (`admitted_bits[w] & screened_delta_bits[w]`) for table reuse.
-    pub(super) cached_delta_words: Vec<BitWord>,
-    /// Cached extra descend bits beyond `base.descend_bits` for table reuse.
-    pub(super) cached_extra_descend: DescendBits,
-    /// Cached `descend_unknown` flag for table reuse.
+    /// Cached `BaseAdmitState::program_id` currently materialized in prepared tables (`0` = invalid).
+    pub(super) cached_program_id: ProgramCacheId,
+    /// Cached pass phase (`Emit` vs `Exclude`) currently materialized in prepared tables.
+    pub(super) cached_phase: TablePhase,
+    /// Cached exact `admitted_bits` key for prepared-table reuse across files.
+    pub(super) cached_admitted_bits: Vec<BitWord>,
+    /// Cached `file_descend` corresponding to `cached_admitted_bits`.
+    pub(super) cached_file_descend: DescendBits,
+    /// Cached `descend_unknown` corresponding to `cached_admitted_bits`.
     pub(super) cached_descend_unknown: Flag,
-    /// Per-rule flags marking whether at least one emit clause was admitted.
+    /// Cached `has_token_roots` corresponding to `cached_admitted_bits`.
+    pub(super) cached_has_token_roots: Flag,
+    /// Cached `file_needs_ancestors` corresponding to `cached_admitted_bits`.
+    pub(super) cached_needs_ancestors: Flag,
+    /// Per-rule flags marking whether at least one emit clause was admitted (only used with excludes).
     pub(super) rule_has_emit: Vec<Flag>,
     /// Per-rule flags marking whether Phase-1 produced at least one hit.
     pub(super) hit_rules: Vec<Flag>,
@@ -501,6 +341,15 @@ pub(super) struct ScreenWorkerScratch {
     pub(super) last_semantic_summary: FileSemanticSummary,
     /// Raised when at least one clause remains admitted after post-parse kind and semantic pruning.
     pub(super) has_any_active_clauses: Flag,
+}
+
+/// Step verdict while collapsing leading dead splits in a root dispatch trie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RootCollapseStep {
+    /// Current node has at least one live constrained branch or is a leaf; stop collapsing.
+    Stop,
+    /// All constrained branches of the current node are dead; advance to the given wildcard/next node.
+    Advance(TrieId),
 }
 
 /// Reusable per-worker screening scratch owned outside stateless `ScreenerServicePort`.

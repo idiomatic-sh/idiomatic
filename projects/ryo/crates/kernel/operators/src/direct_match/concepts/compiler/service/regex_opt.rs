@@ -1,10 +1,9 @@
-//! HIR-based regex lowering into fast prefix/suffix/class matchers and screen entries.
+//! HIR-based regex lowering into fast prefix/suffix/class matchers and required-needle extraction.
 
-use super::super::types::{PackRegexCache, RegexScreenCompileBuf};
-use super::{regex_opt_ci_words, regex_opt_first_bytes, regex_opt_screen};
+use super::super::types::{ActiveHirSeq, PackRegexCache};
+use super::{classify, regex_opt_first_bytes, search_build};
 use crate::direct_match::concepts::compiler_screening::types::{
-    AsciiClassMask, CiAsciiWords, ExactRegexPick, LitAltSlices, RegexScreenSpec,
-    WholeFileRegexScreen,
+    AsciiClassMask, ExactRegexPick, LitAltSlices,
 };
 use crate::direct_match::concepts::compiler_shape::constants::{
     ASCII_LIMIT, WORD_MASK, WORD_SHIFT,
@@ -13,16 +12,17 @@ use crate::direct_match::concepts::compiler_shape::types::{
     CompilerByte, CompilerBytes, CompilerStr, FirstByteMask,
 };
 use crate::direct_match::concepts::program_ir::schema::RegexPatternKey;
-use crate::direct_match::concepts::screen_ir::schema::RegexScreenEntry;
 use crate::direct_match::concepts::vm_ir::schema::{
-    AnyAsciiOrWordsData, CompiledRegex, FullRegexData, PrefixAsciiClassData, RequiredNeedle,
-    StartsWithOneOfData,
+    AnyAsciiOrWordsData, CompiledNeedle, CompiledRegex, FullRegexData, PrefixAsciiClassData,
+    RequiredNeedle, StartsWithOneOfData,
 };
-use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
+use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, SingleNeedleBytes};
 use crate::direct_match::errors::DirectCompileError;
+use regex_syntax::hir::literal::Extractor;
 use regex_syntax::hir::{Class, Hir, HirKind, Look};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::{Count, Flag};
+use std::slice;
 
 /// Creates an empty pack-local regex deduplication cache.
 pub(super) fn empty_regex_cache() -> PackRegexCache {
@@ -40,37 +40,152 @@ pub(super) fn compile_raw_regex_cached(
     cache.compile_raw(pat)
 }
 
+/// Returns the exact ASCII byte length of one case-insensitive literal/letter-pair HIR atom, or `Count(0)` if ineligible.
+fn ci_ascii_atom_len(hir: &Hir) -> Count {
+    let len = match unwrap_cap(hir).kind() {
+        HirKind::Literal(lit) if lit.0.is_ascii() => lit.0.len(),
+        HirKind::Class(Class::Bytes(cb)) => match cb.ranges() {
+            [lo, hi]
+                if lo.start() == lo.end()
+                    && hi.start() == hi.end()
+                    && lo.start().is_ascii_uppercase()
+                    && hi.start() == (lo.start() | 0x20_u8) =>
+            {
+                1
+            }
+            _ => 0,
+        },
+        HirKind::Class(Class::Unicode(cu)) => match cu.ranges() {
+            [lo, hi]
+                if lo.start() == lo.end()
+                    && hi.start() == hi.end()
+                    && lo.start().is_ascii_uppercase()
+                    && hi.start().eq_ignore_ascii_case(&lo.start()) =>
+            {
+                1
+            }
+            _ => 0,
+        },
+        _ => 0,
+    };
+    Count(len)
+}
+
+/// Returns whether a single HIR branch is a pure ASCII literal/case-fold sequence of length `>= 4`.
+fn is_ci_ascii_word_branch(hir: &Hir) -> Flag {
+    let inner = unwrap_cap(hir);
+    let total = match inner.kind() {
+        HirKind::Concat(parts) => {
+            let mut sum = 0_usize;
+            for part in parts {
+                let len = ci_ascii_atom_len(part).0;
+                if len == 0 {
+                    return Flag::Lowered;
+                }
+                sum += len;
+            }
+            sum
+        }
+        _ => ci_ascii_atom_len(inner).0,
+    };
+    if total >= 4 {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Returns whether `root` is a single word or small (`<= 16`) alternation of `>= 4`-byte case-folded ASCII words.
+pub(super) fn is_ci_ascii_word_hir(root: &Hir) -> Flag {
+    let inner = unwrap_cap(root);
+    match inner.kind() {
+        HirKind::Alternation(alts) if !alts.is_empty() && alts.len() <= 16 => {
+            for alt in alts {
+                if is_ci_ascii_word_branch(alt) == Flag::Lowered {
+                    return Flag::Lowered;
+                }
+            }
+            Flag::Raised
+        }
+        _ => is_ci_ascii_word_branch(inner),
+    }
+}
+
 /// Strips outer capturing-group wrappers from `hir`.
 #[inline]
-pub(super) fn unwrap_cap(hir: &Hir) -> &Hir {
-    regex_opt_ci_words::unwrap_cap(hir)
+pub(super) fn unwrap_cap(mut hir: &Hir) -> &Hir {
+    while let HirKind::Capture(cap) = hir.kind() {
+        hir = &cap.sub;
+    }
+    hir
 }
 
 /// Extracts required literal needles from `hir` and appends them into `out`.
-#[inline]
 pub(super) fn extract_hir_needles(hir: &Hir, out: &mut Vec<RequiredNeedle>) {
-    regex_opt_screen::extract_hir_needles(hir, out);
-}
-
-/// Extracts required case-insensitive ASCII words from `hir` for whole-file screening.
-#[inline]
-pub(super) fn extract_ci_ascii_words(hir: &Hir) -> CiAsciiWords {
-    regex_opt_ci_words::extract_ci_ascii_words(hir)
-}
-
-/// Classifies an unanchored HIR for whole-file pre-parse `RegexScreen` eligibility and literal hoisting.
-#[inline]
-pub(super) fn classify_whole_file_screen(hir: &Hir) -> WholeFileRegexScreen {
-    regex_opt_screen::classify_whole_file_screen(hir)
-}
-
-/// Compiles a `RegexScreenSpec` into a specialized whole-file `RegexScreenEntry`.
-#[inline]
-pub(super) fn compile_regex_screen_entry(
-    spec: &RegexScreenSpec,
-    buf: &mut RegexScreenCompileBuf<'_>,
-) -> Result<RegexScreenEntry, DirectCompileError> {
-    regex_opt_screen::compile_regex_screen_entry(spec, buf)
+    let parts: &[Hir] = match hir.kind() {
+        HirKind::Concat(subs) => subs,
+        HirKind::Empty
+        | HirKind::Literal(_)
+        | HirKind::Class(_)
+        | HirKind::Look(_)
+        | HirKind::Repetition(_)
+        | HirKind::Capture(_)
+        | HirKind::Alternation(_) => slice::from_ref(hir),
+    };
+    let mut scratch: Vec<CompiledNeedle> = Vec::with_capacity(6);
+    let mut part_idx = 0_usize;
+    let mut active_seq = ActiveHirSeq::Idle;
+    let mut lit_idx = 0_usize;
+    loop {
+        if let ActiveHirSeq::Active(seq) = &active_seq {
+            let Some(lits) = seq.literals() else {
+                active_seq = ActiveHirSeq::Idle;
+                continue;
+            };
+            if let Some(lit) = lits.get(lit_idx) {
+                let raw = lit.as_bytes();
+                if raw.is_empty() {
+                    active_seq = ActiveHirSeq::Idle;
+                } else {
+                    scratch.push(search_build::build_compiled_needle(SingleNeedleBytes(raw)));
+                    lit_idx += 1;
+                }
+            } else {
+                let boxed: Box<[CompiledNeedle]> = scratch.drain(..).collect();
+                classify::add_needle(out, RequiredNeedle::AnyOf(boxed));
+                active_seq = ActiveHirSeq::Idle;
+            }
+            continue;
+        }
+        let Some(sub) = parts.get(part_idx) else {
+            break;
+        };
+        part_idx += 1;
+        let seq = Extractor::new().extract(sub);
+        let Some(lits) = seq.literals() else { continue };
+        if let Some(prefix) = seq.longest_common_prefix().filter(|pref| !pref.is_empty()) {
+            classify::add_needle(
+                out,
+                RequiredNeedle::AnyOf(Box::new([search_build::build_compiled_needle(
+                    SingleNeedleBytes(prefix),
+                )])),
+            );
+        } else if let Some(suffix) = seq.longest_common_suffix().filter(|suf| !suf.is_empty()) {
+            classify::add_needle(
+                out,
+                RequiredNeedle::AnyOf(Box::new([search_build::build_compiled_needle(
+                    SingleNeedleBytes(suffix),
+                )])),
+            );
+        } else if !lits.is_empty() && lits.len() <= 6 {
+            scratch.clear();
+            scratch.shrink_to(6);
+            lit_idx = 0;
+            active_seq = ActiveHirSeq::Active(seq);
+        } else {
+            // Bounded disjunction cap exceeded or empty literal sequence.
+        }
+    }
 }
 
 /// Returns `mask` with the bit corresponding to an ASCII byte set.
@@ -84,13 +199,13 @@ fn with_ascii_bit(mut mask: FirstByteMask, byte: CompilerByte) -> FirstByteMask 
 
 /// Extracts up to `max_alts` borrowed literal alternatives from `hir`.
 fn extract_lit_alts_capped(hir: &Hir, max_alts: Count) -> LitAltSlices<'_> {
-    let inner = regex_opt_ci_words::unwrap_cap(hir);
+    let inner = unwrap_cap(hir);
     match inner.kind() {
         HirKind::Literal(lit) => LitAltSlices::Alts(vec![CompilerBytes(lit.0.as_ref())]),
         HirKind::Alternation(alts) if !alts.is_empty() && alts.len() <= max_alts.0 => {
             let mut out = Vec::with_capacity(alts.len());
             for alt in alts {
-                if let HirKind::Literal(lit) = regex_opt_ci_words::unwrap_cap(alt).kind() {
+                if let HirKind::Literal(lit) = unwrap_cap(alt).kind() {
                     out.push(CompilerBytes(lit.0.as_ref()));
                 } else {
                     return LitAltSlices::Absent;
@@ -110,7 +225,7 @@ fn extract_lit_alts_capped(hir: &Hir, max_alts: Count) -> LitAltSlices<'_> {
 
 /// Extracts a 128-bit ASCII character class mask in a single pass if `hir` is a pure-ASCII class.
 fn ascii_class_mask(hir: &Hir) -> AsciiClassMask {
-    match regex_opt_ci_words::unwrap_cap(hir).kind() {
+    match unwrap_cap(hir).kind() {
         HirKind::Class(Class::Bytes(cb)) => {
             let mut mask = [0_u64; 2];
             for range in cb.ranges() {
@@ -185,7 +300,7 @@ fn try_starts_with_one_of(rest: &[Hir]) -> ExactRegexPick {
             let LitAltSlices::Alts(found) = extract_lit_alts_capped(alt, Count(32)) else {
                 return ExactRegexPick::Absent;
             };
-            let HirKind::Literal(lit) = regex_opt_ci_words::unwrap_cap(suf).kind() else {
+            let HirKind::Literal(lit) = unwrap_cap(suf).kind() else {
                 return ExactRegexPick::Absent;
             };
             alts = found;
@@ -253,7 +368,7 @@ fn try_prefix_ascii_class(parts: &[Hir]) -> ExactRegexPick {
             rep_hir = rep;
         }
         [lit, rep] => {
-            let HirKind::Literal(lit_bytes) = regex_opt_ci_words::unwrap_cap(lit).kind() else {
+            let HirKind::Literal(lit_bytes) = unwrap_cap(lit).kind() else {
                 return ExactRegexPick::Absent;
             };
             prefix = lit_bytes.0.clone();
@@ -261,7 +376,7 @@ fn try_prefix_ascii_class(parts: &[Hir]) -> ExactRegexPick {
         }
         _ => return ExactRegexPick::Absent,
     }
-    let HirKind::Repetition(rep) = regex_opt_ci_words::unwrap_cap(rep_hir).kind() else {
+    let HirKind::Repetition(rep) = unwrap_cap(rep_hir).kind() else {
         return ExactRegexPick::Absent;
     };
     if rep.max.is_some() {
@@ -284,7 +399,7 @@ fn try_prefix_ascii_class(parts: &[Hir]) -> ExactRegexPick {
 
 /// Attempts to lower an unanchored ASCII class or small literal alternation into `AnyAsciiOrWords`.
 fn try_any_ascii_or_words(hir: &Hir) -> ExactRegexPick {
-    let inner = regex_opt_ci_words::unwrap_cap(hir);
+    let inner = unwrap_cap(hir);
     if let AsciiClassMask::Mask(mask) = ascii_class_mask(inner) {
         return ExactRegexPick::Fast(CompiledRegex::AnyAsciiOrWords(Box::new(
             AnyAsciiOrWordsData {
@@ -302,7 +417,7 @@ fn try_any_ascii_or_words(hir: &Hir) -> ExactRegexPick {
     let mut mask = FirstByteMask([0_u64; 2]);
     let mut words: Vec<CompilerBytes<'_>> = Vec::with_capacity(alts.len());
     for alt in alts {
-        let sub = regex_opt_ci_words::unwrap_cap(alt);
+        let sub = unwrap_cap(alt);
         if let AsciiClassMask::Mask(sub_mask) = ascii_class_mask(sub) {
             mask.0[0] |= sub_mask.0[0];
             mask.0[1] |= sub_mask.0[1];
@@ -351,14 +466,14 @@ pub(super) fn compile_compiled_regex(
         } else if let HirKind::Concat(parts) = hir.kind() {
             match parts.as_slice() {
                 [lead, tail] if matches!(lead.kind(), HirKind::Look(Look::Start)) => {
-                    if let HirKind::Literal(lit) = regex_opt_ci_words::unwrap_cap(tail).kind() {
+                    if let HirKind::Literal(lit) = unwrap_cap(tail).kind() {
                         ExactRegexPick::Fast(CompiledRegex::StartsWith(lit.0.clone()))
                     } else {
                         ExactRegexPick::Absent
                     }
                 }
                 [lead, tail] if matches!(tail.kind(), HirKind::Look(Look::End)) => {
-                    if let HirKind::Literal(lit) = regex_opt_ci_words::unwrap_cap(lead).kind() {
+                    if let HirKind::Literal(lit) = unwrap_cap(lead).kind() {
                         ExactRegexPick::Fast(CompiledRegex::EndsWith(lit.0.clone()))
                     } else {
                         ExactRegexPick::Absent
@@ -370,8 +485,7 @@ pub(super) fn compile_compiled_regex(
                         && matches!(tail.kind(), HirKind::Look(Look::End)) =>
                 {
                     if let [only] = mid
-                        && let ExactRegexPick::Fast(fast) =
-                            compile_exact_anchored(regex_opt_ci_words::unwrap_cap(only))
+                        && let ExactRegexPick::Fast(fast) = compile_exact_anchored(unwrap_cap(only))
                     {
                         ExactRegexPick::Fast(fast)
                     } else {

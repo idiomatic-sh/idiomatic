@@ -663,9 +663,9 @@ fn stage0_screening_matches_unscreened_oracle_on_mixed_pack() -> Result<(), Dire
             && unscreened_prog
                 .body
                 .base_admit
-                .emit_screened_meta
+                .flat_regex_clauses
                 .is_empty(),
-        "unscreened oracle must have zero Stage-0 screened emit or literal clauses"
+        "unscreened oracle must have zero Stage-0 screened literal or regex clauses"
     );
 
     // Case 1: All 5 rules match (boom, warn, dup_item pair, tok_hit token, cfg_fn void flow).

@@ -437,6 +437,47 @@ fn single_kind_parent_probe_memoizes_and_retains_static_name_screen_in_unscreene
 }
 
 #[test]
+fn dag_routed_descendant_edge_retains_regex_screen_in_unscreened_pack()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let desc_target = node_shape(3, Vec::new(), Vec::new(), CaptureMode::Operand(Count(1)));
+    let desc_root = node_shape(
+        1,
+        Vec::new(),
+        vec![direct_edge(
+            Navigation::Descendant,
+            Seal::Exists,
+            desc_target,
+        )],
+        CaptureMode::Project,
+    );
+    let screened_desc_plan = single_clause_plan(
+        desc_root,
+        vec![MatchCondition {
+            left: MatchValue::Read(Count(1), MatchProperty::Fact(SyntaxProperty::StaticName)),
+            comparison: Comparison::Equal,
+            right: MatchValue::Bytes(WordText::from("rare_descendant_key".to_owned())),
+        }],
+    );
+    let unscreened_plan = single_clause_plan(
+        node_shape(1, Vec::new(), Vec::new(), CaptureMode::Project),
+        Vec::new(),
+    );
+
+    let prog = compiler.compile_with_capabilities(
+        &[],
+        verbatim_caps(),
+        &[screened_desc_plan, unscreened_plan],
+    )?;
+    assert_eq!(prog.body.clauses.len(), 2);
+    assert!(
+        !prog.body.clauses[0].regex_ids.is_empty(),
+        "DAG-routed clause with Descendant edge must retain its regex screen in an unscreened pack"
+    );
+    Ok(())
+}
+
+#[test]
 fn r2_23_compiled_multi_needle_requires_teddy_and_refuses_without_fallback() {
     // Valid 1-pattern and multi-pattern case-sensitive sets succeed with mandatory Teddy.
     let one = super::service::build_multi_needle_for_test(ByteNeedles(&[b"needle_one"]))
@@ -456,21 +497,20 @@ fn r2_23_compiled_multi_needle_requires_teddy_and_refuses_without_fallback() {
     assert_eq!((pattern, resume_at), (0, 3));
     assert!(multi.finders[1].0.find(&hay[resume_at..]).is_some());
 
-    // 10-pattern chunk builds 2-level 8-needle sub-chunk Teddies and finds patterns across sub-chunks.
+    // 10-pattern chunk builds a single-level Teddy searcher and per-needle finders across all 10 patterns.
     let ten_owned: Vec<String> = (0_usize..10_usize)
         .map(|idx| format!("needle_item_{idx:02}"))
         .collect();
     let ten_refs: Vec<&[u8]> = ten_owned.iter().map(String::as_bytes).collect();
     let ten = super::service::build_multi_needle_for_test(ByteNeedles(&ten_refs))
-        .expect("10-pattern chunk builds 2-level Teddy searcher");
-    assert_eq!(ten.sub_teddies.len(), 2);
-    let found_sub = ten.sub_teddies[1]
+        .expect("10-pattern chunk builds single-level Teddy searcher");
+    assert_eq!(ten.finders.len(), 10);
+    let found_ten = ten
+        .teddy
         .find(b"zz needle_item_09 zz")
-        .expect("sub matches");
-    assert_eq!(
-        (8 + found_sub.pattern().as_usize(), found_sub.start()),
-        (9, 3)
-    );
+        .expect("teddy matches");
+    assert_eq!((found_ten.pattern().as_usize(), found_ten.start()), (9, 3));
+    assert!(ten.finders[9].0.find(b"zz needle_item_09 zz").is_some());
 
     // Invalid empty or >64 pattern sets fail loudly (zero fallback to automaton).
     assert_eq!(

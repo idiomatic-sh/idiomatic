@@ -440,13 +440,10 @@ fn check_mode_transitions<S: TokenRootsServicePort>(svc: &S) {
         has_flat_tokens: Flag::Raised,
         flat_selection: TokenSelection::All,
     };
-    let node_only_admitted = [Flag::Lowered, Flag::Raised];
     let node_only_bits = [BitWord(0b10_u64)];
     let active_node_only = ActiveScreenView {
-        admitted: &node_only_admitted,
         admitted_bits: &node_only_bits,
         active_token_roots: &[ClauseId(1)],
-        active_flat_token_roots: &[],
         exclude_hit_spans: &[],
         has_exclude_hit_spans: Flag::Lowered,
         exclude_rule_hits: &[],
@@ -458,13 +455,10 @@ fn check_mode_transitions<S: TokenRootsServicePort>(svc: &S) {
         has_any_active_clauses: Flag::Raised,
     };
 
-    let flat_only_admitted = [Flag::Raised, Flag::Lowered];
     let flat_only_bits = [BitWord(0b01_u64)];
     let active_flat_only = ActiveScreenView {
-        admitted: &flat_only_admitted,
         admitted_bits: &flat_only_bits,
         active_token_roots: &[],
-        active_flat_token_roots: &[ClauseId(0)],
         exclude_hit_spans: &[],
         has_exclude_hit_spans: Flag::Lowered,
         exclude_rule_hits: &[],

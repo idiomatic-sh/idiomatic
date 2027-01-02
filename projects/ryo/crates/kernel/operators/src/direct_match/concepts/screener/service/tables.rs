@@ -1,9 +1,9 @@
-//! Per-file trie-liveness and kind-flag table preparation for `ScreenerService`.
+//! Unified per-file trie-liveness, kind-flag, and token-plan preparation for `ScreenerService`.
 
 use super::super::constants::{KF_ACTIVE, KF_CACHE_TOKS, KF_DESCEND};
 use super::super::types::{
     DescendWordCount, ExcludeActivation, ExcludePlan, LexicalRootPlan, ProgramCacheId, RawBitMask,
-    ScreenWorkerScratch, TableMerger, TablePrepareCtx, TokenRootKindMatch, TokenRootPlan,
+    ScreenWorkerScratch, TablePhase, TablePrepareCtx, TokenRootKindMatch, TokenRootPlan,
     TokenScopeMode, TreeKindMasks, WordIndex,
 };
 use super::tables_screens;
@@ -11,19 +11,20 @@ use crate::direct_match::concepts::program_ir::constants::{
     SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_NEEDS_ANCESTORS,
 };
 use crate::direct_match::concepts::program_ir::schema::{
-    AdjacentSameKind, BaseAdmitState, ScreenedClauseDelta, TokenRootMeta, TokenRootPresence,
+    AdjacentSameKind, BaseAdmitState, ClauseActivation, TokenRootMeta, TokenRootPresence,
 };
 use crate::direct_match::concepts::vm_ir::schema::{
-    BitWord, ClauseId, DESCEND_BITS_EMPTY, DescendBits, KindFlagBits, KindTokCount, SourceBytes,
-    TRIE_EMPTY,
+    BitWord, ClauseId, DESCEND_BITS_EMPTY, KindFlagBits, KindTokCount, SourceBytes, TRIE_EMPTY,
+    TrieId,
 };
+use crate::direct_match::concepts::vm_trie::schema::{ClauseSet, KindLut, TextTrie};
 use crate::direct_match::schema::DirectProgram;
+use ryo_language::Flag;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, FileSemanticSummary, KindMask, MaskAvailability, SEMANTIC_SUMMARY_EMPTY,
     TokenKindMasks, TokenSelection,
 };
-use ryo_language::{Flag, KindBits};
 
 /// Minimum retained capacity floor for per-program scratch tables on a worker.
 const TABLE_RETAIN_FLOOR: usize = 512;
@@ -36,31 +37,123 @@ const KNOWN_KIND_LIMIT: usize = 1024;
 /// Minimum root-token clause count that triggers `KF_CACHE_TOKS`.
 const CACHE_TOKS_THRESHOLD: u8 = 2;
 
-/// Compute descend bits raised in `file_descend` that are not already pre-merged in `base_descend`.
-#[inline]
-fn compute_extra_descend(file_descend: &DescendBits, base_descend: &DescendBits) -> DescendBits {
-    let mut extra = DESCEND_BITS_EMPTY;
-    for ((dst, &file_word), &base_word) in
-        extra.0.iter_mut().zip(&file_descend.0).zip(&base_descend.0)
-    {
-        *dst = file_word & !base_word;
-    }
-    extra
-}
-
-/// Test whether any kind in `kinds` is raised in `present`.
-#[inline]
-fn any_kind_in_mask(kinds: &[KindBits], present: KindMask) -> Flag {
-    for &kind in kinds {
-        if present[kind] == Flag::Raised {
-            return Flag::Raised;
+impl ScreenWorkerScratch {
+    /// Test whether a trie node has any admitted clause reachable in `trie_live`.
+    #[inline]
+    pub(super) fn trie_is_live(&self, id: TrieId) -> Flag {
+        if id.0 == TRIE_EMPTY.0 {
+            return Flag::Lowered;
+        }
+        let Ok(idx) = usize::try_from(id.0) else {
+            return Flag::Lowered;
+        };
+        let Some(word) = self.trie_live.get(idx >> WORD_SHIFT) else {
+            return Flag::Lowered;
+        };
+        if (word.0 & (1_u64 << (idx & WORD_MASK))) != 0 {
+            Flag::Raised
+        } else {
+            Flag::Lowered
         }
     }
-    Flag::Lowered
-}
 
-impl TableMerger<'_> {
-    /// Set `KF_DESCEND` on `self.scratch.kind_flags` for every set bit in one 64-bit word.
+    /// Test whether at least one clause in `set` is set in `admitted_bits`.
+    #[inline]
+    pub(super) fn clause_set_is_live(&self, set: &ClauseSet) -> Flag {
+        if set.mask0 == 0 {
+            return Flag::Lowered;
+        }
+        if self
+            .admitted_bits
+            .get(usize::from(set.word0))
+            .is_some_and(|word| (word.0 & set.mask0) != 0)
+        {
+            return Flag::Raised;
+        }
+        for &(word_idx, mask) in &set.extra {
+            if self
+                .admitted_bits
+                .get(usize::from(word_idx))
+                .is_some_and(|word| (word.0 & mask) != 0)
+            {
+                return Flag::Raised;
+            }
+        }
+        Flag::Lowered
+    }
+
+    /// Return `Flag::Raised` iff every non-wildcard branch of `lut` is dead for this file.
+    #[inline]
+    pub(super) fn kind_lut_all_dead(&self, lut: &KindLut) -> Flag {
+        let dead = match lut {
+            KindLut::Empty => true,
+            KindLut::One(_, id0) => self.trie_is_live(*id0) == Flag::Lowered,
+            KindLut::Two(_, id0, _, id1) => {
+                self.trie_is_live(*id0) == Flag::Lowered && self.trie_is_live(*id1) == Flag::Lowered
+            }
+            KindLut::Table(table) => {
+                self.clause_set_is_live(&table.branch_clauses) == Flag::Lowered
+            }
+        };
+        if dead { Flag::Raised } else { Flag::Lowered }
+    }
+
+    /// Return `Flag::Raised` iff every constrained branch of `trie` is dead for this file.
+    #[inline]
+    pub(super) fn text_trie_all_dead(&self, trie: &TextTrie) -> Flag {
+        match trie {
+            TextTrie::Empty => Flag::Raised,
+            TextTrie::One { id, .. } => {
+                if self.trie_is_live(*id) == Flag::Lowered {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
+            }
+            TextTrie::Small(detail) => {
+                for entry in &detail.entries {
+                    if self.trie_is_live(entry.id) == Flag::Raised {
+                        return Flag::Lowered;
+                    }
+                }
+                Flag::Raised
+            }
+            TextTrie::Hash(detail) => {
+                if self.clause_set_is_live(&detail.branch_clauses) == Flag::Lowered {
+                    Flag::Raised
+                } else {
+                    Flag::Lowered
+                }
+            }
+        }
+    }
+
+    /// Return `Flag::Raised` iff every `TrieId` in `table` is dead for this file.
+    #[inline]
+    pub(super) fn trie_slice_all_dead(&self, table: &[TrieId]) -> Flag {
+        for &id in table {
+            if self.trie_is_live(id) == Flag::Raised {
+                return Flag::Lowered;
+            }
+        }
+        Flag::Raised
+    }
+
+    /// Test whether clause `cid` is set in `admitted_bits`.
+    #[inline]
+    pub(super) fn bit_is_set(&self, cid: ClauseId) -> Flag {
+        if self
+            .admitted_bits
+            .get(cid.0 >> WORD_SHIFT)
+            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & WORD_MASK))) != 0)
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+
+    /// Set `KF_DESCEND` on `self.kind_flags` for every set bit in one 64-bit word.
     #[inline]
     fn mark_descend_word(&mut self, word_idx: WordIndex, bits: RawBitMask) {
         let base_kind = word_idx.0 << WORD_SHIFT;
@@ -70,50 +163,61 @@ impl TableMerger<'_> {
                 break;
             };
             rem &= rem - 1;
-            if let Some(kf) = self.scratch.kind_flags.get_mut(base_kind | bit) {
+            if let Some(kf) = self.kind_flags.get_mut(base_kind | bit) {
                 kf.0 |= KF_DESCEND;
             }
         }
     }
 
-    /// Apply one admitted `ScreenedClauseDelta` into `self.scratch.trie_live` and `self.scratch.kind_flags`.
+    /// Apply one admitted `ClauseActivation` into `trie_live`, `kind_flags`, and `file_descend`.
     #[inline]
-    fn apply_one_delta(&mut self, delta: &ScreenedClauseDelta) {
-        if let Ok(tstart) = usize::try_from(delta.trie_start)
-            && let Ok(tlen) = usize::try_from(delta.trie_len)
-            && let Some(words) = self.base.delta_trie_words.get(tstart..tstart + tlen)
+    fn apply_activation(&mut self, base: &BaseAdmitState, act: &ClauseActivation) {
+        let descend_words = DescendWordCount(base.descend_words);
+        if let Some(pool_bits) = base.descend_pool.get(usize::from(act.descend_idx)) {
+            self.or_file_descend(pool_bits, descend_words);
+        }
+        if (act.flags & SC_DESCEND_UNKNOWN) != 0 {
+            self.descend_unknown = Flag::Raised;
+        }
+        if (act.flags & SC_HAS_TOKEN_ROOT) != 0 {
+            self.has_token_roots = Flag::Raised;
+        }
+        if (act.flags & SC_NEEDS_ANCESTORS) != 0 {
+            self.file_needs_ancestors = Flag::Raised;
+        }
+        if let Ok(tstart) = usize::try_from(act.trie_start)
+            && let Ok(tlen) = usize::try_from(act.trie_len)
+            && let Some(words) = base.delta_trie_words.get(tstart..tstart + tlen)
         {
             for &entry in words {
                 if let Ok(word_idx) = usize::try_from(entry.word)
-                    && let Some(word) = self.scratch.trie_live.get_mut(word_idx)
+                    && let Some(word) = self.trie_live.get_mut(word_idx)
                 {
                     word.0 |= entry.mask;
                 }
             }
         }
-        if let Ok(kstart) = usize::try_from(delta.kind_start)
-            && let Some(kinds) = self
-                .base
+        if let Ok(kstart) = usize::try_from(act.kind_start)
+            && let Some(kinds) = base
                 .delta_kinds
-                .get(kstart..kstart + usize::from(delta.kind_len))
+                .get(kstart..kstart + usize::from(act.kind_len))
         {
             for &k16 in kinds {
                 let kidx = usize::from(k16);
-                if let Some(flag) = self.scratch.kind_flags.get_mut(kidx) {
+                if let Some(flag) = self.kind_flags.get_mut(kidx) {
                     flag.0 |= KF_ACTIVE;
                 }
-                if delta.root_needs_tokens == Flag::Raised
-                    && let Some(count) = self.scratch.kind_tok_scratch.get_mut(kidx)
+                if act.root_needs_tokens == Flag::Raised
+                    && let Some(count) = self.kind_tok_scratch.get_mut(kidx)
                 {
                     count.0 = count.0.saturating_add(1);
                 }
                 let count_ge_two = self
-                    .scratch
                     .kind_tok_scratch
                     .get(kidx)
                     .is_some_and(|count| count.0 >= u16::from(CACHE_TOKS_THRESHOLD));
-                if (delta.reuses_root_tokens == Flag::Raised || count_ge_two)
-                    && let Some(flag) = self.scratch.kind_flags.get_mut(kidx)
+                if (act.reuses_root_tokens == Flag::Raised || count_ge_two)
+                    && let Some(flag) = self.kind_flags.get_mut(kidx)
                 {
                     flag.0 |= KF_CACHE_TOKS;
                 }
@@ -121,45 +225,14 @@ impl TableMerger<'_> {
         }
     }
 
-    /// Merge all `self.scratch.file_descend` bits into `self.scratch.kind_flags` (used by Phase-2 exclude).
+    /// Apply all live clause activations set in one 64-bit word.
     #[inline]
-    fn merge_all_descend_flags(&mut self) {
-        let words = self.scratch.file_descend.0;
-        for (word_idx, word) in words.into_iter().enumerate() {
-            if word != 0 {
-                self.mark_descend_word(WordIndex(word_idx), RawBitMask(word));
-            }
-        }
-        if self.scratch.descend_unknown == Flag::Raised
-            && let Some(tail) = self.scratch.kind_flags.get_mut(KNOWN_KIND_LIMIT..)
-        {
-            for kf in tail {
-                kf.0 |= KF_DESCEND;
-            }
-        }
-    }
-
-    /// Merge only extra descend bits beyond `self.base.descend_bits` into `self.scratch.kind_flags`.
-    #[inline]
-    fn merge_extra_descend_flags(&mut self, extra_descend: &DescendBits) {
-        for (word_idx, &word) in extra_descend.0.iter().enumerate() {
-            if word != 0 {
-                self.mark_descend_word(WordIndex(word_idx), RawBitMask(word));
-            }
-        }
-        if self.scratch.descend_unknown == Flag::Raised
-            && self.base.descend_unknown == Flag::Lowered
-            && let Some(tail) = self.scratch.kind_flags.get_mut(KNOWN_KIND_LIMIT..)
-        {
-            for kf in tail {
-                kf.0 |= KF_DESCEND;
-            }
-        }
-    }
-
-    /// Apply all live screened emit deltas set in one 64-bit word.
-    #[inline]
-    fn apply_screened_delta_word(&mut self, word_idx: WordIndex, live: RawBitMask) {
+    fn apply_activation_word(
+        &mut self,
+        base: &BaseAdmitState,
+        word_idx: WordIndex,
+        live: RawBitMask,
+    ) {
         let base_cid = word_idx.0 << WORD_SHIFT;
         let mut rem = live.0;
         while rem != 0 {
@@ -167,139 +240,134 @@ impl TableMerger<'_> {
                 break;
             };
             rem &= rem - 1;
-            let cid_idx = base_cid | bit;
-            if let Some(&slot) = self.base.screened_delta_slot.get(cid_idx)
-                && let Some(delta) = self.base.screened_deltas.get(usize::from(slot))
-            {
-                self.apply_one_delta(delta);
+            if let Some(act) = base.activations.get(base_cid | bit) {
+                self.apply_activation(base, act);
             }
         }
     }
 
-    /// Check whether `trie_live`, `kind_flags`, and `effective_kind_trie` from the previous file are an exact cache hit.
-    #[inline]
-    fn emit_tables_cache_hit(&self, extra_descend: &DescendBits) -> Flag {
-        if self.scratch.cached_tables_program.0 != self.base.program_id
-            || self.scratch.cached_descend_unknown != self.scratch.descend_unknown
-            || self.scratch.cached_extra_descend.0 != extra_descend.0
-            || self.scratch.cached_delta_words.len() != self.base.screened_delta_bits.len()
+    /// Ensure `trie_live`, `kind_flags`, `effective_kind_trie`, and post-parse flags match `(program_id, phase, admitted_bits)`.
+    fn ensure_tables_built(&mut self, program: &DirectProgram, phase: TablePhase) {
+        let base = &program.body.base_admit;
+        if self.cached_program_id.0 == base.program_id
+            && self.cached_phase == phase
+            && self.cached_admitted_bits == self.admitted_bits
         {
-            return Flag::Lowered;
+            self.file_descend = self.cached_file_descend;
+            self.descend_unknown = self.cached_descend_unknown;
+            self.has_token_roots = self.cached_has_token_roots;
+            self.file_needs_ancestors = self.cached_needs_ancestors;
+            return;
         }
-        for (word_idx, (&delta_mask, &cached_word)) in self
-            .base
-            .screened_delta_bits
-            .iter()
-            .zip(&self.scratch.cached_delta_words)
-            .enumerate()
-        {
-            let cur_live = match self.scratch.admitted_bits.get(word_idx) {
-                Some(word) => word.0 & delta_mask,
-                None => 0_u64,
+        let trie_words = base.trie_word_count.0;
+        let trie_cap = TABLE_RETAIN_FLOOR.max(trie_words);
+        self.trie_live.clear();
+        if self.trie_live.capacity() > trie_cap.saturating_mul(2) {
+            self.trie_live.shrink_to(trie_cap);
+        }
+        let kind_count = base.kind_count.0;
+        let kind_cap = TABLE_RETAIN_FLOOR.max(kind_count);
+        self.kind_flags.clear();
+        if self.kind_flags.capacity() > kind_cap.saturating_mul(2) {
+            self.kind_flags.shrink_to(kind_cap);
+        }
+        self.kind_tok_scratch.clear();
+        if self.kind_tok_scratch.capacity() > kind_cap.saturating_mul(2) {
+            self.kind_tok_scratch.shrink_to(kind_cap);
+        }
+        let use_always_base = phase == TablePhase::Emit;
+        if use_always_base {
+            self.trie_live.extend_from_slice(&base.always_trie_live);
+            self.kind_flags.extend_from_slice(&base.always_kind_flags);
+            self.kind_tok_scratch
+                .extend_from_slice(&base.always_kind_tok_counts);
+            self.file_descend = base.always_file_descend;
+            let af = base.always_flags;
+            self.descend_unknown = if (af & SC_DESCEND_UNKNOWN) != 0 {
+                Flag::Raised
+            } else {
+                Flag::Lowered
             };
-            if cur_live != cached_word.0 {
-                return Flag::Lowered;
-            }
-        }
-        Flag::Raised
-    }
-
-    /// Rebuild `trie_live`, `kind_flags`, and `effective_kind_trie` from `self.base` + active deltas and update cache key.
-    fn rebuild_emit_tables(&mut self, extra_descend: &DescendBits, program: &DirectProgram) {
-        let trie_cap = TABLE_RETAIN_FLOOR.max(self.base.trie_live.len());
-        self.scratch.trie_live.clear();
-        if self.scratch.trie_live.capacity() > trie_cap.saturating_mul(2) {
-            self.scratch.trie_live.shrink_to(trie_cap);
-        }
-        self.scratch
-            .trie_live
-            .extend_from_slice(&self.base.trie_live);
-        let kind_cap = TABLE_RETAIN_FLOOR.max(self.base.kind_flags.len());
-        self.scratch.kind_flags.clear();
-        if self.scratch.kind_flags.capacity() > kind_cap.saturating_mul(2) {
-            self.scratch.kind_flags.shrink_to(kind_cap);
-        }
-        self.scratch
-            .kind_flags
-            .extend_from_slice(&self.base.kind_flags);
-        let tok_cap = TABLE_RETAIN_FLOOR.max(self.base.kind_tok_counts.len());
-        self.scratch.kind_tok_scratch.clear();
-        if self.scratch.kind_tok_scratch.capacity() > tok_cap.saturating_mul(2) {
-            self.scratch.kind_tok_scratch.shrink_to(tok_cap);
-        }
-        self.scratch
-            .kind_tok_scratch
-            .extend_from_slice(&self.base.kind_tok_counts);
-        let delta_words_len = self.base.screened_delta_bits.len();
-        let delta_cap = TABLE_RETAIN_FLOOR.max(delta_words_len);
-        self.scratch.cached_delta_words.clear();
-        if self.scratch.cached_delta_words.capacity() > delta_cap.saturating_mul(2) {
-            self.scratch.cached_delta_words.shrink_to(delta_cap);
-        }
-        self.scratch.cached_delta_words.reserve(delta_words_len);
-        for (word_idx, &delta_mask) in self.base.screened_delta_bits.iter().enumerate() {
-            let live = match self.scratch.admitted_bits.get(word_idx) {
-                Some(word) => word.0 & delta_mask,
-                None => 0_u64,
+            self.has_token_roots = if (af & SC_HAS_TOKEN_ROOT) != 0 {
+                Flag::Raised
+            } else {
+                Flag::Lowered
             };
-            self.scratch.cached_delta_words.push(BitWord(live));
-            if live != 0 {
-                self.apply_screened_delta_word(WordIndex(word_idx), RawBitMask(live));
-            }
-        }
-        self.merge_extra_descend_flags(extra_descend);
-        self.scratch
-            .rebuild_effective_kind_trie(&program.body.trie_arena, &program.body.kind_tries);
-        self.scratch.cached_extra_descend = *extra_descend;
-        self.scratch.cached_descend_unknown = self.scratch.descend_unknown;
-        self.scratch.cached_tables_program = ProgramCacheId(self.base.program_id);
-    }
-}
-
-impl ScreenWorkerScratch {
-    /// Recompute `file_descend`, `descend_unknown`, `has_token_roots`, and `file_needs_ancestors`
-    /// strictly from surviving admitted clauses after `semantic_summary()` deactivates one or more clauses.
-    fn recompute_surviving_file_flags(&mut self, base: &BaseAdmitState) {
-        self.file_descend = base.descend_bits;
-        self.descend_unknown = base.descend_unknown;
-        self.has_token_roots = base.has_token_roots;
-        self.file_needs_ancestors = base.needs_ancestors;
-        let descend_words = DescendWordCount(base.descend_words);
-        for meta in &base.emit_screened_meta {
-            let cidx = usize::from(meta.cid);
-            if self.admitted.get(cidx) != Some(&Flag::Raised) {
-                continue;
-            }
-            if let Some(pool_bits) = base.descend_pool.get(usize::from(meta.descend_idx)) {
-                self.or_file_descend(pool_bits, descend_words);
-            }
-            if (meta.flags & SC_DESCEND_UNKNOWN) != 0 {
-                self.descend_unknown = Flag::Raised;
-            }
-            if (meta.flags & SC_HAS_TOKEN_ROOT) != 0 {
-                self.has_token_roots = Flag::Raised;
-            }
-            if (meta.flags & SC_NEEDS_ANCESTORS) != 0 {
-                self.file_needs_ancestors = Flag::Raised;
-            }
-        }
-    }
-
-    /// Test whether clause `cid` is set in `admitted_bits`.
-    #[inline]
-    pub(super) fn bit_is_set(&self, cid: ClauseId) -> Flag {
-        if self
-            .admitted_bits
-            .get(cid.0 >> 6_u32)
-            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63_usize))) != 0)
-        {
-            Flag::Raised
+            self.file_needs_ancestors = if (af & SC_NEEDS_ANCESTORS) != 0 {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
         } else {
-            Flag::Lowered
+            self.trie_live.resize(trie_words, BitWord(0));
+            self.kind_flags.resize(kind_count, KindFlagBits(0));
+            self.kind_tok_scratch.resize(kind_count, KindTokCount(0));
+            self.file_descend = DESCEND_BITS_EMPTY;
+            self.descend_unknown = Flag::Lowered;
+            self.has_token_roots = Flag::Lowered;
+            self.file_needs_ancestors = Flag::Lowered;
         }
+
+        let word_len = self.admitted_bits.len();
+        for word_idx in 0..word_len {
+            let Some(&admit_word) = self.admitted_bits.get(word_idx) else {
+                break;
+            };
+            let delta = if use_always_base {
+                let always_mask = match base.always_emit_bits.get(word_idx) {
+                    Some(&word) => word,
+                    None => 0_u64,
+                };
+                admit_word.0 & !always_mask
+            } else {
+                admit_word.0
+            };
+            if delta != 0 {
+                self.apply_activation_word(base, WordIndex(word_idx), RawBitMask(delta));
+            }
+        }
+        let words = self.file_descend.0;
+        let base_words = if use_always_base {
+            base.always_file_descend.0
+        } else {
+            DESCEND_BITS_EMPTY.0
+        };
+        for (word_idx, (word, base_word)) in words.into_iter().zip(base_words).enumerate() {
+            let added = word & !base_word;
+            if added != 0 {
+                self.mark_descend_word(WordIndex(word_idx), RawBitMask(added));
+            }
+        }
+        if self.descend_unknown == Flag::Raised
+            && (!use_always_base || (base.always_flags & SC_DESCEND_UNKNOWN) == 0)
+            && let Some(tail) = self.kind_flags.get_mut(KNOWN_KIND_LIMIT..)
+        {
+            for kf in tail {
+                kf.0 |= KF_DESCEND;
+            }
+        }
+        let kind_tries = match phase {
+            TablePhase::Emit | TablePhase::Invalid => &program.body.kind_tries,
+            TablePhase::Exclude => &program.body.exclude_kind_tries,
+        };
+        self.rebuild_effective_kind_trie(&program.body.trie_arena, kind_tries);
+
+        let admit_cap = TABLE_RETAIN_FLOOR.max(self.admitted_bits.len());
+        self.cached_admitted_bits.clear();
+        if self.cached_admitted_bits.capacity() > admit_cap.saturating_mul(2) {
+            self.cached_admitted_bits.shrink_to(admit_cap);
+        }
+        self.cached_admitted_bits
+            .extend_from_slice(&self.admitted_bits);
+        self.cached_file_descend = self.file_descend;
+        self.cached_descend_unknown = self.descend_unknown;
+        self.cached_has_token_roots = self.has_token_roots;
+        self.cached_needs_ancestors = self.file_needs_ancestors;
+        self.cached_phase = phase;
+        self.cached_program_id = ProgramCacheId(base.program_id);
     }
 
-    /// Prepare lexical-only token screening and flat token selection from resolved `token_masks`.
+    /// Prepare lexical-only token screening and flat/direct token selection from resolved `token_masks`.
     pub(super) fn prepare_lexical_with_masks(
         &mut self,
         program: &DirectProgram,
@@ -309,17 +377,16 @@ impl ScreenWorkerScratch {
         self.apply_lexical_token_screens_with_masks(program, token_masks);
         self.active_token_roots.clear();
         self.active_token_roots.shrink_to(TABLE_RETAIN_FLOOR);
-        self.active_flat_token_roots.clear();
-        self.active_flat_token_roots.shrink_to(TABLE_RETAIN_FLOOR);
         self.last_semantic_summary = FileSemanticSummary::Unsupported;
         let empty_source_no_tokens = source.0.is_empty() && token_masks.present == KindMask::EMPTY;
         let mut flat_scope = TokenScopeMode::OnlyMasked;
         let mut flat_mask = KindMask::EMPTY;
+        let mut has_flat_tokens = Flag::Lowered;
         let mut direct_scope = TokenScopeMode::OnlyMasked;
         let mut direct_mask = KindMask::EMPTY;
         if !empty_source_no_tokens {
             for &cid in &program.body.token_root_clauses {
-                if self.admitted.get(cid.0) != Some(&Flag::Raised) {
+                if self.bit_is_set(cid) == Flag::Lowered {
                     continue;
                 }
                 let Some(clause) = program.body.clauses.get(cid.0) else {
@@ -337,25 +404,26 @@ impl ScreenWorkerScratch {
                 let TokenRootPresence::Token(tr) = &clause.token_root else {
                     continue;
                 };
-                let (target_scope, target_mask, target_list) = if tr.flat_scope == Flag::Raised {
-                    (
-                        &mut flat_scope,
-                        &mut flat_mask,
-                        &mut self.active_flat_token_roots,
-                    )
+                if tr.flat_scope == Flag::Raised {
+                    if tr.kinds.is_empty() {
+                        flat_scope = TokenScopeMode::AllTokens;
+                        has_flat_tokens = Flag::Raised;
+                    } else if tables_screens::any_kind_in_mask(&tr.kinds, token_masks.present)
+                        == Flag::Raised
+                    {
+                        flat_mask.extend(tr.kinds.iter().copied());
+                        has_flat_tokens = Flag::Raised;
+                    }
+                } else if tr.kinds.is_empty() {
+                    direct_scope = TokenScopeMode::AllTokens;
+                    self.active_token_roots.push(cid);
+                } else if tables_screens::any_kind_in_mask(&tr.kinds, token_masks.present)
+                    == Flag::Raised
+                {
+                    direct_mask.extend(tr.kinds.iter().copied());
+                    self.active_token_roots.push(cid);
                 } else {
-                    (
-                        &mut direct_scope,
-                        &mut direct_mask,
-                        &mut self.active_token_roots,
-                    )
-                };
-                if tr.kinds.is_empty() {
-                    *target_scope = TokenScopeMode::AllTokens;
-                    target_list.push(cid);
-                } else if any_kind_in_mask(&tr.kinds, token_masks.present) == Flag::Raised {
-                    target_mask.extend(tr.kinds.iter().copied());
-                    target_list.push(cid);
+                    // Clause requires absent token kinds.
                 }
             }
         }
@@ -366,20 +434,6 @@ impl ScreenWorkerScratch {
         let direct_selection = match direct_scope {
             TokenScopeMode::AllTokens => TokenSelection::All,
             TokenScopeMode::OnlyMasked => TokenSelection::Only(direct_mask),
-        };
-        self.finalize_lexical_plan(flat_selection, direct_selection)
-    }
-
-    /// Package accumulated lexical token-root selection masks into `LexicalRootPlan`.
-    fn finalize_lexical_plan(
-        &mut self,
-        flat_selection: TokenSelection,
-        direct_selection: TokenSelection,
-    ) -> LexicalRootPlan {
-        let has_flat_tokens = if self.active_flat_token_roots.is_empty() {
-            Flag::Lowered
-        } else {
-            Flag::Raised
         };
         let has_direct_tokens = if self.active_token_roots.is_empty() {
             Flag::Lowered
@@ -473,24 +527,12 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         }
     }
 
-    /// Build the per-file `TokenRootPlan` strictly from kind masks without scanning `file_tokens`.
+    /// Build the per-file `TokenRootPlan` strictly from kind masks without populating `active_token_roots`.
     fn build_token_root_plan(
         &mut self,
         program: &DirectProgram,
         token_masks: &TokenKindMasks,
     ) -> TokenRootPlan {
-        self.scratch.active_token_roots.clear();
-        if self.scratch.active_token_roots.capacity() > TABLE_RETAIN_FLOOR {
-            self.scratch
-                .active_token_roots
-                .shrink_to(TABLE_RETAIN_FLOOR);
-        }
-        self.scratch.active_flat_token_roots.clear();
-        if self.scratch.active_flat_token_roots.capacity() > TABLE_RETAIN_FLOOR {
-            self.scratch
-                .active_flat_token_roots
-                .shrink_to(TABLE_RETAIN_FLOOR);
-        }
         let mut check_tokens = Flag::Lowered;
         let mut tok_mask = KindMask::EMPTY;
         let mut tok_whole = Flag::Lowered;
@@ -530,7 +572,6 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
                     } else {
                         flat_mask = tables_screens::union_kind_masks(flat_mask, matched_mask);
                     }
-                    self.scratch.active_flat_token_roots.push(cid);
                 } else {
                     check_tokens = Flag::Raised;
                     if meta.has_owner_kinds == Flag::Lowered {
@@ -547,7 +588,6 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
                     } else {
                         tok_mask = tables_screens::union_kind_masks(tok_mask, matched_mask);
                     }
-                    self.scratch.active_token_roots.push(cid);
                 }
             }
         }
@@ -572,13 +612,8 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
 
     /// Populate Phase-1 active screening tables, semantic pruning, and token-root plan.
     pub(super) fn prepare_emit_tables_session(&mut self, program: &DirectProgram) -> TokenRootPlan {
-        self.apply_node_tree_screens(program);
-        let token_masks = self.apply_token_tree_screens(program);
-        let sem_pruned = self.apply_semantic_summary_screens(program);
-        if sem_pruned == Flag::Raised {
-            self.scratch
-                .recompute_surviving_file_flags(&program.body.base_admit);
-        }
+        let token_masks = self.apply_post_parse_kind_screens(program);
+        self.apply_semantic_summary_screens(program);
         let any_active = if self.scratch.admitted_bits.iter().any(|word| word.0 != 0) {
             Flag::Raised
         } else {
@@ -586,13 +621,11 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         };
         self.scratch.has_any_active_clauses = any_active;
         if any_active == Flag::Lowered {
-            let scratch = &mut *self.scratch;
-            scratch.cached_tables_program = ProgramCacheId(0);
-            scratch.trie_live.fill(BitWord(0));
-            scratch.kind_flags.fill(KindFlagBits(0));
-            scratch.effective_kind_trie.fill(TRIE_EMPTY);
-            scratch.active_token_roots.clear();
-            scratch.active_flat_token_roots.clear();
+            self.scratch.cached_program_id = ProgramCacheId([0, 0]);
+            self.scratch.cached_phase = TablePhase::Invalid;
+            self.scratch.trie_live.fill(BitWord(0));
+            self.scratch.kind_flags.fill(KindFlagBits(0));
+            self.scratch.effective_kind_trie.fill(TRIE_EMPTY);
             return TokenRootPlan {
                 check_tokens: Flag::Lowered,
                 selection: TokenSelection::Only(KindMask::EMPTY),
@@ -603,15 +636,8 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
                 flat_selection: TokenSelection::Only(KindMask::EMPTY),
             };
         }
-        let token_plan = self.build_token_root_plan(program, &token_masks);
-        let base = &program.body.base_admit;
-        let scratch = &mut *self.scratch;
-        let extra_descend = compute_extra_descend(&scratch.file_descend, &base.descend_bits);
-        let mut merger = TableMerger { scratch, base };
-        if merger.emit_tables_cache_hit(&extra_descend) == Flag::Lowered {
-            merger.rebuild_emit_tables(&extra_descend, program);
-        }
-        token_plan
+        self.scratch.ensure_tables_built(program, TablePhase::Emit);
+        self.build_token_root_plan(program, &token_masks)
     }
 
     /// Populate targeted Phase-2 tables strictly for admitted `exclude` clauses of rules that hit.
@@ -619,7 +645,6 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         &mut self,
         program: &DirectProgram,
     ) -> ExcludePlan {
-        let base = &program.body.base_admit;
         let tree_masks = if self.scratch.needs_tokens == Flag::Raised {
             self.collect_exclude_all_masks()
         } else {
@@ -627,43 +652,26 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         };
         let activation = self.mark_active_exclude_clauses(program, &tree_masks);
         if activation.any == Flag::Lowered {
-            let scratch = &mut *self.scratch;
-            scratch.has_exclude_hit_spans = Flag::Lowered;
-            scratch.has_exclude_rule_hits = Flag::Lowered;
+            self.scratch.has_exclude_hit_spans = Flag::Lowered;
+            self.scratch.has_exclude_rule_hits = Flag::Lowered;
             return ExcludePlan::Inactive;
         }
+        self.scratch.has_exclude_rule_hits = if self.scratch.exclude_spans_exact == Flag::Raised
+            && !self.scratch.exclude_rule_hits.is_empty()
         {
-            let scratch = &mut *self.scratch;
-            scratch.has_exclude_rule_hits = if scratch.exclude_spans_exact == Flag::Raised
-                && !scratch.exclude_rule_hits.is_empty()
-            {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            };
-            scratch.has_exclude_hit_spans = if activation.all_exclude_in_root == Flag::Raised
-                && scratch.has_exclude_rule_hits == Flag::Raised
-            {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            };
-            scratch.cached_tables_program = ProgramCacheId(0);
-            scratch.trie_live.fill(BitWord(0));
-            scratch.kind_flags.fill(KindFlagBits(0));
-            scratch.kind_tok_scratch.fill(KindTokCount(0));
-            let mut merger = TableMerger { scratch, base };
-            for delta in &base.exclude_deltas {
-                if merger.scratch.bit_is_set(delta.clause) == Flag::Raised {
-                    merger.apply_one_delta(delta);
-                }
-            }
-            merger.merge_all_descend_flags();
-            scratch.rebuild_effective_kind_trie(
-                &program.body.trie_arena,
-                &program.body.exclude_kind_tries,
-            );
-        }
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        self.scratch.has_exclude_hit_spans = if activation.all_exclude_in_root == Flag::Raised
+            && self.scratch.has_exclude_rule_hits == Flag::Raised
+        {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        };
+        self.scratch
+            .ensure_tables_built(program, TablePhase::Exclude);
         let exclude_token_masks = if tree_masks.has_token_mask == Flag::Raised {
             TokenKindMasks::supported(tree_masks.present_tokens, tree_masks.adjacent_tokens)
         } else {
@@ -680,26 +688,17 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
         tree_masks: &TreeKindMasks,
     ) -> ExcludeActivation {
         let base = &program.body.base_admit;
-        let descend_words = DescendWordCount(base.descend_words);
         let mut sem_summary = self.scratch.last_semantic_summary;
         let mut sem_queried = if matches!(sem_summary, FileSemanticSummary::Supported(_)) {
             Flag::Raised
         } else {
             Flag::Lowered
         };
-        {
-            let scratch = &mut *self.scratch;
-            scratch.admitted_bits.fill(BitWord(0));
-            scratch.file_descend = DESCEND_BITS_EMPTY;
-            scratch.descend_unknown = Flag::Lowered;
-            scratch.has_token_roots = Flag::Lowered;
-            scratch.file_needs_ancestors = Flag::Lowered;
-        }
+        self.scratch.admitted_bits.fill(BitWord(0));
         let mut all_exclude_in_root = Flag::Raised;
         let mut any = Flag::Lowered;
-        for delta in &base.exclude_deltas {
-            let cid = delta.clause;
-            if self.scratch.admitted.get(cid.0) != Some(&Flag::Raised) {
+        for &cid in &base.exclude_deltas {
+            if self.exclude_bit_is_set(cid) == Flag::Lowered {
                 continue;
             }
             let Some(clause) = program.body.clauses.get(cid.0) else {
@@ -728,19 +727,8 @@ impl<T: SyntaxTreeServicePort> TablePrepareCtx<'_, T> {
             if clause.exclude_in_root == Flag::Lowered {
                 all_exclude_in_root = Flag::Lowered;
             }
-            let scratch = &mut *self.scratch;
-            if let Some(word) = scratch.admitted_bits.get_mut(cid.0 >> WORD_SHIFT) {
+            if let Some(word) = self.scratch.admitted_bits.get_mut(cid.0 >> WORD_SHIFT) {
                 word.0 |= 1_u64 << (cid.0 & WORD_MASK);
-            }
-            scratch.or_file_descend(&clause.descend_bits, descend_words);
-            if clause.descend_unknown == Flag::Raised {
-                scratch.descend_unknown = Flag::Raised;
-            }
-            if matches!(clause.token_root, TokenRootPresence::Token(_)) {
-                scratch.has_token_roots = Flag::Raised;
-            }
-            if clause.needs_ancestors == Flag::Raised {
-                scratch.file_needs_ancestors = Flag::Raised;
             }
         }
         ExcludeActivation {

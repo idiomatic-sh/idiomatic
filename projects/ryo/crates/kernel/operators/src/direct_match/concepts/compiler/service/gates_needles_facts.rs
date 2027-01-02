@@ -1,6 +1,6 @@
 //! Fact-based required substring needle extraction (`StaticName` and `StringDecoded`).
 
-use super::{classify, regex_opt_screen, search_build};
+use super::{classify, regex_opt, search_build};
 use crate::direct_match::concepts::compiler_screening::constants::{
     BACKSLASH_BYTES, ESCAPE_CR, ESCAPE_LOWER_U, ESCAPE_LOWER_X, ESCAPE_NEWLINE, ESCAPE_UPPER_U,
 };
@@ -263,7 +263,7 @@ fn collect_decoded_regex_hir(mut lifter: NeedleLifter, pat_str: CompilerStr<'_>)
     };
     lifter.fact_hir_needles.clear();
     lifter.fact_hir_needles.shrink_to(MAX_FACT_SCRATCH);
-    regex_opt_screen::extract_hir_needles(&hir, &mut lifter.fact_hir_needles);
+    regex_opt::extract_hir_needles(&hir, &mut lifter.fact_hir_needles);
     let introducers = lifter.capabilities.escape_introducers;
     let hir_needles = mem::take(&mut lifter.fact_hir_needles);
     let mut group_idx = 0_usize;

@@ -172,10 +172,15 @@ fn classify_slice_bytes(src: SourceBytes<'_>) -> TokenSliceClasses {
 }
 
 impl NodeTokenEvalCtx<'_> {
-    /// Evaluate one candidate AST-owned token-root clause on `self`, returning a hit if admitted.
+    /// Test whether clause `cid` is raised in `self.active.admitted_bits`.
     #[inline]
     fn evaluate_clause(&self, cid: ClauseId) -> Result<AdmittedTokenHit, WalkError> {
-        if self.active.admitted.get(cid.0) != Some(&Flag::Raised) {
+        if !self
+            .active
+            .admitted_bits
+            .get(cid.0 >> 6_u32)
+            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63_usize))) != 0)
+        {
             return Ok(AdmittedTokenHit::Skip);
         }
         if let Some(clause) = self.program.body.clauses.get(cid.0)
@@ -213,7 +218,12 @@ impl FlatEvalCtx<'_> {
     /// Evaluate one flat-scope clause against `self`, returning a hit if admitted.
     #[inline]
     fn evaluate_clause(&self, cid: ClauseId) -> Result<AdmittedTokenHit, WalkError> {
-        if self.active.admitted.get(cid.0) != Some(&Flag::Raised) {
+        if !self
+            .active
+            .admitted_bits
+            .get(cid.0 >> 6_u32)
+            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63_usize))) != 0)
+        {
             return Ok(AdmittedTokenHit::Skip);
         }
         let Some(&gate) = self.program.body.fast_gates.get(cid.0) else {

@@ -3,18 +3,18 @@
 use super::types::{DraftClause, KindBuckets};
 use crate::direct_match::concepts::binding_root::schema::BindingRootClause;
 use crate::direct_match::concepts::compiler_screening::schema::ScopedGuardCatalog;
+#[cfg(test)]
+use crate::direct_match::concepts::compiler_screening::types::NodeExtract;
 use crate::direct_match::concepts::compiler_screening::types::{LineDispatchBuckets, PruneStats};
-use crate::direct_match::concepts::compiler_shape::types::{ByteBox, RootFactSpanCmp};
+use crate::direct_match::concepts::compiler_shape::types::RootFactSpanCmp;
 use crate::direct_match::concepts::compiler_trie::schema::BuiltTries;
 use crate::direct_match::concepts::program_ir::schema::{
     CommentDirectiveGrammar, CompiledPolicy, CompiledShape, DirectoryGate,
 };
-use crate::direct_match::concepts::screen_ir::schema::{
-    LiteralScreen, RegexScreen, RegexScreenEntry,
-};
+use crate::direct_match::concepts::screen_ir::schema::{LiteralScreen, RegexScreen};
 use crate::direct_match::concepts::vm_fused::schema::FusedBucket;
 use crate::direct_match::concepts::vm_ir::schema::ClauseFastGate;
-use crate::direct_match::concepts::vm_trie::schema::{ClauseSet, DagResumeSpec, DirectPlan};
+use crate::direct_match::concepts::vm_trie::schema::{DagResumeSpec, DirectPlan};
 use crate::direct_match::schema::{
     CompiledClause, CompiledCondition, CompiledOrGroup, FirstStepSignature, ScreenSummary,
     SharedPrefixGroup, TargetKindSummary,
@@ -279,16 +279,6 @@ pub(super) struct TokenDispatchPair {
     pub(super) any: FusedBucket,
 }
 
-/// Per-kind clause-set bitmasks passed to `screening_admit::build_admit_tables`.
-pub(super) struct KindClauseSets {
-    /// All active emit clauses indexed by root syntax kind.
-    pub(super) all: Box<[ClauseSet]>,
-    /// Emit clauses requiring root tokens indexed by root syntax kind.
-    pub(super) token: Box<[ClauseSet]>,
-    /// Emit clauses reusing root tokens indexed by root syntax kind.
-    pub(super) reuse_tok: Box<[ClauseSet]>,
-}
-
 /// Assembled whole-file screening and comment-policy structures for a compiled pack.
 pub(super) struct PackScreens {
     /// Directory prefix gate derived from file guards.
@@ -303,26 +293,20 @@ pub(super) struct PackScreens {
     pub(super) screen_summary: ScreenSummary,
 }
 
-/// Pack-wide file-screening coverage summary.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PackScreening {
-    /// Every clause has at least one pre-parse or file-level screen.
-    AllScreened,
-    /// At least one clause has no pre-parse or file-level screen.
-    HasUnscreened,
+/// Test-only extraction result pairing extracted required literals with peak word-buffer bytes.
+#[cfg(test)]
+pub(super) struct RequiredLiteralsPeak {
+    /// Extracted required literal run or absence verdict.
+    pub(super) extract: NodeExtract,
+    /// Peak live + pooled word-buffer byte capacity observed during extraction.
+    pub(super) peak_buf_bytes: Count,
 }
 
-/// Compiled regex screen entries, raw CI words, and per-clause lazy-recovery indices.
+/// Compiled regex screen and unscreened-pack pruning counts.
 pub(super) struct RegexPrep {
-    /// Compiled whole-file regex screen entries.
-    pub(super) regex_entries: Vec<RegexScreenEntry>,
-    /// Uncompacted case-insensitive screening words.
-    pub(super) raw_ci_words: Vec<ByteBox>,
-    /// Whether any clause in the pack has no pre-parse or file screens.
-    pub(super) pack_screening: PackScreening,
-    /// Clause indices where lazy literal recovery was applied.
-    pub(super) lazy_recovered: FxHashSet<Count>,
-    /// Exact pruning counts recorded by `UnscreenedPackPruner`.
+    /// Compiled dense whole-file regex screen (only surviving live entries compiled).
+    pub(super) regex_screen: RegexScreen,
+    /// Exact pruning counts recorded during unscreened-pack pruning.
     pub(super) prune_stats: PruneStats,
 }
 
@@ -376,24 +360,6 @@ pub(super) struct RuleClassification {
     pub(super) any_semantic_summary: Flag,
     /// Raised iff any clause carries ancestor-count queries.
     pub(super) has_anc_count_queries: Flag,
-}
-
-/// Whether every dispatch-trie path for a clause already indexes root text or operator spelling.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum TextIndexCoverage {
-    /// All paths index root text/op in the dispatch trie.
-    Full,
-    /// At least one path reaches the clause without text/op trie indexing.
-    Partial,
-}
-
-/// Whether screening this clause's root syntax kind can skip the whole kind bucket.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum KindScreenCoverage {
-    /// Every clause in at least one of this clause's root kinds carries a literal screen.
-    WholeKind,
-    /// Unscreened clauses share every root kind of this clause.
-    Partial,
 }
 
 /// Continuation frame for iterative `hir_always_captures_action`.

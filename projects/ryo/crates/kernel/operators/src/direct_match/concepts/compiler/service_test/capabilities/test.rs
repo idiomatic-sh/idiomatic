@@ -3,9 +3,7 @@
 use super::super as parent;
 use crate::direct_match::concepts::compiler::factory;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use crate::direct_match::concepts::screen_ir::schema::{
-    ByteProfilePredicate, LiteralLane, LiteralScreen, RegexScreen, ScreenId,
-};
+use crate::direct_match::concepts::screen_ir::schema::{LiteralLane, LiteralScreen, ScreenId};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::DagRequiredOp;
 use instrumentation::Off;
@@ -66,9 +64,9 @@ fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), Dire
         matches!(
             &eval_prog.body.literal_screen,
             LiteralScreen::Automaton { lanes, .. }
-                if lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'(')))
-                    && lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
-                    && !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'&')))
+                if lanes.contains(&LiteralLane::Byte(b'('))
+                    && lanes.contains(&LiteralLane::Byte(b'\\'))
+                    && !lanes.contains(&LiteralLane::Byte(b'&'))
         ),
         "EscapeIntroducers::Backslash must include `\\` sentinel and NOT `&`"
     );
@@ -84,9 +82,9 @@ fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), Dire
         matches!(
             &entity_prog.body.literal_screen,
             LiteralScreen::Automaton { lanes, .. }
-                if lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'(')))
-                    && lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
-                    && lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'&')))
+                if lanes.contains(&LiteralLane::Byte(b'('))
+                    && lanes.contains(&LiteralLane::Byte(b'\\'))
+                    && lanes.contains(&LiteralLane::Byte(b'&'))
         ),
         "EscapeIntroducers::BackslashAndAmpersand must include both `\\` and `&` sentinels"
     );
@@ -102,9 +100,9 @@ fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), Dire
         matches!(
             &no_esc_prog.body.literal_screen,
             LiteralScreen::Automaton { lanes, .. }
-                if lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'(')))
-                    && !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
-                    && !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'&')))
+                if lanes.contains(&LiteralLane::Byte(b'('))
+                    && !lanes.contains(&LiteralLane::Byte(b'\\'))
+                    && !lanes.contains(&LiteralLane::Byte(b'&'))
         ),
         "EscapeIntroducers::None must emit zero escape sentinels"
     );
@@ -120,8 +118,7 @@ fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), Dire
         matches!(
             &unicode_prog.body.literal_screen,
             LiteralScreen::Automaton { lanes, chunks, .. }
-                if !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
-                    && !chunks.is_empty()
+                if !lanes.contains(&LiteralLane::Byte(b'\\')) && !chunks.is_empty()
         ),
         "EscapeIntroducers::UnicodeEscapeOnly must screen via multi-byte literal + `\\u`, not bare `\\`"
     );
@@ -136,8 +133,7 @@ fn escape_introducers_derive_exact_string_decoded_sentinels() -> Result<(), Dire
         matches!(
             &hex_prog.body.literal_screen,
             LiteralScreen::Automaton { lanes, chunks, .. }
-                if !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
-                    && !chunks.is_empty()
+                if !lanes.contains(&LiteralLane::Byte(b'\\')) && !chunks.is_empty()
         ),
         "EscapeIntroducers::HexUnicodeOrLineJoin must screen via multi-byte literal + typed prefixes, not bare `\\`"
     );
@@ -160,9 +156,9 @@ fn escape_introducers_doubled_quote_adds_backslash_and_guards_quotes()
         matches!(
             &paren_prog.body.literal_screen,
             LiteralScreen::Automaton { lanes, .. }
-                if lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'(')))
-                    && lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
-                    && !lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'&')))
+                if lanes.contains(&LiteralLane::Byte(b'('))
+                    && lanes.contains(&LiteralLane::Byte(b'\\'))
+                    && !lanes.contains(&LiteralLane::Byte(b'&'))
         ),
         "EscapeIntroducers::DoubledQuote must emit `\\` sentinel and NOT `&`"
     );
@@ -253,15 +249,9 @@ fn static_name_affix_and_ci_regex_pushdown_and_capability_screening()
 
     let verb_caps = parent::verbatim_caps();
     let verb_prog = compiler.compile_with_capabilities(&[], verb_caps, &affix_plans)?;
+    assert_eq!(verb_prog.profile.pushed_fact_predicates, Count(2));
+    assert_eq!(verb_prog.profile.unpushed_fact_predicates, Count(0));
     assert_eq!(verb_prog.body.clauses.len(), 2);
-    assert!(
-        !verb_prog.body.clauses[0].literal_groups.is_empty(),
-        "StartsWith(\"--\") on StaticName must screen under VerbatimOrBackslashEscaped"
-    );
-    assert!(
-        matches!(verb_prog.body.regex_screen, RegexScreen::Patterns { .. }),
-        "CI StaticName must screen via RegexScreen under VerbatimOrBackslashEscaped"
-    );
     Ok(())
 }
 
@@ -411,12 +401,12 @@ fn binding_target_screens_include_non_ascii_and_backslash_and_respect_normalizat
         };
         let non_ascii_id = lanes
             .iter()
-            .position(|lane| *lane == LiteralLane::ByteProfile(ByteProfilePredicate::NonAscii))
+            .position(|lane| *lane == LiteralLane::NonAscii)
             .map(ScreenId)
             .expect("BindingTarget screen must include NON_ASCII_MARKER for NFKC identifiers");
         let bs_id = lanes
             .iter()
-            .position(|lane| *lane == LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'\\')))
+            .position(|lane| *lane == LiteralLane::Byte(b'\\'))
             .map(ScreenId)
             .expect("BindingTarget screen must include BACKSLASH_BYTES");
         assert!(

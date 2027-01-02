@@ -51,11 +51,15 @@ fn slice_span(src: SourceBytes<'_>, span: ByteSpan) -> Result<SourceBytes<'_>, W
 }
 
 impl AdmittedClauses<'_> {
-    /// Return `Flag::Raised` iff any clause in `clauses` is admitted.
+    /// Return `Flag::Raised` iff any clause in `clauses` is admitted in `admitted_bits`.
     #[inline]
     fn any_live(self, clauses: &[ClauseId]) -> Flag {
         for cid in clauses {
-            if self.0.get(cid.0) == Some(&Flag::Raised) {
+            if self
+                .0
+                .get(cid.0 >> 6_u32)
+                .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63_usize))) != 0)
+            {
                 return Flag::Raised;
             }
         }
@@ -92,7 +96,7 @@ impl RootScanScratch {
 
     /// Populate `live_any_chunks` for `bucket` under `active`.
     fn populate_any_chunks(&mut self, bucket: &FusedBucket, active: ActiveScreenView<'_>) {
-        let admitted = AdmittedClauses(active.admitted);
+        let admitted = AdmittedClauses(active.admitted_bits);
         for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
             if admitted.any_live(&chunk.clauses) == Flag::Raised {
                 self.live_any_chunks.push(Count(ci));
@@ -120,7 +124,7 @@ impl RootScanScratch {
             entry
         } else {
             let start = self.live_chunks.len();
-            let admitted = AdmittedClauses(active.admitted);
+            let admitted = AdmittedClauses(active.admitted_bits);
             for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
                 if admitted.any_live(&chunk.clauses) == Flag::Raised {
                     self.live_chunks.push(Count(ci));

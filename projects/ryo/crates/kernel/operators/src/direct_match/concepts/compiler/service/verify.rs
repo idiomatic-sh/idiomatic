@@ -575,13 +575,36 @@ fn verify_clause_tables(body: &DirectProgramBody) -> Result<(), DirectCompileErr
 fn verify_base_admit(body: &DirectProgramBody) -> Result<(), DirectCompileError> {
     let clause_count = body.clauses.len();
     let admit = &body.base_admit;
-    for meta in admit
-        .emit_screened_meta
-        .iter()
-        .chain(admit.exclude_screened_meta.iter())
+    if admit.program_id == [0, 0]
+        || admit.activations.len() != clause_count
+        || admit.always_trie_live.len() != admit.trie_word_count.0
+        || admit.always_kind_flags.len() != admit.kind_count.0
+        || admit.always_kind_tok_counts.len() != admit.kind_count.0
+        || (!admit.exclude_deltas.is_empty()
+            && admit.always_rule_has_emit.len() != body.rule_exclude_clauses.len())
     {
-        if usize::from(meta.cid) >= clause_count
-            || usize::from(meta.descend_idx) >= admit.descend_pool.len()
+        return Err(DirectCompileError::InvalidCapture);
+    }
+    for act in &admit.activations {
+        let Ok(t_lo) = usize::try_from(act.trie_start) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let Ok(t_len) = usize::try_from(act.trie_len) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let Some(t_hi) = t_lo.checked_add(t_len) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let Ok(k_lo) = usize::try_from(act.kind_start) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let Some(k_hi) = k_lo.checked_add(usize::from(act.kind_len)) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        if act.clause.0 >= clause_count
+            || usize::from(act.descend_idx) >= admit.descend_pool.len()
+            || t_hi > admit.delta_trie_words.len()
+            || k_hi > admit.delta_kinds.len()
         {
             return Err(DirectCompileError::InvalidCapture);
         }
@@ -608,40 +631,8 @@ fn verify_base_admit(body: &DirectProgramBody) -> Result<(), DirectCompileError>
             return Err(DirectCompileError::InvalidCapture);
         }
     }
-    for scr in &admit.node_tree_screens {
-        if usize::from(scr.cid) >= clause_count {
-            return Err(DirectCompileError::InvalidCapture);
-        }
-    }
-    for scr in &admit.token_tree_screens {
-        if usize::from(scr.cid) >= clause_count {
-            return Err(DirectCompileError::InvalidCapture);
-        }
-    }
-    for delta in admit
-        .screened_deltas
-        .iter()
-        .chain(admit.exclude_deltas.iter())
-    {
-        let Ok(t_lo) = usize::try_from(delta.trie_start) else {
-            return Err(DirectCompileError::InvalidCapture);
-        };
-        let Ok(t_len) = usize::try_from(delta.trie_len) else {
-            return Err(DirectCompileError::InvalidCapture);
-        };
-        let Some(t_hi) = t_lo.checked_add(t_len) else {
-            return Err(DirectCompileError::InvalidCapture);
-        };
-        let Ok(k_lo) = usize::try_from(delta.kind_start) else {
-            return Err(DirectCompileError::InvalidCapture);
-        };
-        let Some(k_hi) = k_lo.checked_add(usize::from(delta.kind_len)) else {
-            return Err(DirectCompileError::InvalidCapture);
-        };
-        if delta.clause.0 >= clause_count
-            || t_hi > admit.delta_trie_words.len()
-            || k_hi > admit.delta_kinds.len()
-        {
+    for &cid in &admit.exclude_deltas {
+        if cid.0 >= clause_count {
             return Err(DirectCompileError::InvalidCapture);
         }
     }

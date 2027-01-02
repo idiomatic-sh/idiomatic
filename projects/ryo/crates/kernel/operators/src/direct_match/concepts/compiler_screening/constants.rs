@@ -1,16 +1,7 @@
-//! Screening budgets, kind-flag masks, escape prefixes, and regex synthesis fragments.
+//! Screening budgets, escape prefixes, and regex synthesis fragments.
 
-/// Kind-flag bit marking a kind as requiring subtree descent.
-pub(crate) const KF_DESCEND: u8 = 1;
-/// Kind-flag bit marking a kind as active in the dispatch table.
-pub(crate) const KF_ACTIVE: u8 = 2;
-/// Kind-flag bit marking a kind as requiring cached token lookups.
-pub(crate) const KF_CACHE_TOKS: u8 = 4;
-
-/// Chunk size used when batching `>= 4`-byte screening literals.
-pub(crate) const CHUNK_SIZE: usize = 32;
-/// Chunk size used when batching `2..=3`-byte short screening literals.
-pub(crate) const SHORT_CHUNK_SIZE: usize = 16;
+/// Chunk size for single-level SIMD Teddy literal screening (up to 32 needles per SIMD pass).
+pub(crate) const LITERAL_CHUNK_SIZE: usize = 32;
 /// Maximum number of literal screening groups retained per clause.
 pub(crate) const MAX_LITERAL_GROUPS: usize = 2;
 
@@ -21,8 +12,6 @@ pub(crate) const MAX_HOIST_CHAIN_DEPTH: usize = 4;
 
 /// Single backslash byte literal used in escape screening.
 pub(crate) const BACKSLASH_BYTES: &[u8] = b"\\";
-/// Single ampersand byte literal used in entity-escape screening.
-pub(crate) const AMPERSAND_BYTES: &[u8] = b"&";
 /// Sentinel marker representing non-ASCII screening matches.
 pub(crate) const NON_ASCII_MARKER: &[u8] = b"";
 
@@ -47,6 +36,8 @@ pub(crate) const RE_NON_LATIN1_CLASS: &str = "[^\\x00-\\xff]";
 pub(crate) const RE_NON_ASCII_TAIL: &str = "\\x80-\\xff]";
 /// Regex non-ASCII byte class `[\x80-\xff]`.
 pub(crate) const RE_NON_ASCII_CLASS: &str = "[\\x80-\\xff]";
+/// Regex non-Unicode case-insensitive opener `(?-u:(?i:`.
+pub(crate) const RE_CI_BYTES_OPEN: &str = "(?-u:(?i:";
 /// Regex start-anchored non-Unicode group opener `(?-u:\A`.
 pub(crate) const RE_BYTES_ANCHOR_START: &str = "(?-u:\\A";
 /// Regex start-anchored optional-empty group opener `(?-u:\A(?:\z|`.

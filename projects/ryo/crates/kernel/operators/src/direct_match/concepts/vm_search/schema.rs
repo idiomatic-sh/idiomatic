@@ -6,9 +6,6 @@ use memchr::memmem::Finder;
 use regex::Regex as TextRegex;
 use regex::bytes::{Captures, Regex as BytesRegex, RegexSet};
 
-/// Sub-chunk width for 2-level zero-collision Slim Teddy screening (8 SIMD buckets = 1 needle/bucket).
-pub(crate) const MULTI_NEEDLE_SUB_WIDTH: usize = 8;
-
 /// Kernel-owned compilation error hiding third-party search engine error types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SearchBuildError {
@@ -79,29 +76,12 @@ pub(crate) struct CompiledByteRegex(pub(crate) BytesRegex);
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledByteRegexSet(pub(crate) RegexSet);
 
-/// Match location returned by a single-step multi-needle search.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MultiNeedleMatch {
-    /// No pattern matched anywhere in the searched haystack.
-    Absent,
-    /// First match found; `resume_at` is the earliest byte offset where any match in the
-    /// automaton can start.
-    Found {
-        /// Zero-based pattern ordinal inside the compiled automaton.
-        pattern: usize,
-        /// Earliest possible start offset for overlapping follow-up scanning.
-        resume_at: usize,
-    },
-}
-
-/// Compiled case-sensitive multi-needle SIMD index pairing a mandatory chunk-level `PackedSearcher`
-/// (Teddy) with 8-needle zero-collision sub-chunk `PackedSearcher`s and per-needle `CompiledByteFinder`s.
+/// Compiled case-sensitive multi-needle SIMD index pairing a chunk-level `PackedSearcher`
+/// (Teddy) with per-needle `CompiledByteFinder`s.
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledMultiNeedle {
-    /// Mandatory chunk-level `aho_corasick::packed::Searcher` (`LeftmostFirst`).
+    /// Chunk-level `aho_corasick::packed::Searcher` (`LeftmostFirst`).
     pub(crate) teddy: PackedSearcher,
-    /// Optional 8-needle zero-collision sub-chunk `PackedSearcher`s (populated when `patterns.len() > 8`).
-    pub(crate) sub_teddies: Box<[PackedSearcher]>,
     /// Per-pattern owned SIMD `memmem` finders for lazy single-needle verification.
     pub(crate) finders: Box<[CompiledByteFinder]>,
 }

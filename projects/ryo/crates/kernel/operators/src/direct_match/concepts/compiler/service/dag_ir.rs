@@ -463,7 +463,6 @@ pub(super) fn lower_drafts_to_ir(
         vm_edge_indices_buf: Vec::with_capacity(8),
     };
     for (idx, draft) in drafts.iter_mut().enumerate() {
-        let screen_hints = dag_ir_extract::compute_screen_prune_hints(&draft.root);
         let track_anc_all = if draft.clause.anc_count_queries.is_empty() {
             Flag::Lowered
         } else {
@@ -483,7 +482,6 @@ pub(super) fn lower_drafts_to_ir(
         };
         if routed_in_dag == Flag::Lowered {
             out.push(ClauseIr::NonDag {
-                screen_hints,
                 live_slots,
                 tuple_checks,
                 owner_dep_slots,
@@ -516,7 +514,6 @@ pub(super) fn lower_drafts_to_ir(
         out.push(ClauseIr::Node(Box::new(NodeClauseIr {
             nodes,
             can_capture_inline,
-            screen_hints,
             root_needles,
             live_slots,
             tuple_checks,

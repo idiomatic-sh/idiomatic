@@ -5,7 +5,7 @@ use crate::direct_match::concepts::screener::types::ActiveScreenView;
 use crate::direct_match::concepts::vm_fused::schema::{
     LineNumberQuery, LiveChunkList, OwnerKindQuery,
 };
-use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
+use crate::direct_match::concepts::vm_ir::schema::{BitWord, ClauseId, SourceBytes};
 use crate::direct_match::schema::DirectProgram;
 use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SyntaxToken};
 use ryo_language::{Count, Flag, KindBits};
@@ -23,7 +23,7 @@ pub(super) struct TokenByteNeedle(pub(super) u8);
 /// Borrowed admission view used for bounded fused-chunk liveness checks (`<= 16` clauses/chunk).
 #[repr(transparent)]
 #[derive(Clone, Copy)]
-pub(super) struct AdmittedClauses<'a>(pub(super) &'a [Flag]);
+pub(super) struct AdmittedClauses<'a>(pub(super) &'a [BitWord]);
 
 /// Closed outcome of evaluating one candidate token-root clause against its fast gate.
 #[derive(Clone, Copy)]

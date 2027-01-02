@@ -1,6 +1,6 @@
 //! Token-root precheck, SWAR control-byte scan, and delta table cache tests for `ScreenerService`.
 
-use super::super::super::constants::KF_ACTIVE;
+use super::super::super::constants::{KF_ACTIVE, KF_DESCEND};
 use super::super::super::factory;
 use super::super::super::interface::{ScreenerServicePort, ScreenerTableSessionServicePort as _};
 use super::super::super::service as screener_service;
@@ -365,66 +365,74 @@ fn adjacent_token_root_plan_uses_kind_masks_without_file_tokens_walk() {
 }
 
 #[test]
-fn swar_byte_profile_handles_all_bytes_and_line_lengths_across_blocks() {
-    for track_line_len in [Flag::Lowered, Flag::Raised] {
-        for byte in 0_u8..=u8::MAX {
-            for pad in 0_usize..8_usize {
-                let mut buf = vec![b'a'; pad];
-                buf.push(byte);
-                buf.extend_from_slice(b"\n\t\rxyz");
-                let snap =
-                    screener_service::scan_byte_profile_for_test(SourceBytes(&buf), track_line_len);
-                let (mask, non_ascii, max_len) = (
-                    snap.rare_ctrl_mask.0,
-                    snap.has_non_ascii,
-                    snap.max_line_len.0,
-                );
-                let expected_non_ascii = if byte >= 0x80 {
-                    Flag::Raised
-                } else {
-                    Flag::Lowered
-                };
-                let expected_mask = if byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r') {
-                    1_u32 << byte
-                } else {
-                    0_u32
-                };
-                assert_eq!(non_ascii, expected_non_ascii, "byte={byte:#x} pad={pad}");
-                assert_eq!(mask, expected_mask, "byte={byte:#x} pad={pad}");
-                if track_line_len == Flag::Raised {
-                    let expected_len = if byte == b'\n' {
-                        pad.max(5)
-                    } else {
-                        (pad + 1).max(5)
-                    };
-                    assert_eq!(max_len, expected_len, "byte={byte:#x} pad={pad}");
-                }
-            }
+fn non_printable_guard_and_min_line_len_handle_all_bytes_and_boundaries() {
+    let comp = compiler::factory::new(Off);
+    let ctrl_plan = simple_root_plan(
+        MatchElement::Line,
+        Vec::new(),
+        vec![StructuralTest::Matches(WordText::from(
+            r"[\x00-\x08\x0b\x0c\x0e-\x1f\u{80}-\u{ff}]",
+        ))],
+    );
+    let ctrl_prog = comp
+        .compile_with_capabilities(&[], super::super::test_caps(), &[ctrl_plan])
+        .expect("compile control+unicode plan");
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let screener = factory::new(eval, Off);
+    let mut scratch = screener.new_scratch();
+
+    for byte in 0_u8..=0x7F_u8 {
+        for pad in 0_usize..8_usize {
+            let mut buf = vec![b'a'; pad];
+            buf.push(byte);
+            buf.extend_from_slice(b"\n\t\rxyz");
+            let expected = if byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r') {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            };
+            assert_eq!(
+                screener.screen_file(&mut scratch, &ctrl_prog, "c.src".into(), SourceBytes(&buf)),
+                expected,
+                "byte={byte:#x} pad={pad}"
+            );
         }
     }
-    let borrow_snap = screener_service::scan_byte_profile_for_test(
-        SourceBytes(b"\n\x0b\n\n\n\n\n\n"),
-        Flag::Lowered,
-    );
-    assert_eq!(borrow_snap.rare_ctrl_mask.0, 1_u32 << 0x0b_u32);
-    assert_eq!(borrow_snap.has_non_ascii, Flag::Lowered);
 
-    // Multi-block line length tracking across 4 KiB boundaries.
+    let long_plan = simple_root_plan(
+        MatchElement::Line,
+        Vec::new(),
+        vec![StructuralTest::Matches(WordText::from(".{5000}"))],
+    );
+    let long_prog = comp
+        .compile_with_capabilities(&[], super::super::test_caps(), &[long_plan])
+        .expect("compile long-line plan");
     let mut multi = vec![b'x'; 4095];
     multi.push(b'\n');
     multi.extend(std::iter::repeat_n(b'y', 5000));
     multi.push(b'\n');
     multi.extend(std::iter::repeat_n(b'z', 100));
-    let multi_snap =
-        screener_service::scan_byte_profile_for_test(SourceBytes(&multi), Flag::Raised);
-    assert_eq!(multi_snap.max_line_len.0, 5000);
-
-    // Trailing line without newline spanning two 4 KiB blocks.
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &long_prog,
+            "m.src".into(),
+            SourceBytes(&multi)
+        ),
+        Flag::Raised
+    );
     let mut no_nl = vec![b'a'; 100];
     no_nl.push(b'\n');
     no_nl.extend(std::iter::repeat_n(b'b', 6000));
-    let tail_snap = screener_service::scan_byte_profile_for_test(SourceBytes(&no_nl), Flag::Raised);
-    assert_eq!(tail_snap.max_line_len.0, 6000);
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &long_prog,
+            "t.src".into(),
+            SourceBytes(&no_nl)
+        ),
+        Flag::Raised
+    );
 }
 
 fn simple_root_plan(
@@ -523,7 +531,10 @@ fn absent_root_ast_kind_prunes_node_and_binding_root_clauses_before_semantic_sum
     );
     let view = screener.active_view(&scratch);
     assert_eq!(view.has_any_active_clauses, Flag::Lowered);
-    assert_eq!(view.admitted, &[Flag::Lowered, Flag::Lowered]);
+    assert_eq!(
+        super::super::admitted_flags(view, 2),
+        vec![Flag::Lowered, Flag::Lowered]
+    );
     assert_eq!(
         tree_absent.semantic_summary_calls.get(),
         0,
@@ -552,12 +563,14 @@ fn absent_root_ast_kind_prunes_node_and_binding_root_clauses_before_semantic_sum
     );
     let partial_view = screener.active_view(&scratch);
     assert_eq!(partial_view.has_any_active_clauses, Flag::Raised);
+    let partial_flags =
+        super::super::admitted_flags(partial_view, ast_only_prog.body.clauses.len());
     let active_rules: Vec<usize> = ast_only_prog
         .body
         .clauses
         .iter()
         .enumerate()
-        .filter_map(|(idx, cl)| (partial_view.admitted[idx] == Flag::Raised).then_some(cl.rule.0))
+        .filter_map(|(idx, cl)| (partial_flags[idx] == Flag::Raised).then_some(cl.rule.0))
         .collect();
     assert_eq!(active_rules, vec![1]);
 }
@@ -611,8 +624,8 @@ fn absent_node_mask_never_prunes_token_mixed_element_or_file_clauses() {
     let safe_view = screener.active_view(&scratch);
     assert_eq!(safe_view.has_any_active_clauses, Flag::Raised);
     assert_eq!(
-        safe_view.admitted,
-        &[Flag::Raised, Flag::Raised, Flag::Raised]
+        super::super::admitted_flags(safe_view, 3),
+        vec![Flag::Raised, Flag::Raised, Flag::Raised]
     );
 }
 
@@ -658,7 +671,7 @@ fn prepare_tables_caches_delta_state_across_files() {
     let prog = comp
         .compile_with_capabilities(&[], super::super::test_caps(), &plans)
         .expect("compile delta cache test pack");
-    assert_ne!(prog.body.base_admit.program_id, 0);
+    assert_ne!(prog.body.base_admit.program_id, [0, 0]);
 
     let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let screener = factory::new(eval, Off);
@@ -698,5 +711,250 @@ fn prepare_tables_caches_delta_state_across_files() {
     assert_ne!(
         screener.active_view(&scratch).kind_flags[2].0 & KF_ACTIVE,
         0
+    );
+}
+
+#[test]
+fn cross_program_worker_cache_never_collides_on_descend_or_trie_order() {
+    let comp = compiler::factory::new(Off);
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: Vec::new(),
+                edges: Vec::new(),
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+    let grammar_a = [
+        GrammarClosure {
+            root: 5,
+            children: vec![2],
+            descendants: vec![2],
+        },
+        GrammarClosure {
+            root: 6,
+            children: Vec::new(),
+            descendants: Vec::new(),
+        },
+    ];
+    let grammar_b = [
+        GrammarClosure {
+            root: 5,
+            children: Vec::new(),
+            descendants: Vec::new(),
+        },
+        GrammarClosure {
+            root: 6,
+            children: vec![2],
+            descendants: vec![2],
+        },
+    ];
+    let prog_a = comp
+        .compile_with_capabilities(
+            &grammar_a,
+            super::super::test_caps(),
+            std::slice::from_ref(&plan),
+        )
+        .expect("compile prog_a");
+    let prog_b = comp
+        .compile_with_capabilities(
+            &grammar_b,
+            super::super::test_caps(),
+            std::slice::from_ref(&plan),
+        )
+        .expect("compile prog_b");
+    assert_eq!(
+        prog_a.body.base_admit.kind_count, prog_b.body.base_admit.kind_count,
+        "test fixture must keep identical kind_count so only descend_bits differ"
+    );
+    assert_ne!(
+        prog_a.body.base_admit.program_id, prog_b.body.base_admit.program_id,
+        "programs differing only in descend_bits must have distinct program_ids"
+    );
+
+    let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
+    let screener = factory::new(eval, Off);
+    let mut scratch = screener.new_scratch();
+    let tree = TokenStreamTree::from_source(b"x", KindBits(10), KindBits(11));
+
+    assert_eq!(
+        screener.screen_file(&mut scratch, &prog_a, "a.src".into(), SourceBytes(b"x")),
+        Flag::Raised
+    );
+    let _pa = prepare_for_tree(&screener, &mut scratch, &tree, &prog_a, SourceBytes(b"x"));
+    assert_ne!(
+        screener.active_view(&scratch).kind_flags[5].0 & KF_DESCEND,
+        0
+    );
+    assert_eq!(
+        screener.active_view(&scratch).kind_flags[6].0 & KF_DESCEND,
+        0
+    );
+    assert_ne!(scratch.0.file_descend.0[0] & (1_u64 << 5), 0);
+    assert_eq!(scratch.0.file_descend.0[0] & (1_u64 << 6), 0);
+
+    // Reusing the SAME worker scratch for prog_b must invalidate cached tables and update kind_flags/descend.
+    assert_eq!(
+        screener.screen_file(&mut scratch, &prog_b, "a.src".into(), SourceBytes(b"x")),
+        Flag::Raised
+    );
+    let _pb = prepare_for_tree(&screener, &mut scratch, &tree, &prog_b, SourceBytes(b"x"));
+    assert_eq!(
+        screener.active_view(&scratch).kind_flags[5].0 & KF_DESCEND,
+        0
+    );
+    assert_ne!(
+        screener.active_view(&scratch).kind_flags[6].0 & KF_DESCEND,
+        0
+    );
+    assert_eq!(scratch.0.file_descend.0[0] & (1_u64 << 5), 0);
+    assert_ne!(scratch.0.file_descend.0[0] & (1_u64 << 6), 0);
+
+    // Two programs with identical shapes/counts but swapped trie branch order must also get distinct
+    // program_ids and update effective_kind_trie cleanly on a reused worker.
+    let make_src_plan = |word: &str| MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: vec![StructuralTest::Source(WordText::from(word))],
+                edges: Vec::new(),
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+    let trie_swap_a = comp
+        .compile_with_capabilities(
+            &[],
+            super::super::test_caps(),
+            &[
+                make_src_plan("alpha_branch_key"),
+                make_src_plan("omega_branch_key"),
+            ],
+        )
+        .expect("compile trie_swap_a");
+    let trie_swap_b = comp
+        .compile_with_capabilities(
+            &[],
+            super::super::test_caps(),
+            &[
+                make_src_plan("omega_branch_key"),
+                make_src_plan("alpha_branch_key"),
+            ],
+        )
+        .expect("compile trie_swap_b");
+    assert_ne!(
+        trie_swap_a.body.base_admit.program_id, trie_swap_b.body.base_admit.program_id,
+        "programs with swapped trie branch order must have distinct program_ids"
+    );
+
+    let parent_plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Node,
+                kinds: vec![KindBits(2)],
+                tests: Vec::new(),
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Parent,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        line_spatial: LineSpatialFilter::Any,
+                        element: MatchElement::Node,
+                        kinds: vec![KindBits(4)],
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Local,
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+    let trie_prog_a = comp
+        .compile_with_capabilities(
+            &[],
+            super::super::test_caps(),
+            &[make_src_plan("alpha_branch_key"), plan],
+        )
+        .expect("compile trie_prog_a");
+    let trie_prog_b = comp
+        .compile_with_capabilities(
+            &[],
+            super::super::test_caps(),
+            &[make_src_plan("alpha_branch_key"), parent_plan],
+        )
+        .expect("compile trie_prog_b");
+    assert_ne!(
+        trie_prog_a.body.base_admit.program_id, trie_prog_b.body.base_admit.program_id,
+        "programs with differing trie_arena structures must have distinct program_ids"
+    );
+
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &trie_prog_a,
+            "a.src".into(),
+            SourceBytes(b"x")
+        ),
+        Flag::Raised
+    );
+    let _ta = prepare_for_tree(
+        &screener,
+        &mut scratch,
+        &tree,
+        &trie_prog_a,
+        SourceBytes(b"x"),
+    );
+    let bits_a = screener.active_view(&scratch).admitted_bits.to_vec();
+    let eff_a = screener.active_view(&scratch).effective_kind_trie[2];
+
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &trie_prog_b,
+            "a.src".into(),
+            SourceBytes(b"x")
+        ),
+        Flag::Raised
+    );
+    let _tb = prepare_for_tree(
+        &screener,
+        &mut scratch,
+        &tree,
+        &trie_prog_b,
+        SourceBytes(b"x"),
+    );
+    let bits_b = screener.active_view(&scratch).admitted_bits.to_vec();
+    let eff_b = screener.active_view(&scratch).effective_kind_trie[2];
+    assert_eq!(
+        bits_a, bits_b,
+        "test fixture must produce identical admitted_bits"
+    );
+    assert_ne!(
+        eff_a, eff_b,
+        "reused worker must recompute effective_kind_trie when switching between programs with identical admitted_bits"
     );
 }

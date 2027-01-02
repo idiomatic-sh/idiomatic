@@ -12,7 +12,7 @@ use super::super::super::concepts::decision_dag::interface::{
     ScopedGuardMask,
 };
 use super::super::super::concepts::matched_hits::schema::MatchedHits;
-use super::super::super::concepts::program_ir::schema::{ScreenedClauseDelta, TrieWordMask};
+use super::super::super::concepts::program_ir::schema::{ClauseActivation, TrieWordMask};
 use super::super::super::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort as _,
 };
@@ -394,7 +394,7 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
         super::super::harness::fixtures::test_caps(),
         &[make_lit_plan("ALPHA"), make_lit_plan("OMEGA")],
     )?;
-    assert_eq!(program.body.base_admit.screened_deltas.len(), 2);
+    assert_eq!(program.body.base_admit.activations.len(), 2);
 
     let total_nodes = 65_540_usize;
     let plain_leaf = |mask0: u64| {
@@ -413,7 +413,9 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
     arena[65_536] = plain_leaf(1_u64 << 1);
     let body = Arc::make_mut(&mut program.body);
     body.trie_arena = arena.into_boxed_slice();
-    body.base_admit.trie_live = vec![BitWord(0); total_nodes.div_ceil(64)].into_boxed_slice();
+    let trie_word_count = total_nodes.div_ceil(64);
+    body.base_admit.trie_word_count = Count(trie_word_count);
+    body.base_admit.always_trie_live = vec![BitWord(0); trie_word_count].into_boxed_slice();
     let mut delta_words = Vec::with_capacity(65_535 + 65_536);
     for nid in 1_u32..=65_535_u32 {
         delta_words.push(TrieWordMask {
@@ -428,15 +430,15 @@ fn build_large_delta_program() -> Result<DirectProgram, DirectTestError> {
         });
     }
     body.base_admit.delta_trie_words = delta_words.into_boxed_slice();
-    let d0 = body.base_admit.screened_deltas[0];
-    let d1 = body.base_admit.screened_deltas[1];
-    body.base_admit.screened_deltas = Box::new([
-        ScreenedClauseDelta {
+    let d0 = body.base_admit.activations[0];
+    let d1 = body.base_admit.activations[1];
+    body.base_admit.activations = Box::new([
+        ClauseActivation {
             trie_start: 0,
             trie_len: 65_535,
             ..d0
         },
-        ScreenedClauseDelta {
+        ClauseActivation {
             trie_start: 65_535,
             trie_len: 65_536,
             ..d1
