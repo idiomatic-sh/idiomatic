@@ -13,7 +13,6 @@ use super::super::types::{
 use super::scratch::OxcTreeStorage;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use oxc_allocator::Address;
 use ryo_language::ProviderCapabilities;
@@ -132,7 +131,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, SessionState { consumer, storage }));
+    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
     session.open_tree(file, source)
 }
 
@@ -195,7 +194,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            SessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },
@@ -527,13 +526,7 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((
-        provider,
-        TreeSessionContext {
-            consumer: consumer,
-            storage: storage,
-        },
-    ));
+    let mut session = P::Session::from((provider, TreeSessionContext { consumer, storage }));
     session.open_tree(file, source)
 }
 

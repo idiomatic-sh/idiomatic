@@ -193,6 +193,24 @@ macro_rules! kinds {
             count
         }
     };
+    (@lexical $node:ident, $token:ident, $extra:ident) => {
+        $crate::connection::concepts::vocabulary::types::KindRange {
+            start: $crate::KindBits($crate::kinds!(@count $node)),
+            end: $crate::KindBits($crate::kinds!(
+                @checked_add
+                $crate::kinds!(@checked_add $crate::kinds!(@count $node), $crate::kinds!(@count $token)),
+                $crate::kinds!(@count $extra)
+            )),
+        }
+    };
+    (@lexical $node:ident, $token:ident) => {
+        $crate::connection::concepts::vocabulary::types::KindRange {
+            start: $crate::KindBits($crate::kinds!(@count $node)),
+            end: $crate::KindBits($crate::kinds!(
+                @checked_add $crate::kinds!(@count $node), $crate::kinds!(@count $token)
+            )),
+        }
+    };
     (@checked_add $left:expr, $right:expr) => {
         match ($left).checked_add($right) {
             Some(sum) => sum,

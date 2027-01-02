@@ -10,7 +10,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::HsSessionState;
 use crate::settings::Settings;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -20,6 +19,7 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::{BindingAccess, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, NodeLookup, SemanticEdge};
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
@@ -53,20 +53,6 @@ struct EdgeWalk<'a, T>(&'a mut EdgeConsumer, &'a T);
 impl<'a, T> From<(&'a mut EdgeConsumer, &'a T)> for EdgeWalk<'a, T> {
     fn from((consumer, tree): (&'a mut EdgeConsumer, &'a T)) -> Self {
         Self(consumer, tree)
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
     }
 }
 
@@ -156,7 +142,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((adapter, HsSessionState { consumer, storage }));
+    let mut session = P::Session::from((adapter, TreeSessionContext { consumer, storage }));
     session.open_tree(file, source)
 }
 
@@ -297,7 +283,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            HsSessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },

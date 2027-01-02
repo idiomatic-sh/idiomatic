@@ -281,7 +281,6 @@ pub(in super::super) enum HashTask<'ast> {
 }
 
 /// Upper bound on retained child-enumeration scratch capacity during `ExpressionKey` hashing.
-const SCRATCH_RETAIN_CAP: usize = 256_usize;
 
 /// Bundled reusable child and traversal-stack buffers for zero-alloc `ExpressionKey` hashing.
 pub(in super::super) struct ExprKeyBuffers<'a, 'ast> {
@@ -524,15 +523,9 @@ impl<'ast> ExprKeyHasher<'_, '_, 'ast> {
                 self.stack.push(HashTask::Node(child));
             } else {
                 self.scratch.truncate(start.0);
-                if self.scratch.capacity() > SCRATCH_RETAIN_CAP {
-                    self.scratch.shrink_to(SCRATCH_RETAIN_CAP);
-                }
             }
         } else {
             self.scratch.truncate(start.0);
-            if self.scratch.capacity() > SCRATCH_RETAIN_CAP {
-                self.scratch.shrink_to(SCRATCH_RETAIN_CAP);
-            }
         }
     }
     /// Drain `self.stack` iteratively until the entire expression subtree has been hashed.
@@ -640,9 +633,6 @@ pub(in super::super) fn expression_key_digest<'ast>(
         return state.finish_inline();
     }
     buffers.stack.clear();
-    if buffers.stack.capacity() > SCRATCH_RETAIN_CAP {
-        buffers.stack.shrink_to(SCRATCH_RETAIN_CAP);
-    }
     let mut hasher = ExprKeyHasher {
         state,
         len,

@@ -1,6 +1,7 @@
 //! Pure language-fact data returned by a native syntax tree view.
 
 use crate::author::types::ByteSlice;
+use crate::walk::concepts::syntax_stream::schema::SyntaxValue;
 use crate::{ByteSpan, FieldCode, Flag, KindBits};
 use compact_str::CompactString;
 use core::ops::Index;
@@ -378,6 +379,23 @@ impl From<String> for SyntaxFactBytes<'static> {
     #[inline]
     fn from(value: String) -> Self {
         Self::Text(value.into())
+    }
+}
+
+impl From<SyntaxValue> for SyntaxFactBytes<'static> {
+    #[inline]
+    fn from(value: SyntaxValue) -> Self {
+        match value {
+            SyntaxValue::Text(text) => Self::Text(text),
+            SyntaxValue::Expression(expr) => Self::Text(expr.shape.into()),
+            SyntaxValue::Absent
+            | SyntaxValue::Number(_)
+            | SyntaxValue::PatternStatus(_)
+            | SyntaxValue::BindingState(_)
+            | SyntaxValue::BindingAccess(_)
+            | SyntaxValue::FloatOrder { .. }
+            | SyntaxValue::Items(_) => Self::Absent,
+        }
     }
 }
 

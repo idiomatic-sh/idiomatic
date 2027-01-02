@@ -111,9 +111,6 @@ pub(super) const EXPR_STACK_RETAIN_CAP: usize = 256_usize;
 /// Upper bound on retained mapping reorder buffer bytes.
 pub(super) const EXPR_REORDER_RETAIN_BYTES: usize = 4_096_usize;
 
-/// Upper bound on empty canonical output buffer capacity after mapping completion.
-pub(super) const EXPR_OUT_HARD_CAP: usize = 65_536_usize;
-
 /// Initial ancestor stack capacity during linear preorder pointer table construction.
 pub(super) const POINTER_STACK_INIT_CAP: usize = 64_usize;
 

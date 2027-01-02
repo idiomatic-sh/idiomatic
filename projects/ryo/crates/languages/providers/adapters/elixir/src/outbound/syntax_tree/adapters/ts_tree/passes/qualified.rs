@@ -535,9 +535,6 @@ impl QualifyWalker<'_> {
                     };
                     if eflat.kind() == NodeKind::Alias {
                         self.buf.0.truncate(prefix_len);
-                        if self.buf.0.capacity() > QUALIFY_SCRATCH_CAP {
-                            self.buf.0.shrink_to(QUALIFY_SCRATCH_CAP);
-                        }
                         self.buf.0.push('.');
                         self.buf.0.extend(
                             schemas::flat_text(eflat, self.source)

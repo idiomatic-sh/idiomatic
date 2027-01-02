@@ -11,22 +11,25 @@ use super::types::{
 };
 use crate::domain::syntax::types::JsonDialect;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::JsonSessionState;
 use core::cell::{OnceCell, RefCell};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::flat_preorder::interface::SliceTreeServicePort;
+use ryo_language::walk::concepts::flat_preorder::types::{
+    PreorderNodeCount, PreorderNodeEntry, PreorderNodeIndex, PreorderSubtreeEnd,
+};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort, SyntaxTreeServicePort,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
-    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -104,13 +107,13 @@ pub(super) struct JsonTreeSessionService<'a, I, C> {
 impl<'a, I, C>
     From<(
         &'a SyntaxTreeJsoncTreeAdapter<I>,
-        JsonSessionState<'a, C, JsonTreeStorage>,
+        TreeSessionContext<'a, C, JsonTreeStorage>,
     )> for JsonTreeSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeJsoncTreeAdapter<I>,
-            JsonSessionState<'a, C, JsonTreeStorage>,
+            TreeSessionContext<'a, C, JsonTreeStorage>,
         ),
     ) -> Self {
         Self {
@@ -310,77 +313,51 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for JsonPreorderWalkService<'a, T, V> {
     }
 }
 
+impl<I: Instruments> SliceTreeServicePort for JsonTreeService<'_, I> {
+    type Node = JsonNode;
+
+    #[inline]
+    fn node_count(&self) -> PreorderNodeCount {
+        PreorderNodeCount(self.nodes.len())
+    }
+
+    #[inline]
+    fn flat_entry(&self, index: PreorderNodeIndex) -> PreorderNodeEntry {
+        if let Some(&flat) = self.nodes.get(index.0) {
+            PreorderNodeEntry {
+                kind: schemas::flat_kind_bits(flat.kind()),
+                is_leaf: schemas::flat_is_leaf(flat.kind()),
+                subtree_end: PreorderSubtreeEnd(schemas::u32_to_usize(u32::from(
+                    flat.subtree_end(),
+                ))),
+            }
+        } else {
+            PreorderNodeEntry {
+                kind: schemas::flat_kind_bits(NodeKind::JsonText),
+                is_leaf: Flag::Raised,
+                subtree_end: PreorderSubtreeEnd(self.nodes.len()),
+            }
+        }
+    }
+
+    #[inline]
+    fn make_node(&self, index: PreorderNodeIndex) -> Result<Self::Node, WalkError> {
+        Ok(JsonNode(schemas::usize_to_u32(index.0)))
+    }
+
+    #[inline]
+    fn flat_node_facts(&self, node: Self::Node) -> NodeFacts {
+        self.node(node)
+    }
+}
+
 impl<I, V> PreorderWalkServicePort for JsonPreorderWalkService<'_, JsonTreeService<'_, I>, V>
 where
     I: Instruments,
     V: PreorderVisitorServicePort<JsonNode>,
 {
     fn run(self) -> Result<(), WalkError> {
-        let (nodes, bom, source_len) = (self.tree.nodes, self.tree.bom, self.tree.source_len);
-        let (mut leaves, mut struct_depth, mut idx) =
-            (Vec::with_capacity(64_usize), 0_usize, 0_usize);
-        while idx < nodes.len() || !leaves.is_empty() {
-            if let Some(&(end, _, _)) = leaves.last()
-                && end <= idx
-            {
-                if let Some((_, node, structural)) = leaves.pop() {
-                    if structural == Flag::Raised {
-                        struct_depth = struct_depth.saturating_sub(1_usize);
-                    }
-                    self.visitor.leave(node);
-                }
-                continue;
-            }
-            let Some(&flat) = nodes.get(idx) else { break };
-            let kind = schemas::flat_kind_bits(flat.kind());
-            let leaf = schemas::flat_is_leaf(flat.kind());
-            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
-                .clamp(idx.saturating_add(1_usize), nodes.len());
-            let interest = if struct_depth > 0_usize {
-                self.visitor.structural_interest(kind)
-            } else {
-                self.visitor.interest(kind)
-            };
-            idx = match interest {
-                NodeInterest::SkipSubtree => end,
-                NodeInterest::DescendOnly => {
-                    if leaf == Flag::Lowered {
-                        idx.saturating_add(1_usize)
-                    } else {
-                        end
-                    }
-                }
-                NodeInterest::AncestorsOnly if leaf == Flag::Raised => end,
-                NodeInterest::Visit if leaf == Flag::Raised => {
-                    let node = JsonNode(schemas::usize_to_u32(idx));
-                    self.visitor
-                        .visit_leaf(node, facts::flat_node_facts(flat, bom, source_len))?;
-                    end
-                }
-                NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                    let node = JsonNode(schemas::usize_to_u32(idx));
-                    let dec = if interest == NodeInterest::AncestorsOnly {
-                        self.visitor.enter_ancestor(node, kind)?
-                    } else {
-                        self.visitor
-                            .enter(node, facts::flat_node_facts(flat, bom, source_len))?
-                    };
-                    match dec {
-                        WalkDecision::Descend => {
-                            leaves.push((end, node, Flag::Lowered));
-                            idx.saturating_add(1_usize)
-                        }
-                        WalkDecision::DescendStructuralOnly => {
-                            struct_depth = struct_depth.saturating_add(1_usize);
-                            leaves.push((end, node, Flag::Raised));
-                            idx.saturating_add(1_usize)
-                        }
-                        WalkDecision::SkipSubtree => end,
-                    }
-                }
-            };
-        }
-        Ok(())
+        ryo_language::walk_flat_preorder!(self.tree, self.visitor)
     }
 }
 

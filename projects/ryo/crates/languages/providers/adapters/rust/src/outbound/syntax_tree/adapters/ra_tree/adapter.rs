@@ -18,7 +18,6 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::labels::types::Field;
 use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::RustSessionState;
 use core::cell::OnceCell;
 use core::marker::PhantomData;
 use ra_ap_syntax::SyntaxKind;
@@ -39,6 +38,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenKindMasks, TokenSelection, TokenSignificance,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -182,13 +182,13 @@ where
 impl<'a, I, F, K, B, S, C>
     From<(
         &'a SyntaxTreeRaTreeAdapter<I, F, K, B, S>,
-        RustSessionState<'a, C, RaTreeStorage>,
+        TreeSessionContext<'a, C, RaTreeStorage>,
     )> for SyntaxTreeRaTreeReader<'a, I, F, K, B, S, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeRaTreeAdapter<I, F, K, B, S>,
-            RustSessionState<'a, C, RaTreeStorage>,
+            TreeSessionContext<'a, C, RaTreeStorage>,
         ),
     ) -> Self {
         Self {
@@ -700,19 +700,10 @@ where
             out.0.clear();
             return;
         }
-        let (mut stack, mut children) = (vec![node], NodeList(Vec::new()));
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, node, selection, out);
     }
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        let z = Offset::from(0_u32);
-        self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
+        ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported

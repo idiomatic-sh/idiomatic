@@ -61,15 +61,7 @@ where
 
 /// Static production closure bounds for pure leaf productions in the YAML grammar.
 fn grammar() -> Vec<GrammarClosure> {
-    let nodes = ryo_language::kinds!(@count Node);
-    let lexical = KindRange {
-        start: KindBits(nodes),
-        end: KindBits(
-            nodes
-                .saturating_add(ryo_language::kinds!(@count Token))
-                .saturating_add(ryo_language::kinds!(@count Extra)),
-        ),
-    };
+    let lexical = ryo_language::kinds!(@lexical Node, Token, Extra);
     let leaf_nodes = [
         Node::BlockScalar,
         Node::BooleanScalar,

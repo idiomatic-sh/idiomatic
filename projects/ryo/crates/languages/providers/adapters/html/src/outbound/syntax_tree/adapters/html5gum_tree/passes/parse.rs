@@ -20,7 +20,9 @@ impl HtmlTreeBuilder<'_> {
     /// Clear the remembered last start tag name buffer.
     pub(in super::super) fn clear_last_start_tag(&mut self) {
         self.last_start_tag.0.clear();
-        self.last_start_tag.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.last_start_tag.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.last_start_tag.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
     }
 
     /// Replace the remembered last start tag name with `bytes`.
@@ -77,13 +79,21 @@ impl HtmlTreeBuilder<'_> {
         self.cur_tag_self_closing = Flag::Lowered;
         self.cur_tag_had_attrs = Flag::Lowered;
         self.cur_tag_name.0.clear();
-        self.cur_tag_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_tag_name.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_tag_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.pending_attrs.clear();
-        self.pending_attrs.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.pending_attrs.capacity() > RETAIN_SCRATCH_CAP {
+            self.pending_attrs.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.cur_attr_name.0.clear();
-        self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_attr_name.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.cur_attr_val.0.clear();
-        self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_attr_val.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.attr_has_value = Flag::Lowered;
     }
 
@@ -91,20 +101,28 @@ impl HtmlTreeBuilder<'_> {
     pub(in super::super) fn begin_comment(&mut self) {
         self.flush_text();
         self.cur_comment.0.clear();
-        self.cur_comment.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_comment.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_comment.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
     }
 
     /// Flush text and reset doctype staging buffers.
     pub(in super::super) fn begin_doctype(&mut self) {
         self.flush_text();
         self.doctype_name.0.clear();
-        self.doctype_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.doctype_name.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.doctype_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.doctype_has_public = Flag::Lowered;
         self.doctype_public.0.clear();
-        self.doctype_public.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.doctype_public.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.doctype_public.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.doctype_has_system = Flag::Lowered;
         self.doctype_system.0.clear();
-        self.doctype_system.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.doctype_system.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.doctype_system.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.doctype_force_quirks = Flag::Lowered;
     }
 
@@ -159,7 +177,9 @@ impl HtmlTreeBuilder<'_> {
             arena_ops::append_child(self.arena, parent, idx);
         }
         self.cur_comment.0.clear();
-        self.cur_comment.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_comment.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_comment.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
     }
 
     /// Finalize the active DOCTYPE declaration into `arena` and update document quirks kind.
@@ -240,16 +260,22 @@ impl HtmlTreeBuilder<'_> {
         self.attr_name_end = self.pos;
         self.attr_has_value = Flag::Lowered;
         self.cur_attr_name.0.clear();
-        self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_attr_name.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_attr_name.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.cur_attr_val.0.clear();
-        self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.cur_attr_val.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.cur_attr_val.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
     }
 
     /// Replace the doctype public identifier buffer with `value`.
     pub(in super::super) fn set_doctype_public(&mut self, value: HtmlByteSlice<'_>) {
         self.doctype_has_public = Flag::Raised;
         self.doctype_public.0.clear();
-        self.doctype_public.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.doctype_public.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.doctype_public.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.doctype_public.0.extend_from_slice(value.0);
     }
 
@@ -257,7 +283,9 @@ impl HtmlTreeBuilder<'_> {
     pub(in super::super) fn set_doctype_system(&mut self, value: HtmlByteSlice<'_>) {
         self.doctype_has_system = Flag::Raised;
         self.doctype_system.0.clear();
-        self.doctype_system.0.shrink_to(RETAIN_SCRATCH_CAP);
+        if self.doctype_system.0.capacity() > RETAIN_SCRATCH_CAP {
+            self.doctype_system.0.shrink_to(RETAIN_SCRATCH_CAP);
+        }
         self.doctype_system.0.extend_from_slice(value.0);
     }
 

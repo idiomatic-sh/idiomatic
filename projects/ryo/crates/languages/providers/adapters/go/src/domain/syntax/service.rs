@@ -8,7 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::schema::{
-    BuiltGrammarClosure, ClosureRowSpec, LeafClosureSpec,
+    BuiltGrammarClosure, LeafClosureSpec, MappedClosureRowSpec,
 };
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use ryo_language::{GrammarClosure, Instruments, KindBits, PointName};
@@ -121,14 +121,7 @@ const LEAF_NODES: [Node; 20] = [
 ];
 
 /// Contiguous lexical token and extra kind range for Go.
-const LEXICAL_RANGE: KindRange = KindRange {
-    start: KindBits(ryo_language::kinds!(@count Node)),
-    end: KindBits(
-        ryo_language::kinds!(@count Node)
-            .saturating_add(ryo_language::kinds!(@count Token))
-            .saturating_add(ryo_language::kinds!(@count Extra)),
-    ),
-};
+const LEXICAL_RANGE: KindRange = ryo_language::kinds!(@lexical Node, Token, Extra);
 
 /// Static production closures derived directly from `tree-sitter-go 0.25.0`.
 fn grammar() -> Vec<GrammarClosure> {
@@ -208,13 +201,12 @@ fn closure_row(
     descendants: &[Node],
     lexical: KindRange,
 ) -> GrammarClosure {
-    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
-    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
-    BuiltGrammarClosure::from(ClosureRowSpec {
+    BuiltGrammarClosure::from(MappedClosureRowSpec {
         root,
-        children: &child_bits,
-        descendants: &desc_bits,
+        children,
+        descendants,
         lexical,
+        map_kind: node_bits,
     })
     .0
 }

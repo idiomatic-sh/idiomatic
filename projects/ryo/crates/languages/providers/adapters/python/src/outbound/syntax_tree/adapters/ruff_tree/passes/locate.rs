@@ -16,9 +16,6 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::NodeLookup;
 use ryo_language::{FieldCode, Offset};
 
-/// High-water capacity cap for caller-supplied ancestor chains after failed-descent truncation.
-const ANCESTORS_RETAIN_CAP: usize = 256_usize;
-
 /// Index of a cached `PyNode` inside `LocateCache::node_arena`.
 #[derive(Clone, Copy, Debug)]
 #[repr(transparent)]
@@ -187,9 +184,6 @@ impl<'ast> AncestorSink<'_, 'ast> {
     fn rollback(&mut self, mark: AncestorMark) {
         if let Self::Record(buf) = self {
             buf.truncate(mark.0);
-            if buf.capacity() > ANCESTORS_RETAIN_CAP {
-                buf.shrink_to(ANCESTORS_RETAIN_CAP);
-            }
         }
     }
 

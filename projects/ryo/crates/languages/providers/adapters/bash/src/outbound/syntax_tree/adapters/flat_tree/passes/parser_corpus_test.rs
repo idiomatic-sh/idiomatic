@@ -5,7 +5,6 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::node::factory as node_factory;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::BashSessionState;
 use crate::settings::{Settings, Version};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
@@ -13,10 +12,12 @@ use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePor
 use ryo_language::walk::concepts::lexical_scope::factory as lexical_scope_factory;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeList, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -34,20 +35,6 @@ struct FactAuditWalk<'a, T>(&'a mut FactAuditConsumer, &'a T);
 impl<'a, T> From<(&'a mut FactAuditConsumer, &'a T)> for FactAuditWalk<'a, T> {
     fn from((consumer, tree): (&'a mut FactAuditConsumer, &'a T)) -> Self {
         Self(consumer, tree)
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
     }
 }
 
@@ -132,7 +119,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort + 'a,
 {
-    P::Session::from((adapter, BashSessionState { consumer, storage }))
+    P::Session::from((adapter, TreeSessionContext { consumer, storage }))
 }
 
 fn run_np26_and_np27() -> Result<&'static str, WalkError> {

@@ -6,16 +6,17 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::adapters::ts_yaml::factory as ts_yaml_factory;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::YamlSessionState;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     NodeList, SyntaxTokenList, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
@@ -43,20 +44,6 @@ struct TreeInspectWalk<'a, T>(&'a mut TreeInspectConsumer, &'a T);
 impl<'a, T> From<(&'a mut TreeInspectConsumer, &'a T)> for TreeInspectWalk<'a, T> {
     fn from((consumer, tree): (&'a mut TreeInspectConsumer, &'a T)) -> Self {
         Self(consumer, tree)
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
     }
 }
 
@@ -170,7 +157,7 @@ fn open_for_inspect<P: SyntaxTreeOutboundPort>(adapter: &P, yaml: &str) -> TreeI
     let status = {
         let mut session = P::Session::from((
             adapter,
-            YamlSessionState {
+            TreeSessionContext {
                 consumer: &mut consumer,
                 storage: &mut storage,
             },

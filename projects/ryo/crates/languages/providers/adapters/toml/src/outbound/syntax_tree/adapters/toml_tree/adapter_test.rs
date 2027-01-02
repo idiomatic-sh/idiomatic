@@ -11,7 +11,6 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::TomlSessionState;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
@@ -22,6 +21,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::{
     PreorderVisitorServicePort, PreorderWalkServicePort as _, SyntaxTreeServicePort,
 };
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     FieldChild, NodeFacts, NodeInterest, NodeList, SyntaxFactBytesView, SyntaxTokenList,
     TokenSelection, WalkDecision,
@@ -44,20 +44,6 @@ use ryo_language::{
 };
 use ryo_language::{ProviderCapabilities, RawNameNormalization, SyntaxPropertyMask};
 use std::sync::Arc;
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
 
 macro_rules! impl_toml_consumer {
     ($consumer:ty, $walk:ident) => {
@@ -172,7 +158,7 @@ where
     let mut storage = adapter.storage();
     P::Session::from((
         adapter,
-        TomlSessionState {
+        TreeSessionContext {
             consumer,
             storage: &mut storage,
         },
@@ -410,7 +396,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            TomlSessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },

@@ -14,7 +14,6 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::ProviderCapabilities;
@@ -23,6 +22,7 @@ use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
 };
@@ -51,20 +51,6 @@ struct NoopWalk<'a, T>(&'a mut NoopConsumer, &'a T);
 impl<'a, T> From<(&'a mut NoopConsumer, &'a T)> for NoopWalk<'a, T> {
     fn from((consumer, tree): (&'a mut NoopConsumer, &'a T)) -> Self {
         Self(consumer, tree)
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
     }
 }
 
@@ -134,7 +120,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            SessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },
@@ -247,7 +233,7 @@ where
     let status = {
         let mut session = P::Session::from((
             adapter,
-            SessionState {
+            TreeSessionContext {
                 consumer: &mut consumer,
                 storage: &mut storage,
             },

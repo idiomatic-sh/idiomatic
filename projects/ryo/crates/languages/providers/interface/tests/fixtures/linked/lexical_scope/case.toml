@@ -7,6 +7,7 @@ producer = "Handwritten language-interface fixture covering all four core servic
 
 [components]
 "language.connection" = "src/connection/service.rs"
+"language.walk.flat_preorder" = "src/walk/concepts/flat_preorder/service.rs"
 "language.walk.lexical_scope" = "src/walk/concepts/lexical_scope/service.rs"
 "language.walk.token_collector" = "src/walk/concepts/token_collector/service.rs"
 "language.author.decoded" = "src/author/concepts/decoded/service.rs"
@@ -15,6 +16,7 @@ producer = "Handwritten language-interface fixture covering all four core servic
 
 [entry_clocks]
 "language.connection" = "ryo_language::connection::service::ConnectionService.validate_source"
+"language.walk.flat_preorder" = "ryo_language::walk::concepts::flat_preorder::service::FlatPreorderService.walk"
 "language.walk.lexical_scope" = "ryo_language::walk::concepts::lexical_scope::service::LexicalScopeService.query"
 "language.walk.token_collector" = "ryo_language::walk::concepts::token_collector::service::TokenCollectorService.collect_span_tokens"
 "language.author.decoded" = "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text"
@@ -23,6 +25,7 @@ producer = "Handwritten language-interface fixture covering all four core servic
 
 [operations]
 "language.connection" = 1
+"language.walk.flat_preorder" = 1
 "language.walk.lexical_scope" = 1
 "language.walk.token_collector" = 1
 "language.author.decoded" = 1
@@ -31,6 +34,7 @@ producer = "Handwritten language-interface fixture covering all four core servic
 
 [expected_outputs]
 "language.connection" = ["validated-ok"]
+"language.walk.flat_preorder" = ["walk-count"]
 "language.walk.lexical_scope" = ["scope-count"]
 "language.walk.token_collector" = ["token-count"]
 "language.author.decoded" = ["decoded-ok"]
@@ -40,6 +44,12 @@ producer = "Handwritten language-interface fixture covering all four core servic
 [[points]]
 operation = "language.connection"
 point = "ryo_language::connection::service::ConnectionService.validate_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.flat_preorder"
+point = "ryo_language::walk::concepts::flat_preorder::service::FlatPreorderService.walk"
 calls = 1
 counts = {}
 

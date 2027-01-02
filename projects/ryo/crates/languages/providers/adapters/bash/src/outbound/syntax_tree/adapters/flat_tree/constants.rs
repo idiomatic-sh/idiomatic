@@ -215,9 +215,6 @@ pub(super) const COMMENTS_RETAIN_CAP: usize = 256_usize;
 /// Retained syntax-error diagnostic buffer capacity cap in worker-local `FlatTreeStorage`.
 pub(super) const DIAGNOSTICS_RETAIN_CAP: usize = 64_usize;
 
-/// Maximum retained byte capacity for the per-file `ExpressionKey` scratch buffer.
-pub(super) const EXPR_KEY_SCRATCH_CAP: usize = 4_096_usize;
-
 /// Standard POSIX and GNU Bash shell environment variables (GNU Bash Manual §5.2).
 pub(super) const BASH_BUILTIN_VARIABLES: &[&str] = &[
     "_",

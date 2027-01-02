@@ -197,9 +197,6 @@ impl DecorationCollector {
             }
             let range = first.text_range().cover(last.text_range());
             self.key.0.truncate(prefix_len);
-            if self.key.0.capacity() > 512_usize && self.key.0.is_empty() {
-                self.key.0.shrink_to(512_usize);
-            }
             self.key.0.push('/');
             match parts {
                 [value, eq, prefix @ ..] if eq.kind() == SyntaxKind::EQ => {

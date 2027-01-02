@@ -392,9 +392,6 @@ impl<'a> KeyEncoder<'a> {
         self.tmp.0.push(')');
         self.spans.truncate(StackPos(split));
         self.buf.0.truncate(base_start);
-        if self.buf.0.capacity() > ENCODE_BUF_RETAIN_CAP {
-            self.buf.0.shrink_to(ENCODE_BUF_RETAIN_CAP);
-        }
         let new_start = SlicePos(self.buf.0.len());
         self.buf.0.push_str(&self.tmp.0);
         self.spans.push(EncodedSpan {

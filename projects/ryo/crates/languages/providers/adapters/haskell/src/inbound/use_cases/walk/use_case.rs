@@ -2,7 +2,6 @@
 
 use crate::domain::syntax::interface::SyntaxServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::HsSessionState;
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -101,7 +100,7 @@ where
     ) -> Result<SyntaxAcceptance, WalkError> {
         let mut inner = Tr::Session::from((
             &self.worker.tree,
-            HsSessionState {
+            TreeSessionContext {
                 consumer: &mut *self.consumer,
                 storage: &mut *self.storage,
             },

@@ -8,6 +8,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeList;
 use ryo_language::walk::concepts::syntax_tree_provider::interface::{
     SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort as _,
@@ -31,20 +32,6 @@ struct CountWalk<'a, T>(&'a mut CountConsumer, &'a T);
 impl<'a, T> From<(&'a mut CountConsumer, &'a T)> for CountWalk<'a, T> {
     fn from((consumer, tree): (&'a mut CountConsumer, &'a T)) -> Self {
         Self(consumer, tree)
-    }
-}
-
-struct NoopLexicalWalk;
-
-impl<'a, L> From<(&'a mut CountConsumer, &'a L)> for NoopLexicalWalk {
-    fn from((_consumer, _lexical): (&'a mut CountConsumer, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
     }
 }
 
@@ -121,13 +108,7 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort,
 {
-    let mut session = P::Session::from((
-        provider,
-        TreeSessionContext {
-            consumer: consumer,
-            storage: storage,
-        },
-    ));
+    let mut session = P::Session::from((provider, TreeSessionContext { consumer, storage }));
     session.open_tree(
         NameText::from("sample.py"),
         ByteSlice::from(b"def f():\n    pass\n".as_slice()),

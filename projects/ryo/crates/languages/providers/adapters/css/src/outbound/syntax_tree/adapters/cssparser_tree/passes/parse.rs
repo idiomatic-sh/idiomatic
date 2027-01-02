@@ -206,7 +206,9 @@ impl ParseArena<'_> {
     pub(in super::super) fn finish_root(&mut self) {
         self.cursor = self.cursor.max(SourcePos(self.source.0.len()));
         self.storage.open_stack.clear();
-        self.storage.open_stack.shrink_to(64);
+        if self.storage.open_stack.capacity() > 64_usize {
+            self.storage.open_stack.shrink_to(64_usize);
+        }
     }
     /// Record a syntax recovery diagnostic span.
     pub(in super::super) fn record_diagnostic(&mut self, before: SourcePos, after: SourcePos) {

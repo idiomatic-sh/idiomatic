@@ -9,6 +9,7 @@ use ryo_language::walk::concepts::syntax_stream::schema::{
     Compatibility, ExpressionKeyPair, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     DirectiveEffect, DirectiveTarget, NodeList, ScopedDirective, ScopedDirectiveList,
 };
@@ -20,20 +21,6 @@ use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort,
 };
 use ryo_language::{ByteSpan, Offset, SyntaxAcceptance, SyntaxProperty};
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from((_consumer, _lexical): (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
 
 /// Consumer probing a single `SyntaxProperty` at an exact byte span.
 struct ExprProbe {
@@ -109,13 +96,7 @@ where
     P: SyntaxTreeProviderServicePort,
     C: TreeConsumerServicePort + 'a,
 {
-    P::Session::from((
-        provider,
-        TreeSessionContext {
-            consumer: consumer,
-            storage: storage,
-        },
-    ))
+    P::Session::from((provider, TreeSessionContext { consumer, storage }))
 }
 
 /// Probe a single `SyntaxProperty` on one wrapped Rust expression.

@@ -11,7 +11,6 @@ use super::types::{
 use crate::domain::syntax::types::{self as syntax_types, Kind, MarkdownFileRecognition};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use core::cell::OnceCell;
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
@@ -27,6 +26,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
     TokenKindMasks, TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -139,13 +139,13 @@ where
 impl<'a, I, C>
     From<(
         &'a SyntaxTreePulldownTreeAdapter<I>,
-        SessionState<'a, C, MdStorage>,
+        TreeSessionContext<'a, C, MdStorage>,
     )> for MdSessionService<'a, I, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreePulldownTreeAdapter<I>,
-            SessionState<'a, C, MdStorage>,
+            TreeSessionContext<'a, C, MdStorage>,
         ),
     ) -> Self {
         Self {
@@ -335,11 +335,16 @@ where
         };
         let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
         let mut structural_only_depth = StructuralDepth(0_usize);
-        let root_leave = match self.visitor.interest(root_bits) {
+        let root_interest = self.visitor.interest(root_bits);
+        let root_leave = match root_interest {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => FrameLeave::None,
             NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                let decision = self.visitor.enter(root, record_facts(root_rec))?;
+                let decision = if root_interest == NodeInterest::AncestorsOnly {
+                    self.visitor.enter_ancestor(root, root_bits)?
+                } else {
+                    self.visitor.enter(root, record_facts(root_rec))?
+                };
                 let MdEnterStep::Descend { leave, depth } =
                     md_decision_step(decision, root, structural_only_depth)
                 else {

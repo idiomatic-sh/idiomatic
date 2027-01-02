@@ -10,13 +10,16 @@ use super::types::{
     ExScopeAction, ExSourceText, ExSpanKey, ExTreeInput, ExTreePoint, ExTreeStorage, ScratchCap,
 };
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::ElixirSessionState;
 use core::cell::{OnceCell, RefCell};
 use core::marker::PhantomData;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::flat_preorder::interface::SliceTreeServicePort;
+use ryo_language::walk::concepts::flat_preorder::types::{
+    PreorderNodeCount, PreorderNodeEntry, PreorderNodeIndex, PreorderSubtreeEnd,
+};
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
     AnchorSpan, DeclOutcome, DeclPlacement, DeclSpec, RefSpec, ScopeId, SemanticAnchorQuery,
@@ -28,11 +31,11 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
-    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, WalkDecision,
+    KindMask, NodeFacts, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -130,13 +133,13 @@ pub(super) struct ExTreeSessionService<'a, I, F, S, C> {
 impl<'a, I, F, S, C>
     From<(
         &'a SyntaxTreeTsTreeAdapter<I, F, S>,
-        ElixirSessionState<'a, C, ExTreeStorage>,
+        TreeSessionContext<'a, C, ExTreeStorage>,
     )> for ExTreeSessionService<'a, I, F, S, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeTsTreeAdapter<I, F, S>,
-            ElixirSessionState<'a, C, ExTreeStorage>,
+            TreeSessionContext<'a, C, ExTreeStorage>,
         ),
     ) -> Self {
         Self {
@@ -161,6 +164,44 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for ExPreorderWalkService<'a, T, V> {
     }
 }
 
+impl<I, F, S> SliceTreeServicePort for ExTreeReader<'_, '_, I, F, S>
+where
+    I: Instruments,
+    F: Fn(I, ByteSpan) -> S + Clone + Send + Sync + 'static,
+    S: LexicalScopeServicePort + 'static,
+{
+    type Node = ExNode;
+
+    #[inline]
+    fn node_count(&self) -> PreorderNodeCount {
+        PreorderNodeCount(self.nodes.len())
+    }
+
+    #[inline]
+    fn flat_entry(&self, index: PreorderNodeIndex) -> PreorderNodeEntry {
+        let flat = if let Some(&entry) = self.nodes.get(index.0) {
+            entry
+        } else {
+            self.root_node
+        };
+        PreorderNodeEntry {
+            kind: schemas::flat_kind_bits(flat.kind()),
+            is_leaf: schemas::flat_is_leaf(flat.kind()),
+            subtree_end: PreorderSubtreeEnd(schemas::u32_to_usize(u32::from(flat.subtree_end()))),
+        }
+    }
+
+    #[inline]
+    fn make_node(&self, index: PreorderNodeIndex) -> Result<Self::Node, WalkError> {
+        Ok(ExNode(schemas::try_node_index(index.0)?))
+    }
+
+    #[inline]
+    fn flat_node_facts(&self, node: Self::Node) -> NodeFacts {
+        self.node(node)
+    }
+}
+
 impl<I, F, S, V> PreorderWalkServicePort
     for ExPreorderWalkService<'_, ExTreeReader<'_, '_, I, F, S>, V>
 where
@@ -170,72 +211,7 @@ where
     V: PreorderVisitorServicePort<ExNode>,
 {
     fn run(self) -> Result<(), WalkError> {
-        let (nodes, operators) = (self.tree.nodes, self.tree.operators);
-        let mut leaves = Vec::with_capacity(64_usize);
-        let mut struct_depth = 0_usize;
-        let mut idx = 0_usize;
-        while idx < nodes.len() || !leaves.is_empty() {
-            if let Some(&(end, _, _)) = leaves.last()
-                && end <= idx
-            {
-                if let Some((_, node, structural)) = leaves.pop() {
-                    if structural == Flag::Raised {
-                        struct_depth = struct_depth.saturating_sub(1_usize);
-                    }
-                    self.visitor.leave(node);
-                }
-                continue;
-            }
-            let Some(&flat) = nodes.get(idx) else { break };
-            let kind = schemas::flat_kind_bits(flat.kind());
-            let leaf = schemas::flat_is_leaf(flat.kind());
-            let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
-                .clamp(idx.saturating_add(1_usize), nodes.len());
-            let interest = if struct_depth > 0_usize {
-                self.visitor.structural_interest(kind)
-            } else {
-                self.visitor.interest(kind)
-            };
-            idx = match interest {
-                NodeInterest::SkipSubtree => end,
-                NodeInterest::DescendOnly => {
-                    if leaf == Flag::Lowered {
-                        idx.saturating_add(1_usize)
-                    } else {
-                        end
-                    }
-                }
-                NodeInterest::AncestorsOnly if leaf == Flag::Raised => end,
-                NodeInterest::Visit if leaf == Flag::Raised => {
-                    let node = ExNode(schemas::try_node_index(idx)?);
-                    self.visitor
-                        .visit_leaf(node, schemas::flat_facts(operators, node, flat))?;
-                    end
-                }
-                NodeInterest::AncestorsOnly | NodeInterest::Visit => {
-                    let node = ExNode(schemas::try_node_index(idx)?);
-                    let dec = if interest == NodeInterest::AncestorsOnly {
-                        self.visitor.enter_ancestor(node, kind)?
-                    } else {
-                        self.visitor
-                            .enter(node, schemas::flat_facts(operators, node, flat))?
-                    };
-                    match dec {
-                        WalkDecision::Descend => {
-                            leaves.push((end, node, Flag::Lowered));
-                            idx.saturating_add(1_usize)
-                        }
-                        WalkDecision::DescendStructuralOnly => {
-                            struct_depth = struct_depth.saturating_add(1_usize);
-                            leaves.push((end, node, Flag::Raised));
-                            idx.saturating_add(1_usize)
-                        }
-                        WalkDecision::SkipSubtree => end,
-                    }
-                }
-            };
-        }
-        Ok(())
+        ryo_language::walk_flat_preorder!(self.tree, self.visitor)
     }
 }
 
@@ -591,21 +567,11 @@ where
             out.0.clear();
             return;
         }
-        let mut stack = vec![node];
-        let mut children = NodeList(Vec::new());
-        while let Some(cur) = stack.pop() {
-            self.tokens(cur, selection, out);
-            if self.is_leaf(cur) == Flag::Lowered {
-                children.0.clear();
-                self.children(cur, &mut children);
-                stack.extend(children.0.iter().rev().copied());
-            }
-        }
+        ryo_language::collect_tree_tokens!(self, node, selection, out);
     }
 
     fn file_tokens(&self, selection: TokenSelection, out: &mut SyntaxTokenList) {
-        let z = Offset::from(0_u32);
-        self.span_tokens(self.root(), ByteSpan { start: z, end: z }, selection, out);
+        ryo_language::collect_tree_tokens!(self, self.root(), selection, out);
     }
     #[inline]
     fn absent_node_mask(&self) -> AbsentNodeMask {

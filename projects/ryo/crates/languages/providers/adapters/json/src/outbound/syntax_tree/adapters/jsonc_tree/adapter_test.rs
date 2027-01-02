@@ -8,7 +8,6 @@ use crate::domain::syntax::types::{self as syntax_types, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::JsonSessionState;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -16,6 +15,7 @@ use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
+use ryo_language::walk::concepts::syntax_tree::interface_test::NoopLexicalWalk;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     KindMask, NodeList, SyntaxFactBytesView, SyntaxToken, SyntaxTokenList, TokenSelection,
     TokenSignificance,
@@ -40,20 +40,6 @@ use ryo_language::{ProviderCapabilities, RawNameNormalization};
 use ryo_parser::tree::types::FlatNode;
 use ryo_parser_json::{Field, NodeKind, RETAIN_NODE_CAP};
 use std::sync::Arc;
-
-struct NoopLexicalWalk;
-
-impl<'a, C, L> From<(&'a mut C, &'a L)> for NoopLexicalWalk {
-    fn from(_: (&'a mut C, &'a L)) -> Self {
-        Self
-    }
-}
-
-impl TreeWalkServicePort for NoopLexicalWalk {
-    fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
-    }
-}
 
 macro_rules! impl_tree_consumer {
     ($consumer:ty, $walk:ident) => {
@@ -106,7 +92,7 @@ where
     let mut consumer = NoopConsumer::default();
     let status = P::Session::from((
         adapter,
-        JsonSessionState {
+        TreeSessionContext {
             consumer: &mut consumer,
             storage: &mut storage,
         },
@@ -129,7 +115,7 @@ where
     P: SyntaxTreeOutboundPort,
     C: TreeConsumerServicePort,
 {
-    P::Session::from((adapter, JsonSessionState { consumer, storage }))
+    P::Session::from((adapter, TreeSessionContext { consumer, storage }))
         .open_tree(NameText::from(file), ByteSlice::from(source))
 }
 
@@ -560,7 +546,7 @@ impl<'a, P: SyntaxTreeOutboundPort, C: TreeConsumerServicePort + 'a>
     ) -> Self {
         Self(P::Session::from((
             &provider.0,
-            JsonSessionState {
+            TreeSessionContext {
                 consumer: context.consumer,
                 storage: context.storage,
             },

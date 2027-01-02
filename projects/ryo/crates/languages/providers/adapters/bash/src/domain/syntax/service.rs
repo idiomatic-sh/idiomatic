@@ -68,15 +68,7 @@ where
 /// Includes all tokens and extras so lexical/extra queries are never pruned, while
 /// allowing the engine to skip descending into pure terminal AST productions.
 fn grammar() -> Vec<GrammarClosure> {
-    let nodes = ryo_language::kinds!(@count Node);
-    let lexical = KindRange {
-        start: KindBits(nodes),
-        end: KindBits(
-            nodes
-                .saturating_add(ryo_language::kinds!(@count Token))
-                .saturating_add(ryo_language::kinds!(@count Extra)),
-        ),
-    };
+    let lexical = ryo_language::kinds!(@lexical Node, Token, Extra);
     let leaf_nodes = [
         Node::AnsiCString,
         Node::ExtglobPattern,

@@ -19,7 +19,6 @@ use super::types::{
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeServicePort;
 use crate::outbound::syntax_tree::interface::SyntaxTreeOutboundPort;
-use crate::outbound::syntax_tree::types::SessionState;
 use crate::settings::Settings;
 use core::cell::{Cell, OnceCell, RefCell};
 use ruff_python_ast::token::Token as RuffToken;
@@ -38,6 +37,7 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
+use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
 use ryo_language::walk::concepts::tree_consumer::interface::{
     TreeConsumerServicePort, TreeWalkServicePort as _,
 };
@@ -125,13 +125,13 @@ pub(super) struct RuffTreeSessionService<'a, I, G, C> {
 impl<'a, I, G, C>
     From<(
         &'a SyntaxTreeRuffTreeAdapter<I, G>,
-        SessionState<'a, C, RuffTreeStorage>,
+        TreeSessionContext<'a, C, RuffTreeStorage>,
     )> for RuffTreeSessionService<'a, I, G, C>
 {
     fn from(
         (adapter, state): (
             &'a SyntaxTreeRuffTreeAdapter<I, G>,
-            SessionState<'a, C, RuffTreeStorage>,
+            TreeSessionContext<'a, C, RuffTreeStorage>,
         ),
     ) -> Self {
         Self {

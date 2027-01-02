@@ -65,9 +65,6 @@ impl PatternBindings {
     fn exit_root(&mut self) {
         if let Some(mark) = self.frame_marks.pop() {
             self.entries.truncate(mark.0);
-            if self.entries.capacity() > SEMANTIC_AUX_SOFT_CAP {
-                self.entries.shrink_to(SEMANTIC_AUX_SOFT_CAP);
-            }
         }
     }
 

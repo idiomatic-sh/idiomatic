@@ -14,7 +14,7 @@ use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::schema::{
-    BuiltGrammarClosure, ClosureRowSpec, LeafClosureSpec,
+    BuiltGrammarClosure, LeafClosureSpec, MappedClosureRowSpec,
 };
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use strum::IntoEnumIterator as _;
@@ -59,14 +59,7 @@ impl<I: Instruments, F: FieldsServicePort> SyntaxServicePort for SyntaxService<I
 }
 
 /// Contiguous kind-code range covering every TypeScript lexical token and extra kind.
-const LEXICAL_KINDS: KindRange = KindRange {
-    start: KindBits(ryo_language::kinds!(@count Node)),
-    end: KindBits(
-        ryo_language::kinds!(@count Node)
-            + ryo_language::kinds!(@count Token)
-            + ryo_language::kinds!(@count Extra),
-    ),
-};
+const LEXICAL_KINDS: KindRange = ryo_language::kinds!(@lexical Node, Token, Extra);
 
 /// Map one TypeScript `Node` to its dense vocabulary `KindBits`.
 #[inline]
@@ -178,13 +171,12 @@ fn closure_row(
     descendants: &[Node],
     lexical: KindRange,
 ) -> GrammarClosure {
-    let child_bits: Vec<KindBits> = children.iter().copied().map(node_bits).collect();
-    let desc_bits: Vec<KindBits> = descendants.iter().copied().map(node_bits).collect();
-    BuiltGrammarClosure::from(ClosureRowSpec {
+    BuiltGrammarClosure::from(MappedClosureRowSpec {
         root,
-        children: &child_bits,
-        descendants: &desc_bits,
+        children,
+        descendants,
         lexical,
+        map_kind: node_bits,
     })
     .0
 }

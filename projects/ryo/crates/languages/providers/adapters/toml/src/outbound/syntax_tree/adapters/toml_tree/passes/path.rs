@@ -177,7 +177,9 @@ impl PathBuilder {
     /// Format and intern one raw decoded key segment under `parent`.
     fn push_key_segment(&mut self, parent: ParentPath, raw_segment: TomlText<'_>) -> ParentPath {
         self.seg_scratch.0.clear();
-        self.seg_scratch.0.shrink_to(256_usize);
+        if self.seg_scratch.0.capacity() > 256_usize {
+            self.seg_scratch.0.shrink_to(256_usize);
+        }
         schemas::push_canonical_segment(raw_segment, &mut self.seg_scratch);
         match self.intern_segment_scratch() {
             InternOutcome::Interned(seg_id) => self.child_path(parent, PathSegment::Text(seg_id)),
