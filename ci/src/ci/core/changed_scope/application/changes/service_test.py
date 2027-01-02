@@ -61,6 +61,8 @@ def test_a_change_to_root_only_documents_runs_no_products() -> None:
         "tastemaker/specs/ci/0.3.12/CHANGELOG.md",
         "tastemaker.lock",
         ".vale.ini",
+        ".github/workflows/nightly.yml",
+        ".github/workflows/release.yml",
     ],
 )
 def test_root_only_ci_paths_skip_product_jobs_and_preserve_crate_scope(path: str) -> None:
@@ -341,7 +343,8 @@ CANARIES = (CrateTarget("ryo", "table"), CrateTarget("tastemaker", "core"), Crat
     "path",
     [
         "ci/src/ci/core/changed_scope/domain/changes/service.py",
-        ".github/workflows/nightly.yml",
+        ".github/workflows/check.yml",
+        ".github/scripts/sccache-gha.js",
         "ci/pyproject.toml",
         "ci/uv.lock",
         "asymptote.toml",
@@ -448,10 +451,45 @@ def test_workspace_and_crate_rows_follow_the_reverse_dependency_closure():
     (crate_row,) = selection.crate_rows(selection.execute(Request("pull_request", "")).crates)
     assert crate_row == {
         "product": "ryo",
+        "label": "ryo",
         "groups": "crate/engine,crate/sdk",
         "package": row["packages"],
         "first": True,
     }
+
+
+@pytest.mark.parametrize("count", [1, 4, 8])
+def test_crate_rows_keep_up_to_eight_affected_crates_in_one_shard(count: int) -> None:
+    declared = tuple((f"c{i}", f"idiomatic-sh-ryo-c{i}") for i in range(count))
+    selection = replace(job(), manifest=FakeManifest(declared={"ryo": declared}))
+    crates = tuple(CrateTarget("ryo", short) for short, _ in declared)
+    (row,) = selection.crate_rows(crates)
+    assert row == {
+        "product": "ryo",
+        "label": "ryo",
+        "groups": ",".join(f"crate/{short}" for short, _ in declared),
+        "package": ",".join(pkg for _, pkg in declared),
+        "first": True,
+    }
+
+
+@pytest.mark.parametrize(("count", "expected_shards"), [(9, 2), (16, 2), (17, 3), (24, 3), (25, 4), (32, 4), (36, 4)])
+def test_crate_rows_shard_large_products_into_balanced_asymptote_group_rows(count: int, expected_shards: int) -> None:
+    declared = tuple((f"c{i}", f"idiomatic-sh-ryo-c{i}") for i in range(count))
+    selection = replace(job(), manifest=FakeManifest(declared={"ryo": declared}))
+    crates = tuple(CrateTarget("ryo", short) for short, _ in declared)
+    rows = selection.crate_rows(crates)
+    assert len(rows) == expected_shards
+    assert [row["label"] for row in rows] == [f"ryo {i + 1}/{expected_shards}" for i in range(expected_shards)]
+    assert [row["first"] for row in rows] == [i == 0 for i in range(expected_shards)]
+    sizes = [len(str(row["groups"]).split(",")) for row in rows]
+    assert max(sizes) - min(sizes) <= 1
+    seen_groups = [group for row in rows for group in str(row["groups"]).split(",")]
+    seen_packages = [pkg for row in rows for pkg in str(row["package"]).split(",")]
+    assert len(seen_groups) == len(set(seen_groups)) == count
+    assert set(seen_groups) == {f"crate/{short}" for short, _ in declared}
+    assert len(seen_packages) == len(set(seen_packages)) == count
+    assert set(seen_packages) == {pkg for _, pkg in declared}
 
 
 @pytest.mark.parametrize(

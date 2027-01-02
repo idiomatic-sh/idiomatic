@@ -235,7 +235,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: uv run --project ci --locked ci lint_architecture suite --hosted --timings --root "projects/$PRODUCT" --groups architecture-rules
   check-cross-os:
-    name: check-cross-os (${{ matrix.crate.product }}, ${{ matrix.runner }})
+    name: check-cross-os (${{ matrix.crate.label }}, ${{ matrix.runner }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-cross-os')
     strategy:
@@ -309,7 +309,7 @@ jobs:
           CHECK_GROUPS: cross-os
         run: uv run --project ci --locked ci acceptance_test suite --hosted --timings --root "projects/$PRODUCT" --groups "$CHECK_GROUPS"
   check-coverage:
-    name: check-coverage (${{ matrix.product }})
+    name: check-coverage (${{ matrix.label }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'check-coverage')
     strategy:
@@ -562,7 +562,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
         run: uv run --project ci --locked ci lint_code suite --hosted --timings --root "projects/$PRODUCT" --groups msrv
   crate:
-    name: crate (${{ matrix.product }})
+    name: crate (${{ matrix.label }})
     needs: changes
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !contains(fromJSON(needs.changes.outputs.skips), 'crate')
     strategy:

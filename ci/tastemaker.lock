@@ -17,7 +17,7 @@ path = "tastemaker"
 
 [packages."idiomatic.ci".rules]
 command-core = "0.1.0"
-concept-vocabulary = "0.1.0"
+concept-vocabulary = ["0.1.0", "0.1.1"]
 feature-job = "0.1.0"
 feature-pair = "0.1.0"
 feature-policy = "0.1.0"
@@ -32,7 +32,7 @@ feature-cli = "0.1.0"
 feature-core = "0.1.1"
 kernel-lib = "0.1.0"
 kernel-port = "0.1.0"
-workspace = "0.1.1"
+workspace = "0.1.2"
 
 [packages."idiomatic.ci".templates]
 application-service-port = "0.1.0"

@@ -68,7 +68,7 @@ def test_a_ryo_only_pull_request_selects_only_affected_ryo_crates(capsys, monkey
     assert run(["--event=pull_request", "--product="], job("projects/ryo/crates/engine/src/lib.rs")) == 0
     printed, said = capsys.readouterr()
     assert said == ""
-    rows = '[{"product":"ryo","groups":"crate/engine,crate/sdk","package":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk","first":true}]'
+    rows = '[{"product":"ryo","label":"ryo","groups":"crate/engine,crate/sdk","package":"idiomatic-sh-ryo-engine,idiomatic-sh-ryo-sdk","first":true}]'
     assert printed.splitlines() == [
         'products=["ryo"]',
         'lint_products=["ryo"]',
@@ -89,7 +89,7 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     output.write_text("before=1\n")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     assert run(["--event=workflow_dispatch", "--product=tastemaker"], job()) == 0
-    rows = '[{"product":"tastemaker","groups":"crate/core,crate/cli","package":"idiomatic-sh-tastemaker-core,idiomatic-sh-tastemaker","first":true}]'
+    rows = '[{"product":"tastemaker","label":"tastemaker","groups":"crate/core,crate/cli","package":"idiomatic-sh-tastemaker-core,idiomatic-sh-tastemaker","first":true}]'
     assert output.read_text().splitlines() == [
         "before=1",
         'products=["tastemaker"]',
@@ -144,7 +144,7 @@ def parse(argv):
 
 def test_workflows_add_canaries_without_claiming_release_or_coverage(capsys, monkeypatch):
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    for path in (".github/workflows/release.yml", ".github/workflows/nightly.yml", ".github/actionlint.yaml"):
+    for path in (".github/workflows/check.yml", ".github/scripts/sccache-gha.js", ".github/actionlint.yaml"):
         assert run(["--event=pull_request"], job(path)) == 0
         outputs = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
         assert outputs["products"] == outputs["coverage"] == outputs["workspaces"] == "[]"
@@ -156,6 +156,22 @@ def test_workflows_add_canaries_without_claiming_release_or_coverage(capsys, mon
             "check-gates",
             "check-tests",
             "check-msrv",
+            "check-perf",
+        ]
+    for root_only_workflow in (".github/workflows/nightly.yml", ".github/workflows/release.yml"):
+        assert run(["--event=pull_request"], job(root_only_workflow)) == 0
+        outputs = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+        assert outputs["products"] == outputs["crates"] == outputs["cross_os"] == outputs["coverage"] == "[]"
+        assert outputs["architecture_products"] == outputs["lint_products"] == "[]"
+        assert json.loads(outputs["skips"]) == [
+            "check-lint",
+            "check-architecture",
+            "check-cross-os",
+            "check-coverage",
+            "check-gates",
+            "check-tests",
+            "check-msrv",
+            "crate",
             "check-perf",
         ]
 

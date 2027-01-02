@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import typing
 from dataclasses import dataclass
 
@@ -27,6 +28,10 @@ from ci.core.changed_scope.domain.changes.service import (
     plan_checks,
 )
 from ci.core.changed_scope.domain.changes.types import CrateTarget, Plan, Request
+
+
+MAX_CRATES_PER_SHARD = 8
+MAX_CRATE_SHARDS = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,21 +115,26 @@ class Service:
         )
 
     def crate_rows(self, crates: tuple[CrateTarget, ...]) -> list[dict[str, str | bool]]:
-        """Batch affected crates into one matrix row per product to avoid 1-VM-per-crate fan-out."""
+        """Batch affected crates per product, sharding >8 crates across up to 4 balanced group rows."""
         grouped: dict[str, list[str]] = {}
         for item in crates:
             grouped.setdefault(item.product, []).append(item.crate)
         rows: list[dict[str, str | bool]] = []
         for product, selected in grouped.items():
             packages = dict(self.manifest.crates(product))
-            rows.append(
-                {
-                    "product": product,
-                    "groups": ",".join(f"crate/{crate}" for crate in selected),
-                    "package": ",".join(packages[crate] for crate in selected),
-                    "first": True,
-                }
-            )
+            shard_count = min(MAX_CRATE_SHARDS, math.ceil(len(selected) / MAX_CRATES_PER_SHARD))
+            for index in range(shard_count):
+                chunk = selected[index::shard_count]
+                label = product if shard_count == 1 else f"{product} {index + 1}/{shard_count}"
+                rows.append(
+                    {
+                        "product": product,
+                        "label": label,
+                        "groups": ",".join(f"crate/{crate}" for crate in chunk),
+                        "package": ",".join(packages[crate] for crate in chunk),
+                        "first": index == 0,
+                    }
+                )
         return rows
 
     def msrv_rows(self, plan: Plan) -> list[dict[str, str]]:

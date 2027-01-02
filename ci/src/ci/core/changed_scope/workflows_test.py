@@ -23,6 +23,7 @@ from ci.core.changed_scope.domain.changes.service import (
     ROOT_ONLY_CI_FILES,
     ROOT_ONLY_CI_PREFIXES,
     ROOT_ONLY_DIRS,
+    ROOT_ONLY_WORKFLOW_FILES,
     SHARED,
 )
 from ci.core.changed_scope.domain.changes.types import CrateTarget as ChangesCrateTarget
@@ -1083,6 +1084,10 @@ def test_product_scoped_pr_selection() -> None:
     assert changed(".agents/skills/asymptote/SKILL.md") == ChangesPlan(
         products=(), affected_crates=(), perf_products=(), skips=OPERATIONS
     )
+    for workflow_only in (".github/workflows/nightly.yml", ".github/workflows/release.yml"):
+        assert changed(workflow_only) == ChangesPlan(
+            products=(), affected_crates=(), perf_products=(), skips=OPERATIONS
+        )
     # Asymptote CLI-only PR runs ONLY asymptote/cli and skips check-perf.
     assert changed("projects/asymptote/cli/src/main.rs") == ChangesPlan(
         products=("asymptote",),
@@ -1111,7 +1116,7 @@ def test_product_scoped_pr_selection() -> None:
         "tastemaker.toml",
         "asymptote.toml",
         ".github/workflows/check.yml",
-        ".github/workflows/nightly.yml",
+        ".github/scripts/sccache-gha.js",
         ".github/actionlint.yaml",
         "ci/src/ci/kernel/packages/adapters/cargo/adapter.py",
         "ci/src/ci/core/changed_scope/domain/changes/service.py",
@@ -1180,7 +1185,7 @@ def test_every_top_level_path_is_shared_or_the_root_s_alone() -> None:
     root = {*ROOT_ONLY, *ROOT_ONLY_DIRS}
     assert tops <= shared | root | {"projects"}
     assert shared | root <= {path.partition("/")[0] for path in tracked}
-    assert set(ROOT_ONLY) | ROOT_ONLY_CI_FILES <= tracked
+    assert set(ROOT_ONLY) | ROOT_ONLY_CI_FILES | ROOT_ONLY_WORKFLOW_FILES <= tracked
     for directory in ROOT_ONLY_DIRS:
         assert any(path.startswith(f"{directory}/") for path in tracked)
     assert not shared & root
@@ -1307,9 +1312,9 @@ def test_check_batches_affected_crates_into_one_job_per_product_on_every_runner(
     jobs = check["jobs"]
     crates = "${{ fromJSON(needs.changes.outputs.crates) }}"
     cross_os = "${{ fromJSON(needs.changes.outputs.cross_os) }}"
-    assert jobs["crate"]["name"] == "crate (${{ matrix.product }})"
-    assert jobs["check-coverage"]["name"] == "check-coverage (${{ matrix.product }})"
-    assert jobs["check-cross-os"]["name"] == "check-cross-os (${{ matrix.crate.product }}, ${{ matrix.runner }})"
+    assert jobs["crate"]["name"] == "crate (${{ matrix.label }})"
+    assert jobs["check-coverage"]["name"] == "check-coverage (${{ matrix.label }})"
+    assert jobs["check-cross-os"]["name"] == "check-cross-os (${{ matrix.crate.label }}, ${{ matrix.runner }})"
     assert jobs["crate"]["strategy"] == {"fail-fast": False, "matrix": {"include": crates}}
     assert jobs["check-coverage"]["strategy"] == {
         "fail-fast": False,
@@ -1337,16 +1342,30 @@ def test_check_batches_affected_crates_into_one_job_per_product_on_every_runner(
         "CHECK_GROUPS": "cross-os",
     }
     selection = changes_composition.build_changes()
-    for product in ("ryo", "tastemaker", "asymptote"):
+    for product in ("tastemaker", "asymptote"):
         plan = selection.run(ChangesRequest("workflow_dispatch", product))
         (row,) = selection.crate_rows(plan.crates)
         declared = manifest_factory.new(ROOT).crates(product)
         assert row == {
             "product": product,
+            "label": product,
             "groups": ",".join(f"crate/{short}" for short, _ in declared),
             "package": ",".join(package for _, package in declared),
             "first": True,
         }
+    ryo_plan = selection.run(ChangesRequest("workflow_dispatch", "ryo"))
+    ryo_rows = selection.crate_rows(ryo_plan.crates)
+    ryo_declared = manifest_factory.new(ROOT).crates("ryo")
+    assert len(ryo_rows) == 4
+    assert [row["label"] for row in ryo_rows] == ["ryo 1/4", "ryo 2/4", "ryo 3/4", "ryo 4/4"]
+    assert [row["first"] for row in ryo_rows] == [True, False, False, False]
+    assert [len(str(row["groups"]).split(",")) for row in ryo_rows] == [8, 8, 8, 8]
+    seen_groups = [group for row in ryo_rows for group in str(row["groups"]).split(",")]
+    seen_packages = [pkg for row in ryo_rows for pkg in str(row["package"]).split(",")]
+    assert len(seen_groups) == len(set(seen_groups)) == len(ryo_declared) == 32
+    assert set(seen_groups) == {f"crate/{short}" for short, _ in ryo_declared}
+    assert len(seen_packages) == len(set(seen_packages)) == len(ryo_declared) == 32
+    assert set(seen_packages) == {package for _, package in ryo_declared}
 
 
 def test_every_publishable_cargo_manifest_satisfies_crates_io_metadata_limits() -> None:
@@ -1636,7 +1655,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
         "-c",
-        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir "${CARGO_TARGET_DIR:-../../target}"',
+        'set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --profile dev-release --features jemalloc --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir "${CARGO_TARGET_DIR:-../../target}"',
     ]
     assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-perf", "pr-perf-main", "check"} <= set(by_id["check-e2e-gate"]["groups"])

@@ -22,6 +22,8 @@ from ci.core.changed_scope.domain.changes.types import CrateTarget
         "ci/tastemaker.lock",
         "tastemaker/specs/ci/0.3.12/CHANGELOG.md",
         "tastemaker/benchmarks/rules/example/CHANGELOG.md",
+        ".github/workflows/nightly.yml",
+        ".github/workflows/release.yml",
     ],
 )
 def test_repository_checks_cover_root_inputs(path):
@@ -53,8 +55,6 @@ def test_shared_definitions_require_architecture(path):
         ".github/actionlint.yaml",
         ".github/scripts/sccache-gha.js",
         ".github/workflows/check.yml",
-        ".github/workflows/release.yml",
-        ".github/workflows/nightly.yml",
     ],
 )
 def test_harness_requires_canaries(path):
