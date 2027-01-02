@@ -1,0 +1,826 @@
+description = "Require inherent `reset` / `clear` / `reset_all` / `clear_all` / `reset_bounded` / `clear_bounded` methods on structs that clear reusable collection buffers to exhaustively clear or reset every direct heap-collection field on that struct in production Rust."
+why = "Reusable per-file or per-worker scratch structs that define `reset(&mut self)` / `clear(&mut self)` / `reset_bounded(&mut self)` / `reset_all(&mut self)` silently leak cross-file state whenever a new `Vec`, `VecDeque`, `String`, `HashMap`, `HashSet`, `FxHashMap`, `FxHashSet`, `BTreeMap`, `BTreeSet`, `BinaryHeap`, `IndexMap`, `IndexSet`, `SmallVec`, or `ThinVec` field is added and forgotten in the reset method. Requiring every direct collection field to be cleared, truncated, drained, retained, resized, reassigned, mutably borrowed (such as `mem::take(&mut self.field)` or a helper `&mut self.field`), exhaustively destructured and reset, or reset via a positionally-matched same-scope helper eliminates silent state leakage structurally. Checks same-scope inherent `impl` blocks (split-file `struct`/`impl` pairs are outside single-file scope), and skips pure cursor/wrapper resets that touch no collection fields, trait impls, immutable `&self` methods, unexecuted closures, and `#[cfg(test)]`/`#[test]`/`#[bench]` scopes."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id", "kind", "text", "file", "span"]);
+let idents = select id, text, file, span from tree where kind = "ident";
+let norm-idents = replace(from=idents, text="text", pattern="^r#", replacement="", output="spelling");
+let refs = replace(from="reference", text="target", pattern="r#", replacement="", output="path");
+let name-nodes = select id from tree where kind = "name";
+let name-toks = select n.id as id, e.child as tok from name-nodes as n join "syntax-child" as e on n.id = e.parent;
+let name-texts = select n.id as id, i.spelling as text from name-toks as n join norm-idents as i on n.tok = i.id;
+let name-ref-edges = select parent as owner, child as nr from "syntax-child" where field = "name-ref";
+let ref-toks = select e.owner as owner, c.child as tok from name-ref-edges as e join "syntax-child" as c on e.nr = c.parent;
+let named-refs = select r.owner as owner, i.spelling as name from ref-toks as r join norm-idents as i on r.tok = i.id;
+let path-types = select id from tree where kind = "path-type";
+
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let cfg-all = select id from cfg-terms where kind = "cfg-composite" and word = "all";
+let conjunctions = select a.arg as src, a.id as dst from cfg-args as a join cfg-all as c on a.id = c.id;
+let ancestors = closure(edges=conjunctions, source="src", destination="dst");
+let required-all = select a.dst as id from ancestors as a join cfg-tests as t on a.src = t.id;
+let required = union(left=cfg-tests, right=required-all);
+let branches = select a.id as id, a.arg as arg from cfg-args as a join cfg-choice as c on a.id = c.id;
+let optional-branches = antijoin(left=branches, right=required, left-on=["arg"], right-on=["id"]);
+let guaranteed = antijoin(left=cfg-choice, right=optional-branches, left-on=["id"], right-on=["id"]);
+let proofs = union(left=cfg-tests, right=guaranteed);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=proofs);
+let mandatory-tests = antijoin(left=proofs, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let test-paths = select id from "attribute-path" where glob_any(name, "{test,bench,*::test}");
+let test-meta = select e.parent as id from test-paths as p join "syntax-child" as e on p.id = e.child;
+let attrs = select e.parent as id from test-meta as m join "syntax-child" as e on m.id = e.child;
+let marked = select e.parent as id from attrs as a join "syntax-child" as e on a.id = e.child where e.field = "attrs";
+let tests = union(left=test-only, right=marked);
+let test-targets = select id from tree where glob_any(kind, "{struct,impl,fn,record-field,path-expr,call-expr,method-call-expr}");
+let test-desc = axis(from=tests, relation="syntax-child", direction=descendant, domain=test-targets);
+let test-desc-ids = select related as id from test-desc;
+let test-nodes = union(left=tests, right=test-desc-ids);
+
+let mod-scopes = select id from tree where kind = "source-file" or kind = "module";
+let all-fns = select id from tree where kind = "fn";
+let prod-fns = antijoin(left=all-fns, right=test-nodes, left-on=["id"], right-on=["id"]);
+let closure-exprs = select id from tree where kind = "closure-expr";
+let exec-bounds = union(left=all-fns, right=closure-exprs);
+let block-exprs = select id from tree where kind = "block-expr";
+let scope-a = union(left=mod-scopes, right=all-fns);
+let scope-bounds = union(left=scope-a, right=block-exprs);
+
+let raw-structs = select id from tree where kind = "struct";
+let structs = antijoin(left=raw-structs, right=test-nodes, left-on=["id"], right-on=["id"]);
+let type-containers = select id from tree where kind = "struct" or kind = "enum";
+let struct-nn = select s.id as id, e.child as nn from structs as s join "syntax-child" as e on s.id = e.parent where e.field = "name";
+let struct-named = select s.id as id, t.text as struct_name from struct-nn as s join name-texts as t on s.nn = t.id;
+let struct-scoped = axis(from=struct-named, relation="syntax-child", direction=nearest-ancestor, domain=scope-bounds);
+
+let raw-rfs = select id, file, span from tree where kind = "record-field";
+let record-fields = antijoin(left=raw-rfs, right=test-nodes, left-on=["id"], right-on=["id"]);
+let rf-owner-rel = axis(from=record-fields, relation="syntax-child", direction=nearest-ancestor, domain=type-containers);
+let rf-struct-rel = select f.id as id, f.file as file, f.span as span, s.id as struct_id from rf-owner-rel as f join structs as s on f.related = s.id;
+let rf-nn = select f.id as id, f.file as file, f.span as span, f.struct_id as struct_id, e.child as nn from rf-struct-rel as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let rf-named = select f.id as id, f.file as file, f.span as span, f.struct_id as struct_id, t.text as field from rf-nn as f join name-texts as t on f.nn = t.id;
+let rf-tys = select f.id as field_id, e.child as ty from record-fields as f join "syntax-child" as e on f.id = e.parent where e.field = "ty";
+let rf-direct-ptys = select r.field_id as field_id, p.id as pty from rf-tys as r join path-types as p on r.ty = p.id;
+let rf-pty-occ = select r.field_id as field_id, e.child as occ from rf-direct-ptys as r join "syntax-child" as e on r.pty = e.parent where e.field = "path";
+let coll-field-ids = select r.field_id as id from rf-pty-occ as r join refs as rf on r.occ = rf.occurrence where matches(rf.path, "(^|::)(Vec|VecDeque|String|HashMap|HashSet|FxHashMap|FxHashSet|BTreeMap|BTreeSet|BinaryHeap|IndexMap|IndexSet|SmallVec|ThinVec)$");
+let coll-rf = select f.id as id, f.file as file, f.span as span, f.struct_id as struct_id, f.field as field from rf-named as f join coll-field-ids as c on f.id = c.id;
+let coll-fields = select f.id as id, f.file as file, f.span as span, f.struct_id as struct_id, s.struct_name as struct_name, f.field as field from coll-rf as f join struct-scoped as s on f.struct_id = s.id;
+
+let raw-impls = select id from tree where kind = "impl";
+let impls = antijoin(left=raw-impls, right=test-nodes, left-on=["id"], right-on=["id"]);
+let trait-impls = select e.parent as id from "syntax-child" as e where e.field = "trait";
+let inherent-impls = antijoin(left=impls, right=trait-impls, left-on=["id"], right-on=["id"]);
+let impl-scoped = axis(from=inherent-impls, relation="syntax-child", direction=nearest-ancestor, domain=scope-bounds);
+let impl-self-tys = select i.id as impl_id, i.related as scope_id, e.child as ty from impl-scoped as i join "syntax-child" as e on i.id = e.parent where e.field = "self-ty";
+let impl-self-ptys = select s.impl_id as impl_id, s.scope_id as scope_id, p.id as pty from impl-self-tys as s join path-types as p on s.ty = p.id;
+let impl-self-occ = select s.impl_id as impl_id, s.scope_id as scope_id, e.child as occ from impl-self-ptys as s join "syntax-child" as e on s.pty = e.parent where e.field = "path";
+let impl-self-raw = select s.impl_id as impl_id, s.scope_id as scope_id, r.path as raw_ty from impl-self-occ as s join refs as r on s.occ = r.occurrence where matches(r.path, "^(self::)?[A-Z][A-Za-z0-9_]*$");
+let impl-self-norm = replace(from=impl-self-raw, text="raw_ty", pattern="^self::", replacement="", output="struct_name");
+let impl-for-struct = select i.impl_id as impl_id, s.id as struct_id, s.struct_name as struct_name, i.scope_id as scope_id from impl-self-norm as i join struct-scoped as s on i.scope_id = s.related and i.struct_name = s.struct_name;
+
+let assoc-lists = select id from tree where kind = "assoc-item-list";
+let all-assoc-fns = select e.child as fn_id from assoc-lists as a join "syntax-child" as e on a.id = e.parent;
+let impl-kids = select i.impl_id as impl_id, i.struct_id as struct_id, i.struct_name as struct_name, i.scope_id as scope_id, e.child as child from impl-for-struct as i join "syntax-child" as e on i.impl_id = e.parent;
+let impl-lists = select k.struct_id as struct_id, k.struct_name as struct_name, k.scope_id as scope_id, a.id as list from impl-kids as k join assoc-lists as a on k.child = a.id;
+let impl-list-items = select l.struct_id as struct_id, l.struct_name as struct_name, l.scope_id as scope_id, e.child as child from impl-lists as l join "syntax-child" as e on l.list = e.parent;
+let impl-fns = select i.struct_id as struct_id, i.struct_name as struct_name, i.scope_id as scope_id, f.id as fn_id from impl-list-items as i join prod-fns as f on i.child = f.id;
+let impl-fn-nn = select f.struct_id as struct_id, f.struct_name as struct_name, f.scope_id as scope_id, f.fn_id as fn_id, e.child as nn from impl-fns as f join "syntax-child" as e on f.fn_id = e.parent where e.field = "name";
+let impl-fn-named = select f.struct_id as struct_id, f.struct_name as struct_name, f.scope_id as scope_id, f.fn_id as fn_id, t.text as method from impl-fn-nn as f join name-texts as t on f.nn = t.id;
+
+let recv-params = select id, owner from "parameter" where kind = "receiver";
+let amp-toks = select id from tree where kind = "amp";
+let mut-toks = select id from tree where kind = "mut-kw";
+let amp-parents = select e.parent as id from amp-toks as a join "syntax-child" as e on a.id = e.child;
+let mut-parents = select e.parent as id from mut-toks as m join "syntax-child" as e on m.id = e.child;
+let amp-recvs = select r.id as id, r.owner as owner from recv-params as r join amp-parents as a on r.id = a.id;
+let mut-recv-short = select r.owner as fn_id from amp-recvs as r join mut-parents as m on r.id = m.id;
+let ref-types = select id from tree where kind = "ref-type";
+let recv-tys = select r.owner as fn_id, e.child as ty from recv-params as r join "syntax-child" as e on r.id = e.parent where e.field = "ty";
+let recv-ref-tys = select r.fn_id as fn_id, rt.id as rt_id from recv-tys as r join ref-types as rt on r.ty = rt.id;
+let mut-recv-typed = select r.fn_id as fn_id from recv-ref-tys as r join mut-parents as m on r.rt_id = m.id;
+let mut-self-fns = union(left=mut-recv-short, right=mut-recv-typed);
+let struct-mut-methods = select f.struct_id as struct_id, f.struct_name as struct_name, f.scope_id as scope_id, f.fn_id as fn_id, f.method as method from impl-fn-named as f join mut-self-fns as m on f.fn_id = m.fn_id;
+let reset-methods = select struct_id, struct_name, scope_id, fn_id, method from struct-mut-methods where glob_any(method, "{reset,clear,reset_all,clear_all,reset_bounded,clear_bounded}");
+
+let paren-exprs = select id from tree where kind = "paren-expr";
+let paren-edges = select p.id as src, e.child as dst from paren-exprs as p join "syntax-child" as e on p.id = e.parent where e.field = "expr";
+let paren-reach = closure(edges=paren-edges, source="src", destination="dst");
+let paren-unwrapped = antijoin(left=paren-reach, right=paren-exprs, left-on=["dst"], right-on=["id"]);
+let prefix-exprs = select id from tree where kind = "prefix-expr";
+let star-toks = select id from tree where text = "*";
+let star-op-edges = select e.parent as id from star-toks as t join "syntax-child" as e on t.id = e.child where e.field = "op";
+let deref-exprs = select p.id as id from prefix-exprs as p join star-op-edges as e on p.id = e.id;
+let deref-in-base = select d.id as id, e.child as inner from deref-exprs as d join "syntax-child" as e on d.id = e.parent where e.field = "expr";
+let deref-in-paren = select p.src as id, d.inner as inner from paren-unwrapped as p join deref-in-base as d on p.dst = d.id;
+let deref-inners = union(left=deref-in-base, right=deref-in-paren);
+let ref-exprs = select id from tree where kind = "ref-expr";
+let mut-ref-exprs = select r.id as id from ref-exprs as r join mut-parents as m on r.id = m.id;
+let mut-ref-in-base = select r.id as id, e.child as inner from mut-ref-exprs as r join "syntax-child" as e on r.id = e.parent where e.field = "expr";
+let mut-ref-in-paren = select p.src as id, r.inner as inner from paren-unwrapped as p join mut-ref-in-base as r on p.dst = r.id;
+let mut-ref-inners = union(left=mut-ref-in-base, right=mut-ref-in-paren);
+
+let path-expr-raw = select e.parent as id, r.path as path from refs as r join "syntax-child" as e on r.occurrence = e.child where e.field = "path";
+let path-expr-refs = antijoin(left=path-expr-raw, right=test-nodes, left-on=["id"], right-on=["id"]);
+let path-expr-paren = select p.src as id, r.path as path from paren-unwrapped as p join path-expr-refs as r on p.dst = r.id;
+let any-path-exprs = union(left=path-expr-refs, right=path-expr-paren);
+let self-base = select id from any-path-exprs where path = "self";
+let self-deref = select d.id as id from deref-inners as d join self-base as s on d.inner = s.id;
+let self-reborrow = select r.id as id from mut-ref-inners as r join self-deref as d on r.inner = d.id;
+let self-u1 = union(left=self-base, right=self-deref);
+let self-exprs = union(left=self-u1, right=self-reborrow);
+
+let raw-mcalls = select id from tree where kind = "method-call-expr";
+let method-calls = antijoin(left=raw-mcalls, right=test-nodes, left-on=["id"], right-on=["id"]);
+let named-mcalls = select m.id as id, n.name as mname from method-calls as m join named-refs as n on m.id = n.owner;
+let mcall-recvs = select c.id as id, c.mname as mname, e.child as recv from named-mcalls as c join "syntax-child" as e on c.id = e.parent where e.field = "receiver";
+
+let raw-scalls = replace(from="static-call", text="target", pattern="r#", replacement="", output="callee_path");
+let scalls = antijoin(left=raw-scalls, right=test-nodes, left-on=["occurrence"], right-on=["id"]);
+let scall-args = select c.occurrence as call_id, c.callee_path as callee_path, a.position as pos, a.expression as arg from scalls as c join "call-argument" as a on c.occurrence = a.call;
+let calls-with-self = select a.call_id as id, a.callee_path as callee_path, a.pos as pos from scall-args as a join self-exprs as s on a.arg = s.id;
+let calls-with-self-encl = axis(from=calls-with-self, relation="syntax-child", direction=nearest-ancestor, domain=exec-bounds);
+
+let self-mcalls = select c.id as id, c.mname as callee_name from mcall-recvs as c join self-exprs as s on c.recv = s.id;
+let self-mcall-encl = axis(from=self-mcalls, relation="syntax-child", direction=nearest-ancestor, domain=exec-bounds);
+let self-call-caller = select c.related as caller_fn, c.callee_name as callee_name, m.struct_id as struct_id from self-mcall-encl as c join struct-mut-methods as m on c.related = m.fn_id;
+let mcall-helper-edges = select c.caller_fn as src, t.fn_id as dst from self-call-caller as c join struct-mut-methods as t on c.struct_id = t.struct_id and c.callee_name = t.method where c.caller_fn != t.fn_id;
+
+let assoc-self-calls = select c.related as caller_fn, c.callee_path as callee_path, m.struct_id as struct_id, m.struct_name as struct_name from calls-with-self-encl as c join struct-mut-methods as m on c.related = m.fn_id where c.pos = 0 and matches(c.callee_path, "^(self::)?[A-Z][A-Za-z0-9_]*::[a-z_][A-Za-z0-9_]*$");
+let assoc-p0 = replace(from=assoc-self-calls, text="callee_path", pattern="^self::", replacement="", output="p0");
+let assoc-ty = replace(from=assoc-p0, text="p0", pattern="::[^:]+$", replacement="", output="owner_ty");
+let assoc-fn = replace(from=assoc-ty, text="p0", pattern="^.*::", replacement="", output="callee_name");
+let assoc-same = select caller_fn, struct_id, callee_name from assoc-fn where owner_ty = "Self" or owner_ty = struct_name;
+let assoc-helper-edges = select c.caller_fn as src, t.fn_id as dst from assoc-same as c join struct-mut-methods as t on c.struct_id = t.struct_id and c.callee_name = t.method where c.caller_fn != t.fn_id;
+
+let helper-edges-raw = union(left=mcall-helper-edges, right=assoc-helper-edges);
+let helper-edges = project(from=helper-edges-raw, columns=["src", "dst"]);
+let helper-reach = closure(edges=helper-edges, source="src", destination="dst");
+let reset-self-scope = select fn_id as reset_fn, fn_id as active_fn, struct_id, struct_name, scope_id, method from reset-methods;
+let reset-helper-scope = select r.fn_id as reset_fn, h.dst as active_fn, r.struct_id as struct_id, r.struct_name as struct_name, r.scope_id as scope_id, r.method as method from reset-methods as r join helper-reach as h on r.fn_id = h.src;
+let reset-active-fns = union(left=reset-self-scope, right=reset-helper-scope);
+
+let free-fns = antijoin(left=prod-fns, right=all-assoc-fns, left-on=["id"], right-on=["fn_id"]);
+let free-fn-nn = select f.id as id, e.child as nn from free-fns as f join "syntax-child" as e on f.id = e.parent where e.field = "name";
+let free-fn-named = select f.id as id, t.text as fn_name from free-fn-nn as f join name-texts as t on f.nn = t.id;
+let free-fn-scoped = axis(from=free-fn-named, relation="syntax-child", direction=nearest-ancestor, domain=scope-bounds);
+let free-params-raw = select id, owner, name, ordinal from "parameter" where kind != "receiver";
+let free-params = replace(from=free-params-raw, text="name", pattern="^r#", replacement="", output="var_name");
+let free-mut-param-ann = select p.owner as fn_id, p.var_name as var_name, p.ordinal as ordinal, a.annotation as ann from free-params as p join "annotates" as a on p.id = a.owner where matches(a.annotation, "^&('[A-Za-z0-9_]+ )?mut ");
+let free-any-mut-helpers = select f.id as fn_id, f.fn_name as fn_name, f.related as scope_id, p.ordinal as ordinal from free-fn-scoped as f join free-mut-param-ann as p on f.id = p.fn_id;
+let free-struct-ann = select fn_id, var_name, ordinal, ann from free-mut-param-ann where matches(ann, "^&('[A-Za-z0-9_]+ )?mut (self::)?[A-Z]");
+let fp-t0 = replace(from=free-struct-ann, text="ann", pattern="^&('[A-Za-z0-9_]+ )?mut (self::)?", replacement="", output="t0");
+let fp-ty = replace(from=fp-t0, text="t0", pattern="<.*$", replacement="", output="param_ty");
+let free-mut-helpers = select f.id as fn_id, f.fn_name as fn_name, f.related as scope_id, p.var_name as var_name, p.ordinal as ordinal, p.param_ty as param_ty from free-fn-scoped as f join fp-ty as p on f.id = p.fn_id;
+
+let free-calls-raw = select c.related as caller_fn, c.callee_path as callee_path, c.pos as pos from calls-with-self-encl as c where matches(c.callee_path, "^(self::)?[a-z_][A-Za-z0-9_]*$");
+let free-calls = replace(from=free-calls-raw, text="callee_path", pattern="^self::", replacement="", output="callee_name");
+let free-calls-in-reset = select r.reset_fn as reset_fn, r.struct_id as struct_id, r.struct_name as struct_name, r.scope_id as scope_id, r.method as method, c.callee_name as callee_name, c.pos as pos from reset-active-fns as r join free-calls as c on r.active_fn = c.caller_fn;
+let free-helper-bindings = select c.reset_fn as reset_fn, c.struct_id as struct_id, c.struct_name as struct_name, c.scope_id as scope_id, c.method as method, h.fn_id as active_fn, h.var_name as var_name from free-calls-in-reset as c join free-mut-helpers as h on c.scope_id = h.scope_id and c.callee_name = h.fn_name and c.struct_name = h.param_ty and c.pos = h.ordinal;
+let method-var-bindings = extend(from=reset-active-fns, values={"var_name": "self"});
+let method-var-proj = select reset_fn, struct_id, struct_name, scope_id, method, active_fn, var_name from method-var-bindings;
+let reset-var-bindings = union(left=method-var-proj, right=free-helper-bindings);
+
+let stmt-lists = select id from tree where kind = "stmt-list";
+let stmt-items = select e.child as id, e.parent as list, e.ordinal as pos from stmt-lists as l join "syntax-child" as e on l.id = e.parent;
+let let-stmts = select id from tree where kind = "let-stmt";
+let let-pos = select s.id as stmt, s.list as list, s.pos as pos from stmt-items as s join let-stmts as l on s.id = l.id;
+let ident-pats = select id from tree where kind = "ident-pat";
+let ipat-kids = select i.id as id, e.child as nn from ident-pats as i join "syntax-child" as e on i.id = e.parent;
+let ipat-names = select i.id as id, t.text as name from ipat-kids as i join name-texts as t on i.nn = t.id;
+let bind-owners-dom = select id from tree where glob_any(kind, "{let-stmt,for-expr,match-arm,if-expr,while-expr,param,closure-expr}");
+let ipat-owner = axis(from=ipat-names, relation="syntax-child", direction=nearest-ancestor, domain=bind-owners-dom);
+let let-decl-names = select o.name as name, l.stmt as stmt, l.list as list, l.pos as pos from ipat-owner as o join let-pos as l on o.related = l.stmt;
+let pat-scope-dom = select id from tree where glob_any(kind, "{for-expr,match-arm,if-expr,while-expr}");
+let pat-scope-decls = select o.name as name, p.id as scope from ipat-owner as o join pat-scope-dom as p on o.related = p.id;
+let list-nesting = axis(from=stmt-lists, relation="syntax-child", direction=descendant, domain=stmt-lists);
+let list-pat-nesting = axis(from=stmt-lists, relation="syntax-child", direction=descendant, domain=pat-scope-dom);
+
+let local-var-paths = select id, path as var_name from path-expr-refs where matches(path, "^[a-z_][A-Za-z0-9_]*$");
+let local-var-encl = axis(from=local-var-paths, relation="syntax-child", direction=nearest-ancestor, domain=exec-bounds);
+let local-var-stmts = axis(from=local-var-paths, relation="syntax-child", direction=ancestor, domain=stmt-items);
+let local-var-pos = select v.id as id, v.var_name as var_name, s.list as list, s.pos as pos from local-var-stmts as v join stmt-items as s on v.related = s.id;
+let local-var-pscopes = axis(from=local-var-paths, relation="syntax-child", direction=ancestor, domain=pat-scope-dom);
+
+let inner-let-hits = select u.id as id, d.list as s_list, u.var_name as name from local-var-pos as u join let-decl-names as d on u.list = d.list and u.var_name = d.name where u.pos > d.pos;
+let pat-shad-hits = select u.id as id, d.scope as scope, u.var_name as name from local-var-pscopes as u join pat-scope-decls as d on u.related = d.scope and u.var_name = d.name;
+let param-let-shad = select id from inner-let-hits;
+let param-pat-shad = select id from pat-shad-hits;
+let param-shad = union(left=param-let-shad, right=param-pat-shad);
+let unshad-param-vars = antijoin(left=local-var-encl, right=param-shad, left-on=["id"], right-on=["id"]);
+let var-exprs-base = select l.id as id, l.related as active_fn, l.var_name as var_name from unshad-param-vars as l join reset-var-bindings as b on l.related = b.active_fn and l.var_name = b.var_name;
+let var-exprs-uniq = project(from=var-exprs-base, columns=["id", "active_fn", "var_name"]);
+let var-exprs-paren = select p.src as id, v.active_fn as active_fn, v.var_name as var_name from paren-unwrapped as p join var-exprs-uniq as v on p.dst = v.id;
+let var-exprs = union(left=var-exprs-uniq, right=var-exprs-paren);
+let var-derefs = select d.id as id, v.active_fn as active_fn, v.var_name as var_name from deref-inners as d join var-exprs as v on d.inner = v.id;
+let var-reborrows = select r.id as id, d.active_fn as active_fn, d.var_name as var_name from mut-ref-inners as r join var-derefs as d on r.inner = d.id;
+let var-t1 = union(left=var-exprs, right=var-derefs);
+let var-targets = union(left=var-t1, right=var-reborrows);
+
+let field-exprs = select id from tree where kind = "field-expr";
+let fe-named = select f.id as id, n.name as field from field-exprs as f join named-refs as n on f.id = n.owner;
+let fe-bases = select f.id as id, f.field as field, e.child as base from fe-named as f join "syntax-child" as e on f.id = e.parent where e.field = "expr";
+let var-fields-base = select f.id as id, v.active_fn as active_fn, v.var_name as var_name, f.field as field from fe-bases as f join var-targets as v on f.base = v.id;
+let var-fields-paren = select p.src as id, f.active_fn as active_fn, f.var_name as var_name, f.field as field from paren-unwrapped as p join var-fields-base as f on p.dst = f.id;
+let var-fields = union(left=var-fields-base, right=var-fields-paren);
+
+let mut-mcalls = select id, recv from mcall-recvs where glob_any(mname, "{clear,truncate,drain,retain,retain_mut,resize,resize_with,split_off,fill,take,reset,reset_*,clear_*}");
+let reset-by-mcall = select f.active_fn as active_fn, f.var_name as var_name, f.field as field from mut-mcalls as m join var-fields as f on m.recv = f.id;
+
+let bin-exprs = select id from tree where kind = "bin-expr";
+let eq-toks = select id from tree where text = "=";
+let eq-op-edges = select e.parent as id from eq-toks as t join "syntax-child" as e on t.id = e.child where e.field = "op";
+let assign-bins = select b.id as id from bin-exprs as b join eq-op-edges as e on b.id = e.id;
+let assign-lhs = select a.id as id, e.child as lhs from assign-bins as a join "syntax-child" as e on a.id = e.parent where e.field = "lhs";
+let reset-by-assign = select f.active_fn as active_fn, f.var_name as var_name, f.field as field from assign-lhs as a join var-fields as f on a.lhs = f.id;
+let reset-by-mut-ref = select f.active_fn as active_fn, f.var_name as var_name, f.field as field from mut-ref-inners as r join var-fields as f on r.inner = f.id;
+let assigned-derefs = select d.inner as inner from assign-lhs as a join deref-inners as d on a.lhs = d.id;
+
+let whole-by-assign = select v.active_fn as active_fn, v.var_name as var_name from assigned-derefs as d join var-exprs as v on d.inner = v.id;
+let mem-replace-args = select call_id, arg from scall-args where (glob_any(callee_path, "{mem::take,mem::replace,*::mem::take,*::mem::replace}") and pos = 0) or glob_any(callee_path, "{mem::swap,*::mem::swap}");
+let whole-by-mem = select v.active_fn as active_fn, v.var_name as var_name from mem-replace-args as a join var-targets as v on a.arg = v.id;
+let whole-var-resets = union(left=whole-by-assign, right=whole-by-mem);
+let whole-reset-fns = select b.reset_fn as reset_fn from reset-var-bindings as b join whole-var-resets as w on b.active_fn = w.active_fn and b.var_name = w.var_name;
+
+let let-inits = select l.id as stmt, e.child as init from let-stmts as l join "syntax-child" as e on l.id = e.parent where e.field = "initializer";
+let var-destr-lets-0 = select l.stmt as stmt, v.active_fn as active_fn, v.var_name as var_name from let-inits as l join var-targets as v on l.init = v.id;
+let var-destr-lets = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, p.list as d_list, p.pos as d_pos from var-destr-lets-0 as d join let-pos as p on d.stmt = p.stmt;
+let record-pats = select id from tree where kind = "record-pat";
+let ref-pats = select id from tree where kind = "ref-pat";
+let mut-ref-pats = select r.id as id from ref-pats as r join mut-parents as m on r.id = m.id;
+let destr-pat-0 = select l.stmt as stmt, l.active_fn as active_fn, l.var_name as var_name, l.d_list as d_list, l.d_pos as d_pos, e.child as pat from var-destr-lets as l join "syntax-child" as e on l.stmt = e.parent where e.field = "pat";
+let destr-rpats-direct = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, d.d_list as d_list, d.d_pos as d_pos, p.id as pat from destr-pat-0 as d join record-pats as p on d.pat = p.id;
+let destr-ref-pats = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, d.d_list as d_list, d.d_pos as d_pos, r.id as rpat from destr-pat-0 as d join mut-ref-pats as r on d.pat = r.id;
+let destr-ref-inner = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, d.d_list as d_list, d.d_pos as d_pos, e.child as pat from destr-ref-pats as d join "syntax-child" as e on d.rpat = e.parent where e.field = "pat";
+let destr-rpats-ref = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, d.d_list as d_list, d.d_pos as d_pos, p.id as pat from destr-ref-inner as d join record-pats as p on d.pat = p.id;
+let destr-rpats = union(left=destr-rpats-direct, right=destr-rpats-ref);
+let rpat-lists = select id from tree where kind = "record-pat-field-list";
+let destr-kids = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, d.d_list as d_list, d.d_pos as d_pos, e.child as child from destr-rpats as d join "syntax-child" as e on d.pat = e.parent;
+let destr-lists = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, d.d_list as d_list, d.d_pos as d_pos, r.id as list from destr-kids as d join rpat-lists as r on d.child = r.id;
+let rpf-nodes = select d.stmt as stmt, d.active_fn as active_fn, d.var_name as var_name, d.d_list as d_list, d.d_pos as d_pos, e.child as rpf from destr-lists as d join "syntax-child" as e on d.list = e.parent where e.field = "fields";
+let rpf-pat-edges = select r.stmt as stmt, r.active_fn as active_fn, r.var_name as var_name, r.d_list as d_list, r.d_pos as d_pos, r.rpf as rpf, e.child as ipat from rpf-nodes as r join "syntax-child" as e on r.rpf = e.parent where e.field = "pat";
+let rpf-locals = select r.stmt as stmt, r.active_fn as active_fn, r.var_name as var_name, r.d_list as d_list, r.d_pos as d_pos, r.rpf as rpf, i.name as local_name from rpf-pat-edges as r join ipat-names as i on r.ipat = i.id;
+let rpf-explicit = select r.stmt as stmt, r.active_fn as active_fn, r.var_name as var_name, r.d_list as d_list, r.d_pos as d_pos, r.local_name as local_name, n.name as field from rpf-locals as r join named-refs as n on r.rpf = n.owner;
+let rpf-shorthand-raw = antijoin(left=rpf-locals, right=named-refs, left-on=["rpf"], right-on=["owner"]);
+let rpf-shorthand = select stmt, active_fn, var_name, d_list, d_pos, local_name, local_name as field from rpf-shorthand-raw;
+let destr-bindings = union(left=rpf-explicit, right=rpf-shorthand);
+
+let destr-vis-0 = select l.id as id, b.stmt as stmt, b.active_fn as active_fn, b.var_name as var_name, b.d_list as d_list, b.d_pos as d_pos, b.local_name as local_name, b.field as field from local-var-encl as l join destr-bindings as b on l.related = b.active_fn and l.var_name = b.local_name;
+let destr-vis = select v.id as id, v.stmt as stmt, v.active_fn as active_fn, v.var_name as var_name, v.d_list as d_list, v.d_pos as d_pos, u.pos as u_pos, v.local_name as local_name, v.field as field from destr-vis-0 as v join local-var-pos as u on v.id = u.id and v.d_list = u.list where u.pos > v.d_pos;
+let destr-same-shad = select v.id as id, v.stmt as stmt from destr-vis as v join let-decl-names as d on v.d_list = d.list and v.local_name = d.name where d.stmt != v.stmt and d.pos > v.d_pos and d.pos < v.u_pos;
+let destr-inner-cand = select v.id as id, v.stmt as stmt, v.d_list as d_list, h.s_list as s_list from destr-vis as v join inner-let-hits as h on v.id = h.id and v.local_name = h.name;
+let destr-inner-shad = select c.id as id, c.stmt as stmt from destr-inner-cand as c join list-nesting as n on c.d_list = n.id and c.s_list = n.related;
+let destr-pat-cand = select v.id as id, v.stmt as stmt, v.d_list as d_list, h.scope as scope from destr-vis as v join pat-shad-hits as h on v.id = h.id and v.local_name = h.name;
+let destr-pat-shad = select c.id as id, c.stmt as stmt from destr-pat-cand as c join list-pat-nesting as n on c.d_list = n.id and c.scope = n.related;
+let destr-shad-1 = union(left=destr-same-shad, right=destr-inner-shad);
+let destr-shad = union(left=destr-shad-1, right=destr-pat-shad);
+let destr-local-base = antijoin(left=destr-vis, right=destr-shad, left-on=["id", "stmt"], right-on=["id", "stmt"]);
+let destr-local-proj = select id, active_fn, var_name, field from destr-local-base;
+let destr-local-paren = select p.src as id, d.active_fn as active_fn, d.var_name as var_name, d.field as field from paren-unwrapped as p join destr-local-proj as d on p.dst = d.id;
+let destr-local-exprs = union(left=destr-local-proj, right=destr-local-paren);
+let destr-local-derefs = select r.id as id, d.active_fn as active_fn, d.var_name as var_name, d.field as field from deref-inners as r join destr-local-exprs as d on r.inner = d.id;
+let destr-local-targets = union(left=destr-local-exprs, right=destr-local-derefs);
+
+let destr-by-mcall = select d.active_fn as active_fn, d.var_name as var_name, d.field as field from mut-mcalls as m join destr-local-targets as d on m.recv = d.id;
+let destr-by-assign = select d.active_fn as active_fn, d.var_name as var_name, d.field as field from assigned-derefs as a join destr-local-exprs as d on a.inner = d.id;
+let destr-by-mem = select d.active_fn as active_fn, d.var_name as var_name, d.field as field from mem-replace-args as a join destr-local-exprs as d on a.arg = d.id;
+let destr-by-reborrow = select d.active_fn as active_fn, d.var_name as var_name, d.field as field from mut-ref-inners as r join destr-local-derefs as d on r.inner = d.id;
+let destr-arg-calls = select a.callee_path as callee_path, a.pos as pos, d.active_fn as active_fn, d.var_name as var_name, d.field as field from scall-args as a join destr-local-exprs as d on a.arg = d.id where matches(a.callee_path, "^(self::)?[a-z_][A-Za-z0-9_]*$");
+let destr-arg-norm = replace(from=destr-arg-calls, text="callee_path", pattern="^self::", replacement="", output="callee_name");
+let destr-arg-scoped = select c.callee_name as callee_name, c.pos as pos, c.active_fn as active_fn, c.var_name as var_name, c.field as field, r.scope_id as scope_id from destr-arg-norm as c join reset-var-bindings as r on c.active_fn = r.active_fn and c.var_name = r.var_name;
+let destr-by-helper = select c.active_fn as active_fn, c.var_name as var_name, c.field as field from destr-arg-scoped as c join free-any-mut-helpers as h on c.scope_id = h.scope_id and c.callee_name = h.fn_name and c.pos = h.ordinal;
+let destr-u1 = union(left=destr-by-mcall, right=destr-by-assign);
+let destr-u2 = union(left=destr-u1, right=destr-by-mem);
+let destr-u3 = union(left=destr-u2, right=destr-by-reborrow);
+let reset-by-destr = union(left=destr-u3, right=destr-by-helper);
+
+let rf-u1 = union(left=reset-by-mcall, right=reset-by-assign);
+let rf-u2 = union(left=rf-u1, right=reset-by-mut-ref);
+let all-var-field-resets = union(left=rf-u2, right=reset-by-destr);
+let reset-fields-raw = select b.reset_fn as reset_fn, b.struct_id as struct_id, r.field as field from reset-var-bindings as b join all-var-field-resets as r on b.active_fn = r.active_fn and b.var_name = r.var_name;
+let reset-fields = project(from=reset-fields-raw, columns=["reset_fn", "struct_id", "field"]);
+let reset-coll-hits = select r.reset_fn as reset_fn from reset-fields as r join coll-fields as c on r.struct_id = c.struct_id and r.field = c.field;
+let active-reset-ids = antijoin(left=reset-coll-hits, right=whole-reset-fns, left-on=["reset_fn"], right-on=["reset_fn"]);
+let active-resets = select m.fn_id as reset_fn, m.struct_id as struct_id, m.struct_name as struct_name, m.method as method from reset-methods as m join active-reset-ids as a on m.fn_id = a.reset_fn;
+let expected = select r.reset_fn as reset_fn, r.method as method, c.id as id, c.file as file, c.span as span, c.struct_name as struct_name, c.field as field from active-resets as r join coll-fields as c on r.struct_id = c.struct_id;
+let missing = antijoin(left=expected, right=reset-fields, left-on=["reset_fn", "field"], right-on=["reset_fn", "field"]);
+let found = project(from=missing, columns=["file", "span", "struct_name", "field", "method"]);
+emit found subject file key(span, method);
+'''
+
+[diagnostic]
+primary = "span"
+message = "Collection field `{field}` on `{struct_name}` is not cleared or reset in `{struct_name}::{method}`"
+help = "Clear or reset `self.{field}` inside `{struct_name}::{method}` (for example `self.{field}.clear();` paired with a capacity cap, or an exhaustive `let Self {{ ... }} = self;` destructure), or split intentionally persistent state into a separate struct."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "forgotten-collection-fields-in-reset-and-clear-rejected"
+scenario = "Forgetting any direct heap-collection field (`Vec`, `String`, `BTreeMap`, `VecDeque`, `FxHashMap`, `SmallVec`, etc.) in `reset`, `clear`, `reset_bounded`, `reset_all`, or `self: &mut Self` is flagged, including module isolation and `#[cfg(test)]`-only clears or helper calls."
+given.files.'src/lib.rs' = '''
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
+
+pub struct FxHashMap<K, V>(std::marker::PhantomData<(K, V)>);
+impl<K, V> FxHashMap<K, V> {
+    pub fn clear(&mut self) {}
+}
+
+pub struct SmallVec<A>(std::marker::PhantomData<A>);
+impl<A> SmallVec<A> {
+    pub fn clear(&mut self) {}
+}
+
+pub struct WorkerScratch {
+    pub items: Vec<u32>,
+    pub text: String,
+    pub index: BTreeMap<u32, u32>,
+    pub heap: BinaryHeap<u32>,
+    pub fast_map: FxHashMap<u32, u32>,
+    pub inline_buf: SmallVec<[u8; 8]>,
+    pub test_method_only: Vec<u8>,
+    pub test_free_only: Vec<u8>,
+}
+
+fn free_clear_helper(s: &mut WorkerScratch) {
+    s.test_free_only.clear();
+}
+
+impl WorkerScratch {
+    fn clear_method_helper(&mut self) {
+        self.test_method_only.clear();
+    }
+
+    pub fn reset(&mut self) {
+        self.items.clear();
+        self.heap.clear();
+        #[cfg(test)]
+        self.fast_map.clear();
+        #[cfg(test)]
+        self.clear_method_helper();
+        #[cfg(test)]
+        free_clear_helper(self);
+    }
+
+    pub fn touch_helpers(&mut self) {
+        self.clear_method_helper();
+        free_clear_helper(self);
+    }
+}
+
+pub struct QueueBuffers {
+    pub pending: Vec<u32>,
+    pub window: VecDeque<u32>,
+}
+
+impl self::QueueBuffers {
+    pub fn clear(self: &mut Self) {
+        self.pending.clear();
+    }
+}
+
+pub mod alpha {
+    pub struct SharedName {
+        pub a: Vec<u8>,
+        pub b: Vec<u8>,
+    }
+
+    impl SharedName {
+        pub fn reset_bounded(&mut self) {
+            self.a.clear();
+        }
+    }
+}
+
+pub mod beta {
+    pub struct SharedName {
+        pub a: Vec<u8>,
+        pub b: Vec<u8>,
+    }
+
+    impl SharedName {
+        pub fn reset_bounded(&mut self) {
+            self.a.clear();
+            self.b.clear();
+        }
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 15 },
+  { path = "src/lib.rs", line = 16 },
+  { path = "src/lib.rs", line = 18 },
+  { path = "src/lib.rs", line = 19 },
+  { path = "src/lib.rs", line = 20 },
+  { path = "src/lib.rs", line = 21 },
+  { path = "src/lib.rs", line = 52 },
+  { path = "src/lib.rs", line = 64 },
+]
+
+[[scenarios]]
+id = "read-only-shrink-only-partial-ops-and-incomplete-destructure-rejected"
+scenario = "Merely reading `.len()`, calling `.shrink_to(..)` / `.pop()` / `.iter_mut()`, ignoring a field with `b: _` or `..`, calling `Vec::len(b)` / `inspect(b)`, or destructuring `*self` with `b: _` still fails."
+given.files.'src/lib.rs' = '''
+pub struct LeakyScratch {
+    pub cleared: Vec<u32>,
+    pub read_only: Vec<u32>,
+    pub shrink_only: Vec<u32>,
+    pub popped: Vec<u32>,
+    pub iterated: Vec<u32>,
+}
+
+impl LeakyScratch {
+    pub fn reset(&mut self) -> usize {
+        self.cleared.clear();
+        let n = self.read_only.len();
+        self.shrink_only.shrink_to(64);
+        let _ = self.popped.pop();
+        for x in self.iterated.iter_mut() {
+            *x = 0;
+        }
+        n
+    }
+}
+
+pub struct PartialDestructure {
+    pub a: Vec<u32>,
+    pub ignored: Vec<u32>,
+    pub skipped: String,
+}
+
+impl PartialDestructure {
+    pub fn reset(&mut self) {
+        let Self { a, ignored: _, .. } = self;
+        a.clear();
+    }
+
+    pub fn clear(&mut self) {
+        let Self {
+            ref mut a,
+            ignored: _,
+            skipped: _,
+        } = *self;
+        a.clear();
+    }
+}
+
+fn inspect_slice(xs: &[u32]) -> usize {
+    xs.len()
+}
+
+pub struct ReadOnlyDestructure {
+    pub a: Vec<u32>,
+    pub b: Vec<u32>,
+    pub c: Vec<u32>,
+}
+
+impl ReadOnlyDestructure {
+    pub fn clear(&mut self) -> usize {
+        let Self { a, b, c } = self;
+        a.clear();
+        Vec::len(b) + inspect_slice(c)
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+  { path = "src/lib.rs", line = 5 },
+  { path = "src/lib.rs", line = 6 },
+  { path = "src/lib.rs", line = 24 },
+  { path = "src/lib.rs", line = 24 },
+  { path = "src/lib.rs", line = 25 },
+  { path = "src/lib.rs", line = 25 },
+  { path = "src/lib.rs", line = 50 },
+  { path = "src/lib.rs", line = 51 },
+]
+
+[[scenarios]]
+id = "closures-shadowing-wrong-position-and-trait-method-collision-rejected"
+scenario = "Unexecuted closures, shadowed destructured locals, positional argument mismatches in free helpers, and same-named trait-impl methods cannot credit a missing reset."
+given.files.'src/lib.rs' = '''
+pub struct ClosureLeak {
+    pub a: Vec<u32>,
+    pub b: Vec<u32>,
+}
+
+impl ClosureLeak {
+    pub fn reset(&mut self) {
+        self.a.clear();
+        let _unused = || self.b.clear();
+    }
+}
+
+pub struct ShadowedDestructure {
+    pub a: Vec<u8>,
+    pub b: Vec<u8>,
+}
+
+impl ShadowedDestructure {
+    pub fn reset(&mut self) {
+        let Self { a, b } = self;
+        a.clear();
+        let _ = b.len();
+        let mut b = Vec::<u8>::new();
+        b.clear();
+    }
+}
+
+pub struct PositionalMismatch {
+    pub a: Vec<u8>,
+    pub b: Vec<u8>,
+}
+
+fn clear_other(_first: &mut PositionalMismatch, second: &mut PositionalMismatch) {
+    second.b.clear();
+}
+
+impl PositionalMismatch {
+    pub fn reset(&mut self, other: &mut Self) {
+        self.a.clear();
+        clear_other(self, other);
+    }
+}
+
+pub struct TraitCollision {
+    pub a: Vec<u8>,
+    pub b: Vec<u8>,
+}
+
+pub trait ExternalHelper {
+    fn helper(s: &mut TraitCollision);
+}
+
+pub struct Decoy;
+
+impl ExternalHelper for Decoy {
+    fn helper(s: &mut TraitCollision) {
+        s.b.clear();
+    }
+}
+
+fn helper(_s: &mut TraitCollision) {}
+
+impl TraitCollision {
+    pub fn reset(&mut self) {
+        self.a.clear();
+        helper(self);
+    }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 15 },
+  { path = "src/lib.rs", line = 30 },
+  { path = "src/lib.rs", line = 46 },
+]
+
+[[scenarios]]
+id = "exhaustive-direct-and-helper-resets-pass"
+scenario = "Clearing every collection field directly (including `(*self).f.clear()`), via `mem::take(&mut self.f)`, assignment, `&mut self.f` helper, transitive `self.helper()` / `Self::helper(self)`, or a positionally-matched same-module `&mut Struct` free helper passes."
+given.files.'src/lib.rs' = '''
+use std::collections::{BTreeSet, VecDeque};
+
+pub struct FullScratch<T> {
+    pub items: Vec<T>,
+    pub text: String,
+    pub queue: VecDeque<u32>,
+    pub seen: BTreeSet<u32>,
+    pub taken: Vec<u8>,
+    pub replaced: String,
+    pub via_helper_ref: Vec<u32>,
+    pub via_method: Vec<u32>,
+    pub via_assoc: Vec<u32>,
+    pub via_free: Vec<u32>,
+    pub via_deref: Vec<u8>,
+    pub r#type: Vec<u8>,
+    pub cursor: usize,
+}
+
+fn clear_vec(buf: &mut Vec<u32>) {
+    buf.clear();
+}
+
+fn clear_free_part<T>(_tag: usize, scratch: &mut FullScratch<T>) {
+    scratch.via_free.clear();
+}
+
+impl<T> FullScratch<T> {
+    pub fn reset(&mut self, cap: usize) {
+        self.items.clear();
+        if self.items.capacity() > cap {
+            self.items.shrink_to(cap);
+        }
+        self.text.truncate(0);
+        for _ in self.queue.drain(..) {}
+        self.seen.retain(|_| false);
+        let _ = std::mem::take(&mut self.taken);
+        self.replaced = String::new();
+        clear_vec(&mut self.via_helper_ref);
+        self.reset_part_a();
+        Self::reset_assoc(self);
+        clear_free_part(0, self);
+        (*self).via_deref.clear();
+        self.r#type.clear();
+        self.cursor = 0;
+    }
+
+    fn reset_part_a(&mut self) {
+        self.reset_part_b();
+    }
+
+    fn reset_part_b(&mut self) {
+        self.via_method.clear();
+    }
+
+    fn reset_assoc(&mut self) {
+        self.via_assoc.clear();
+    }
+}
+'''
+
+[[scenarios]]
+id = "exhaustive-destructure-and-whole-self-replace-pass"
+scenario = "Exhaustive `let Self { ... } = self`, `let Self { ref mut ... } = *self`, `let &mut Self { ref mut ... } = self`, `let Self { ... } = &mut *self`, and non-vacuous `*self = ...` / `std::mem::take(self)` pass."
+given.files.'src/lib.rs' = '''
+#[derive(Default)]
+pub struct Destructured {
+    pub a: Vec<u32>,
+    pub b: String,
+    pub c: Vec<u8>,
+    pub d: Vec<u16>,
+    pub count: usize,
+}
+
+fn clear_u16_vec(xs: &mut Vec<u16>) {
+    xs.clear();
+}
+
+impl Destructured {
+    pub fn reset(&mut self) {
+        let Self {
+            a,
+            b: renamed,
+            c,
+            d,
+            count,
+        } = self;
+        a.clear();
+        renamed.clear();
+        *c = Vec::new();
+        clear_u16_vec(d);
+        *count = 0;
+    }
+
+    pub fn reset_bounded(&mut self) {
+        let Self {
+            ref mut a,
+            ref mut b,
+            ref mut c,
+            ref mut d,
+            ref mut count,
+        } = *self;
+        a.clear();
+        b.clear();
+        let _ = std::mem::take(c);
+        clear_u16_vec(&mut *d);
+        *count = 0;
+    }
+
+    pub fn clear_bounded(&mut self) {
+        let &mut Self {
+            ref mut a,
+            ref mut b,
+            ref mut c,
+            ref mut d,
+            ..
+        } = self;
+        a.clear();
+        b.clear();
+        c.clear();
+        d.clear();
+    }
+
+    pub fn clear_all(&mut self) {
+        let Self { a, b, c, d, .. } = &mut *self;
+        a.clear();
+        b.clear();
+        c.clear();
+        d.clear();
+    }
+
+    pub fn clear(&mut self) {
+        self.a.clear();
+        *self = Self::default();
+    }
+
+    pub fn reset_all(&mut self) {
+        self.a.clear();
+        let _ = std::mem::take(self);
+    }
+}
+'''
+
+[[scenarios]]
+id = "cursor-wrapper-borrowed-trait-and-test-scopes-pass"
+scenario = "Pure cursor resets, thin wrappers delegating to non-collection fields, non-owned/wrapped fields, immutable `&self` methods, trait impls, and `#[cfg(test)]` scopes pass."
+given.files.'src/lib.rs' = '''
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+pub struct Cursor {
+    pub data: Vec<u8>,
+    pub pos: usize,
+}
+
+impl Cursor {
+    pub fn reset(&mut self) {
+        self.pos = 0;
+    }
+}
+
+pub struct Inner;
+impl Inner {
+    pub fn reset(&mut self) {}
+}
+
+pub struct ThinWrapper {
+    pub inner: Inner,
+    pub labels: Vec<String>,
+}
+
+impl ThinWrapper {
+    pub fn reset(&mut self) {
+        self.inner.reset();
+    }
+}
+
+pub struct MixedOwnership<'a> {
+    pub buf: Vec<u8>,
+    pub borrowed: &'a Vec<u8>,
+    pub shared: Arc<Vec<u8>>,
+    pub marker: PhantomData<Vec<u8>>,
+}
+
+impl MixedOwnership<'_> {
+    pub fn reset(&mut self) {
+        self.buf.clear();
+    }
+}
+
+pub trait Resettable {
+    fn reset(&mut self);
+}
+
+pub struct TraitReset {
+    pub a: Vec<u32>,
+    pub b: Vec<u32>,
+}
+
+impl Resettable for TraitReset {
+    fn reset(&mut self) {
+        self.a.clear();
+    }
+}
+
+impl TraitReset {
+    pub fn clear(&self) -> usize {
+        self.a.len() + self.b.len()
+    }
+}
+
+#[cfg(test)]
+impl TraitReset {
+    pub fn reset_bounded(&mut self) {
+        self.a.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    pub struct TestScratch {
+        pub a: Vec<u32>,
+        pub b: Vec<u32>,
+    }
+
+    impl TestScratch {
+        pub fn reset(&mut self) {
+            self.a.clear();
+        }
+    }
+}
+'''
