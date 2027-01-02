@@ -16,11 +16,6 @@ use ryo_language::{ByteSpan, KindBits, Offset};
 /// Initial explicit traversal stack capacity for iterative preorder walking.
 const WALK_STACK_INIT_CAP: usize = 64_usize;
 
-/// Nesting depth inside `WalkDecision::DescendStructuralOnly` subtrees.
-#[derive(Clone, Copy)]
-#[repr(transparent)]
-struct StructuralDepth(usize);
-
 /// Next preorder traversal event yielded by [`PreorderTraversal::next_step`].
 pub(in super::super) enum WalkStep<'ast> {
     /// Traversal stack is exhausted.
@@ -54,16 +49,10 @@ pub(in super::super) enum WalkStep<'ast> {
 pub(in super::super) struct PreorderTraversal<'a, 'ast> {
     /// Per-file parsed PEP 484 stringized annotations.
     annotations: &'ast StringAnnotations,
-    /// Active per-kind interest table outside structural-only subtrees.
-    active_table: &'a PyInterestTable,
-    /// Structural-only per-kind interest table inside `DescendStructuralOnly` subtrees.
-    structural_table: &'a PyInterestTable,
-    /// Currently selected per-kind interest table.
+    /// Active per-kind interest table.
     table: &'a PyInterestTable,
     /// Explicit iterative traversal frame stack.
     stack: Vec<WalkFrame<'ast>>,
-    /// Nesting count of open `DescendStructuralOnly` frames.
-    structural_only_depth: StructuralDepth,
 }
 
 impl<'a, 'ast> PreorderTraversal<'a, 'ast> {
@@ -72,11 +61,10 @@ impl<'a, 'ast> PreorderTraversal<'a, 'ast> {
         root: PyNode<'ast>,
         source_len: Offset,
         annotations: &'ast StringAnnotations,
-        active_table: &'a PyInterestTable,
-        structural_table: &'a PyInterestTable,
+        table: &'a PyInterestTable,
     ) -> Self {
         let rk = root.kind;
-        let rint = children_expr::interest_of(active_table, rk);
+        let rint = children_expr::interest_of(table, rk);
         let mut stack = if rint == NodeInterest::SkipSubtree {
             Vec::new()
         } else {
@@ -106,11 +94,8 @@ impl<'a, 'ast> PreorderTraversal<'a, 'ast> {
         }
         Self {
             annotations,
-            active_table,
-            structural_table,
-            table: active_table,
+            table,
             stack,
-            structural_only_depth: StructuralDepth(0_usize),
         }
     }
 
@@ -150,14 +135,6 @@ impl<'a, 'ast> PreorderTraversal<'a, 'ast> {
         while let Some(frame) = self.stack.pop() {
             match frame {
                 WalkFrame::Leave(node) => return WalkStep::Leave(node),
-                WalkFrame::LeaveStructural(node) => {
-                    self.structural_only_depth.0 =
-                        self.structural_only_depth.0.saturating_sub(1_usize);
-                    if self.structural_only_depth.0 == 0_usize {
-                        self.table = self.active_table;
-                    }
-                    return WalkStep::Leave(node);
-                }
                 WalkFrame::VisitLeaf { node, facts } => {
                     return WalkStep::VisitLeaf { node, facts };
                 }
@@ -179,12 +156,6 @@ impl<'a, 'ast> PreorderTraversal<'a, 'ast> {
         match decision {
             WalkDecision::Descend => {
                 self.stack.push(WalkFrame::Leave(node));
-                self.push_node_children(node);
-            }
-            WalkDecision::DescendStructuralOnly => {
-                self.structural_only_depth.0 = self.structural_only_depth.0.saturating_add(1_usize);
-                self.table = self.structural_table;
-                self.stack.push(WalkFrame::LeaveStructural(node));
                 self.push_node_children(node);
             }
             WalkDecision::SkipSubtree => {}

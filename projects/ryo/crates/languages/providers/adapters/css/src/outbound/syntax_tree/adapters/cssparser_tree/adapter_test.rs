@@ -79,10 +79,6 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for RecordVis
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.record_node(node, facts)?;
         Ok(WalkDecision::Descend)

@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::author::types::FixedNames;
 use ryo_language::connection::concepts::vocabulary::schema::{
-    BuiltGrammarClosure, LeafClosureSpec, MappedClosureRowSpec,
+    BuiltGrammarClosure, MappedClosureRowSpec,
 };
 use ryo_language::connection::concepts::vocabulary::types::{KindRange, WalkVocabulary};
 use ryo_language::{GrammarClosure, Instruments, KindBits, NameText, PointName};
@@ -57,17 +57,76 @@ impl<I: Instruments, L: LabelsServicePort> SyntaxServicePort for SyntaxService<I
     }
 }
 
-/// Pure AST leaf nodes containing only lexical tokens and extras.
-const LEAF_NODES: &[Node] = &[
+/// Pure single-identifier leaf AST nodes owning only `Token::Name` and zero-width boundary tokens.
+const SINGLE_NAME_LEAVES: &[Node] = &[
     Node::Name,
     Node::Pass,
     Node::Break,
     Node::Continue,
-    Node::Global,
-    Node::Nonlocal,
-    Node::Alias,
     Node::MatchSingleton,
-    Node::MatchStar,
+];
+
+/// Compound leaf AST nodes containing identifier/punctuation/trivia tokens but never parentheses.
+const COMPOUND_LEAF_NODES: &[Node] = &[Node::Global, Node::Nonlocal, Node::Alias, Node::MatchStar];
+
+/// Direct lexical kinds permitted inside `SINGLE_NAME_LEAVES` (including zero-width block/EOF tokens).
+const NAME_LEAF_KINDS: &[Kind] = &[
+    Kind::Token(Token::Name),
+    Kind::Token(Token::Dedent),
+    Kind::Token(Token::Endmarker),
+    Kind::Token(Token::Comment),
+    Kind::Token(Token::Nl),
+    Kind::Token(Token::Newline),
+    Kind::Token(Token::Semi),
+    Kind::Extra(Extra::Whitespace),
+];
+
+/// Direct lexical kinds permitted inside `Extra::Identifier` (including `import a.b` and `from x import *`).
+const IDENTIFIER_LEAF_KINDS: &[Kind] = &[
+    Kind::Token(Token::Name),
+    Kind::Token(Token::Dot),
+    Kind::Token(Token::Star),
+    Kind::Token(Token::Dedent),
+    Kind::Token(Token::Endmarker),
+    Kind::Token(Token::Comment),
+    Kind::Token(Token::Nl),
+    Kind::Token(Token::Newline),
+    Kind::Extra(Extra::Whitespace),
+];
+
+/// Direct lexical kinds permitted inside `Extra::StringPart` and `Extra::BytesPart`.
+const STRING_LEAF_KINDS: &[Kind] = &[
+    Kind::Token(Token::String),
+    Kind::Token(Token::Newline),
+    Kind::Token(Token::Dedent),
+    Kind::Token(Token::Endmarker),
+];
+
+/// Direct lexical/extra kinds permitted inside `COMPOUND_LEAF_NODES` (`global`/`nonlocal`/`alias`/`*x`).
+const COMPOUND_LEAF_KINDS: &[Kind] = &[
+    Kind::Token(Token::Name),
+    Kind::Token(Token::Comma),
+    Kind::Token(Token::Dot),
+    Kind::Token(Token::Star),
+    Kind::Token(Token::Semi),
+    Kind::Token(Token::Dedent),
+    Kind::Token(Token::Endmarker),
+    Kind::Token(Token::Comment),
+    Kind::Token(Token::Nl),
+    Kind::Token(Token::Newline),
+    Kind::Extra(Extra::Whitespace),
+    Kind::Extra(Extra::Identifier),
+];
+
+/// Direct lexical/extra kinds permitted inside `Extra::IpyEscapeCommand`.
+const IPY_LEAF_KINDS: &[Kind] = &[
+    Kind::Token(Token::Errortoken),
+    Kind::Token(Token::Dedent),
+    Kind::Token(Token::Endmarker),
+    Kind::Token(Token::Comment),
+    Kind::Token(Token::Nl),
+    Kind::Token(Token::Newline),
+    Kind::Extra(Extra::Whitespace),
 ];
 
 /// Expression, argument, comprehension, and parameter nodes that cannot contain statements.
@@ -123,6 +182,12 @@ const EXPR_ONLY_WRAPPERS: &[Node] = &[
     Node::TypeVarTuple,
 ];
 
+/// Empty kind-code range for leaf rows that enumerate exact permitted lexical kinds.
+const EMPTY_KINDS: KindRange = KindRange {
+    start: KindBits(0),
+    end: KindBits(0),
+};
+
 /// Contiguous kind-code range covering every Python lexical token and extra kind.
 const LEXICAL_KINDS: KindRange = ryo_language::kinds!(@lexical Node, Token, Extra);
 
@@ -142,8 +207,11 @@ fn grammar() -> Vec<GrammarClosure> {
     let closure = |root: KindBits, children: &[Node], descendants: &[Node]| {
         closure_row(root, children, descendants, LEXICAL_KINDS)
     };
-    for &node in LEAF_NODES {
-        rows.push(leaf_closure_row(node_bits(node), LEXICAL_KINDS));
+    for &node in SINGLE_NAME_LEAVES {
+        rows.push(exact_leaf_row(node_bits(node), NAME_LEAF_KINDS));
+    }
+    for &node in COMPOUND_LEAF_NODES {
+        rows.push(exact_leaf_row(node_bits(node), COMPOUND_LEAF_KINDS));
     }
     for node in [Node::Import, Node::ImportFrom] {
         rows.push(closure(node_bits(node), &[Node::Alias], &[Node::Alias]));
@@ -167,17 +235,20 @@ fn grammar() -> Vec<GrammarClosure> {
             rows.push(closure(root_bits, &all_nodes, &all_nodes));
         }
     }
-    for extra in [
-        Extra::Identifier,
-        Extra::StringPart,
-        Extra::BytesPart,
-        Extra::IpyEscapeCommand,
-    ] {
-        rows.push(leaf_closure_row(
+    rows.push(exact_leaf_row(
+        types::kind_bits(Kind::Extra(Extra::Identifier)),
+        IDENTIFIER_LEAF_KINDS,
+    ));
+    for extra in [Extra::StringPart, Extra::BytesPart] {
+        rows.push(exact_leaf_row(
             types::kind_bits(Kind::Extra(extra)),
-            LEXICAL_KINDS,
+            STRING_LEAF_KINDS,
         ));
     }
+    rows.push(exact_leaf_row(
+        types::kind_bits(Kind::Extra(Extra::IpyEscapeCommand)),
+        IPY_LEAF_KINDS,
+    ));
     for extra in [
         Extra::Decorator,
         Extra::CallArguments,
@@ -223,7 +294,14 @@ fn closure_row(
     .0
 }
 
-/// Build one leaf grammar closure row over the shared lexical range.
-fn leaf_closure_row(root: KindBits, lexical: KindRange) -> GrammarClosure {
-    BuiltGrammarClosure::from(LeafClosureSpec { root, lexical }).0
+/// Build one exact leaf grammar closure row restricted to its permitted direct lexical kinds.
+fn exact_leaf_row(root: KindBits, allowed: &[Kind]) -> GrammarClosure {
+    BuiltGrammarClosure::from(MappedClosureRowSpec {
+        root,
+        children: allowed,
+        descendants: allowed,
+        lexical: EMPTY_KINDS,
+        map_kind: types::kind_bits,
+    })
+    .0
 }

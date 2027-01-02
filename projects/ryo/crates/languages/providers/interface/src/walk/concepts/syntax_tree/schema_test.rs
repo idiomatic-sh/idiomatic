@@ -352,20 +352,14 @@ impl<V: PreorderVisitorServicePort<FakeNode>> PreorderWalkServicePort for FakePr
             NodeInterest::SkipSubtree | NodeInterest::DescendOnly => Ok(()),
             NodeInterest::AncestorsOnly => {
                 let decision = visitor.enter_ancestor(root, facts.kind)?;
-                if matches!(
-                    decision,
-                    WalkDecision::Descend | WalkDecision::DescendStructuralOnly
-                ) {
+                if decision == WalkDecision::Descend {
                     visitor.leave(root);
                 }
                 Ok(())
             }
             NodeInterest::Visit => {
                 let decision = visitor.enter(root, facts)?;
-                if matches!(
-                    decision,
-                    WalkDecision::Descend | WalkDecision::DescendStructuralOnly
-                ) {
+                if decision == WalkDecision::Descend {
                     visitor.leave(root);
                 }
                 Ok(())

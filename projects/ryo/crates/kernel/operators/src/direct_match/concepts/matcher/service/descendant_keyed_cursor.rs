@@ -10,10 +10,7 @@ use super::super::types::{
     DescBucketCursor, DescBucketPeek, DescBucketRange, DescKeyCache, DescKeyIndex, DescKeyedPlan,
     DescProbeCursor, DescProbeState,
 };
-use super::{
-    DescBucketCursorSteps, DescCursorPop, DescRangeSteps, FlagSteps, MatcherSessionService,
-    MstNextSteps, descendant_keyed_euler,
-};
+use super::{MatcherSessionService, StepOut, descendant_keyed_euler};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag, Offset};
@@ -75,11 +72,11 @@ fn euler_range_in_preorder<Node>(
     cands: &[CachedDescNode<Node>],
     owner_enter: PreorderPos,
     owner_exit: PreorderPos,
-) -> Result<DescRangeSteps, WalkError> {
+) -> Result<StepOut<DescBucketRange>, WalkError> {
     let min_enter = PreorderPos(owner_enter.0.checked_add(1).ok_or(WalkError::Library)?);
     if min_enter >= owner_exit || idxs.is_empty() {
-        return Ok(DescRangeSteps {
-            range: DescBucketRange {
+        return Ok(StepOut {
+            value: DescBucketRange {
                 lo: Count(0),
                 hi: Count(0),
             },
@@ -114,8 +111,8 @@ fn euler_range_in_preorder<Node>(
             hi_r = mid;
         }
     }
-    Ok(DescRangeSteps {
-        range: DescBucketRange {
+    Ok(StepOut {
+        value: DescBucketRange {
             lo: Count(lo),
             hi: Count(hi_l),
         },
@@ -130,10 +127,10 @@ fn span_range_in_monotonic<Node>(
     cands: &[CachedDescNode<Node>],
     min_start: Offset,
     max_start: Offset,
-) -> Result<DescRangeSteps, WalkError> {
+) -> Result<StepOut<DescBucketRange>, WalkError> {
     if range.is_empty() == Flag::Raised || (min_start.0 == 0 && max_start.0 == u32::MAX) {
-        return Ok(DescRangeSteps {
-            range,
+        return Ok(StepOut {
+            value: range,
             steps: WorkSteps(0),
         });
     }
@@ -174,8 +171,8 @@ fn span_range_in_monotonic<Node>(
     } else {
         range.hi.0
     };
-    Ok(DescRangeSteps {
-        range: DescBucketRange {
+    Ok(StepOut {
+        value: DescBucketRange {
             lo: Count(lo),
             hi: Count(hi),
         },
@@ -185,40 +182,44 @@ fn span_range_in_monotonic<Node>(
 
 /// Test whether sorted `slice` contains any value in `[min_start, max_start]`.
 #[inline]
-fn sorted_slice_has_in_range(slice: &[Offset], min_start: Offset, max_start: Offset) -> FlagSteps {
+fn sorted_slice_has_in_range(
+    slice: &[Offset],
+    min_start: Offset,
+    max_start: Offset,
+) -> StepOut<Flag> {
     let Some(&first) = slice.first() else {
-        return FlagSteps {
-            found: Flag::Lowered,
+        return StepOut {
+            value: Flag::Lowered,
             steps: WorkSteps(1),
         };
     };
     let Some(&last) = slice.last() else {
-        return FlagSteps {
-            found: Flag::Lowered,
+        return StepOut {
+            value: Flag::Lowered,
             steps: WorkSteps(1),
         };
     };
     if last < min_start || first > max_start {
-        return FlagSteps {
-            found: Flag::Lowered,
+        return StepOut {
+            value: Flag::Lowered,
             steps: WorkSteps(1),
         };
     }
     if first >= min_start && last <= max_start {
-        return FlagSteps {
-            found: Flag::Raised,
+        return StepOut {
+            value: Flag::Raised,
             steps: WorkSteps(1),
         };
     }
     let idx = slice.partition_point(|&val| val < min_start);
     let steps = u64::from(slice.len().bit_width()).max(1);
-    let found = if slice.get(idx).is_some_and(|&val| val <= max_start) {
+    let value = if slice.get(idx).is_some_and(|&val| val <= max_start) {
         Flag::Raised
     } else {
         Flag::Lowered
     };
-    FlagSteps {
-        found,
+    StepOut {
+        value,
         steps: WorkSteps(steps),
     }
 }
@@ -232,11 +233,11 @@ fn find_next_in_mst<Node>(
     min_start: Offset,
     max_start: Offset,
     dir: MstScanDir,
-) -> Result<MstNextSteps, WalkError> {
+) -> Result<StepOut<MstNext>, WalkError> {
     let len = preorder.len();
     if range.is_empty() == Flag::Raised || len == 0 {
-        return Ok(MstNextSteps {
-            next: MstNext::None,
+        return Ok(StepOut {
+            value: MstNext::None,
             steps: WorkSteps(0),
         });
     }
@@ -275,8 +276,8 @@ fn find_next_in_mst<Node>(
                 .ok_or(WalkError::Library)?
                 .start;
             if start >= min_start && start <= max_start {
-                return Ok(MstNextSteps {
-                    next: MstNext::Found {
+                return Ok(StepOut {
+                    value: MstNext::Found {
                         pos: Count(left),
                         cand_idx,
                     },
@@ -296,7 +297,7 @@ fn find_next_in_mst<Node>(
             .ok_or(WalkError::Library)?;
         let check = sorted_slice_has_in_range(sorted_block, min_start, max_start);
         steps = steps.saturating_add(check.steps.0);
-        if check.found == Flag::Lowered {
+        if check.value == Flag::Lowered {
             continue;
         }
         let half = 1_usize << (lvl - 1);
@@ -343,8 +344,8 @@ fn find_next_in_mst<Node>(
             }
         }
     }
-    Ok(MstNextSteps {
-        next: MstNext::None,
+    Ok(StepOut {
+        value: MstNext::None,
         steps: WorkSteps(steps),
     })
 }
@@ -404,7 +405,7 @@ impl DescBucketCursor {
             max_start,
             dir,
         )?;
-        match res.next {
+        match res.value {
             MstNext::Found { pos, cand_idx } => {
                 self.peek = DescBucketPeek::Ready { pos, cand_idx };
             }
@@ -469,7 +470,7 @@ impl DescProbeCursor {
     pub(super) fn pop_next_fwd<Node>(
         &mut self,
         cache: &DescKeyCache<Node>,
-    ) -> Result<DescCursorPop, WalkError> {
+    ) -> Result<StepOut<PeekDescIdx>, WalkError> {
         let idx_slot = cache.slots.get(self.dslot.0).ok_or(WalkError::Library)?;
         let steps_a = self.first.ensure_peek(
             idx_slot,
@@ -528,14 +529,17 @@ impl DescProbeCursor {
                 }
             },
         };
-        Ok(DescCursorPop { popped, steps })
+        Ok(StepOut {
+            value: popped,
+            steps,
+        })
     }
 
     /// Pop the next deduplicated qualifying candidate index in descending (`CollectLast`) preorder.
     pub(super) fn pop_next_rev<Node>(
         &mut self,
         cache: &DescKeyCache<Node>,
-    ) -> Result<DescCursorPop, WalkError> {
+    ) -> Result<StepOut<PeekDescIdx>, WalkError> {
         let idx_slot = cache.slots.get(self.dslot.0).ok_or(WalkError::Library)?;
         let steps_a = self.first.ensure_peek(
             idx_slot,
@@ -594,7 +598,10 @@ impl DescProbeCursor {
                 }
             },
         };
-        Ok(DescCursorPop { popped, steps })
+        Ok(StepOut {
+            value: popped,
+            steps,
+        })
     }
 }
 
@@ -605,22 +612,22 @@ fn plan_bucket_cursor<Node>(
     hash: KeyHash,
     min_start: Offset,
     max_start: Offset,
-) -> Result<DescBucketCursorSteps, WalkError> {
+) -> Result<StepOut<DescBucketCursor>, WalkError> {
     let Some(bucket) = idx_slot.buckets.get(&DescBucketKey {
         hash,
         stop_region: probe.owner_region,
     }) else {
-        return Ok(DescBucketCursorSteps {
-            cursor: empty_desc_bucket_cursor(hash),
+        return Ok(StepOut {
+            value: empty_desc_bucket_cursor(hash),
             steps: WorkSteps(1),
         });
     };
     let cands = idx_slot.cands.as_slice();
     let preorder = bucket_preorder_slice(idx_slot, bucket)?;
     let euler = euler_range_in_preorder(preorder, cands, probe.owner_enter, probe.owner_exit)?;
-    if euler.range.is_empty() == Flag::Raised {
-        return Ok(DescBucketCursorSteps {
-            cursor: empty_desc_bucket_cursor(hash),
+    if euler.value.is_empty() == Flag::Raised {
+        return Ok(StepOut {
+            value: empty_desc_bucket_cursor(hash),
             steps: euler.steps,
         });
     }
@@ -631,22 +638,22 @@ fn plan_bucket_cursor<Node>(
     };
     if bucket_mst_off == NO_MST_OFFSET {
         let span = if has_span_bounds {
-            span_range_in_monotonic(preorder, euler.range, cands, min_start, max_start)?
+            span_range_in_monotonic(preorder, euler.value, cands, min_start, max_start)?
         } else {
-            DescRangeSteps {
-                range: euler.range,
+            StepOut {
+                value: euler.value,
                 steps: WorkSteps(0),
             }
         };
-        let peek = if span.range.is_empty() == Flag::Raised {
+        let peek = if span.value.is_empty() == Flag::Raised {
             DescBucketPeek::Exhausted
         } else {
             DescBucketPeek::Pending
         };
-        return Ok(DescBucketCursorSteps {
-            cursor: DescBucketCursor {
+        return Ok(StepOut {
+            value: DescBucketCursor {
                 hash,
-                range: span.range,
+                range: span.value,
                 mst_off: NO_MST_OFFSET,
                 peek,
             },
@@ -658,10 +665,10 @@ fn plan_bucket_cursor<Node>(
     } else {
         NO_MST_OFFSET
     };
-    Ok(DescBucketCursorSteps {
-        cursor: DescBucketCursor {
+    Ok(StepOut {
+        value: DescBucketCursor {
             hash,
-            range: euler.range,
+            range: euler.value,
             mst_off: effective_mst,
             peek: DescBucketPeek::Pending,
         },
@@ -707,8 +714,8 @@ where
                     plan.max_start_allowed,
                 )?
             } else {
-                DescBucketCursorSteps {
-                    cursor: empty_desc_bucket_cursor(hash_b),
+                StepOut {
+                    value: empty_desc_bucket_cursor(hash_b),
                     steps: WorkSteps(0),
                 }
             };
@@ -722,9 +729,9 @@ where
                 .saturating_add(first.steps.0.saturating_add(second.steps.0)),
         );
         Ok(DescProbeCursor {
-            first: first.cursor,
+            first: first.value,
             use_second,
-            second: second.cursor,
+            second: second.value,
             min_end_req: plan.min_end_req,
             max_start_allowed: plan.max_start_allowed,
             dslot: probe.dslot,

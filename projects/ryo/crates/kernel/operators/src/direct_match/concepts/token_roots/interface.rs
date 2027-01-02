@@ -12,9 +12,6 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{Count, Flag};
 
-/// Private element alias matching `LiveChunkList::Precomputed(&[usize])`.
-type LiveChunkSlot = usize;
-
 /// Inclusive start offset into `RootScanScratch::live_chunks`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,21 +38,32 @@ pub(super) struct FlatChunkRange {
     pub(super) len: ChunkPoolLen,
 }
 
+/// Active wildcard chunk-cache mode populated inside `RootScanScratch::live_any_chunks`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChunkCacheMode {
+    /// `live_any_chunks` has not yet been primed for the current file.
+    Unprimed,
+    /// `live_any_chunks` holds live chunk indices for `node_any_token_dispatch`.
+    Node,
+    /// `live_any_chunks` holds live chunk indices for `flat_any_token_dispatch`.
+    Flat,
+}
+
 /// Reusable per-worker scratch buffers owned outside stateless [`TokenRootsServicePort`].
 #[derive(Debug)]
 pub struct RootScanScratch {
     /// Reusable buffer for per-node or per-file syntax tokens.
     pub(super) scratch_tokens: SyntaxTokenList,
     /// Reusable flat pool of live regex chunk indices shared across `eval_node` and `eval_flat`.
-    pub(super) live_chunks: Vec<LiveChunkSlot>,
+    pub(super) live_chunks: Vec<Count>,
     /// Reusable per-token-kind lazy range table into `live_chunks`.
     pub(super) kind_range: Vec<FlatChunkRange>,
     /// Reusable dirty list of token kinds populated in `kind_range`.
     pub(super) touched_kinds: Vec<TokenKindSlot>,
     /// Reusable live regex chunk indices for wildcard token dispatch (`node_any` / `flat_any`).
-    pub(super) live_any_chunks: Vec<LiveChunkSlot>,
-    /// Raised once `live_any_chunks` has been populated for `node_any_token_dispatch` in this file.
-    pub(super) node_any_ready: Flag,
+    pub(super) live_any_chunks: Vec<Count>,
+    /// Which wildcard bucket (`Node` or `Flat`), if any, is currently cached in `live_any_chunks`.
+    pub(super) chunk_cache_mode: ChunkCacheMode,
 }
 
 /// Borrowed inputs for evaluating active token-root clauses on one visited AST node.
@@ -130,6 +138,45 @@ pub trait TokenRootsSessionServicePort<Node> {
     ) -> Result<(), WalkError>;
 }
 
+/// Selector identifying which line fused bucket to dispatch against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineBucketSlot {
+    /// Current-line `line_dispatch` bucket.
+    Current,
+    /// Previous-line `line_prev_dispatch` bucket.
+    Prev,
+    /// Next-line `line_next_dispatch` bucket.
+    Next,
+}
+
+/// Optional 1-based line number supplied to [`TokenRootsServicePort::collect_line_bucket`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineQueryNumber {
+    /// Exact line number is omitted.
+    None,
+    /// One-based line index of the candidate source line.
+    OneBased(Count),
+}
+
+/// Borrowed inputs for collecting candidate clause IDs from one line `FusedBucket`.
+#[derive(Clone, Copy, Debug)]
+pub struct LineBucketQuery<'a> {
+    /// Compiled pack program owning the line dispatch buckets.
+    pub program: &'a DirectProgram,
+    /// Selector choosing `line_dispatch`, `line_prev_dispatch`, or `line_next_dispatch`.
+    pub slot: LineBucketSlot,
+    /// Pre-filtered live regex chunk indices for the selected bucket.
+    pub live_chunks: &'a [Count],
+    /// Candidate line bytes.
+    pub bytes: SourceBytes<'a>,
+    /// One-based line number for `exact_line` lookup.
+    pub line_number: LineQueryNumber,
+}
+
+/// Owned buffer of candidate clause IDs populated by [`TokenRootsServicePort::collect_line_bucket`].
+#[derive(Debug)]
+pub struct ClauseIdList(pub Vec<ClauseId>);
+
 /// Per-file lexical token-root session borrowing one stateless service, worker scratch, and lexical file.
 pub trait TokenRootsLexicalSessionServicePort {
     /// Scan all file-wide lexical tokens on a rejected lexical file for flat token-root clauses.
@@ -163,4 +210,14 @@ pub trait TokenRootsServicePort {
 
     /// Clear and cap per-file scratch buffers in `scratch` before evaluating a new file.
     fn reset_file(&self, scratch: &mut RootScanScratch);
+
+    /// Append every clause ID in `query.bucket` matching `query.bytes` and `query.line_query` to `out`.
+    ///
+    /// # Errors
+    /// Propagates internal bucket dispatch failures.
+    fn collect_line_bucket(
+        &self,
+        query: LineBucketQuery<'_>,
+        out: &mut ClauseIdList,
+    ) -> Result<(), WalkError>;
 }

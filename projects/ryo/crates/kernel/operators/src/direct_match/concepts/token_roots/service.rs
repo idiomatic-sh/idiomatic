@@ -1,9 +1,9 @@
 //! Profiled `TokenRootsServicePort` implementation.
 
 use super::interface::{
-    ChunkPoolLen, ChunkPoolStart, FlatChunkRange, FlatTokenInput, RootScanHit, RootScanHitList,
-    RootScanInput, RootScanScratch, TokenKindSlot, TokenRootsLexicalSessionServicePort,
-    TokenRootsServicePort, TokenRootsSessionServicePort,
+    ChunkCacheMode, ChunkPoolLen, ChunkPoolStart, ClauseIdList, FlatChunkRange, FlatTokenInput,
+    LineBucketQuery, RootScanHit, RootScanHitList, RootScanInput, RootScanScratch, TokenKindSlot,
+    TokenRootsLexicalSessionServicePort, TokenRootsServicePort, TokenRootsSessionServicePort,
 };
 use super::types::{
     AdmittedClauses, BucketEvalTarget, BucketQuery, FlatEvalCtx, FlatTokenRunner, NodeTokenEvalCtx,
@@ -23,9 +23,6 @@ use std::mem;
 
 mod fused;
 mod gate;
-
-/// Private element alias matching `LiveChunkList::Precomputed(&[usize])`.
-type LiveChunkSlot = usize;
 
 /// Maximum retained capacity of `scratch_tokens` across files on a worker (32K tokens = 512 KB).
 const SCRATCH_TOKENS_RETAIN_CAP: usize = 32_768;
@@ -67,8 +64,8 @@ impl AdmittedClauses<'_> {
 }
 
 impl RootScanScratch {
-    /// Reset reusable `eval_flat` live-chunk scratch while capping retained capacities.
-    fn reset_flat_scratch(&mut self, kind_count: Count) {
+    /// Reset reusable live-chunk scratch while capping retained capacities.
+    fn reset_chunk_scratch(&mut self, kind_count: Count) {
         for &tk in &self.touched_kinds {
             if let Some(entry) = self.kind_range.get_mut(tk.0) {
                 *entry = unscanned_chunk_range();
@@ -90,7 +87,7 @@ impl RootScanScratch {
             self.kind_range
                 .resize(kind_count.0, unscanned_chunk_range());
         }
-        self.node_any_ready = Flag::Lowered;
+        self.chunk_cache_mode = ChunkCacheMode::Unprimed;
     }
 
     /// Populate `live_any_chunks` for `bucket` under `active`.
@@ -98,7 +95,7 @@ impl RootScanScratch {
         let admitted = AdmittedClauses(active.admitted);
         for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
             if admitted.any_live(&chunk.clauses) == Flag::Raised {
-                self.live_any_chunks.push(ci);
+                self.live_any_chunks.push(Count(ci));
             }
         }
     }
@@ -110,7 +107,7 @@ impl RootScanScratch {
         tk: TokenKindSlot,
         bucket: &FusedBucket,
         active: ActiveScreenView<'_>,
-    ) -> Result<&[LiveChunkSlot], WalkError> {
+    ) -> Result<&[Count], WalkError> {
         if bucket.regex_chunks.is_empty() {
             return Ok(&[]);
         }
@@ -126,7 +123,7 @@ impl RootScanScratch {
             let admitted = AdmittedClauses(active.admitted);
             for (ci, chunk) in bucket.regex_chunks.iter().enumerate() {
                 if admitted.any_live(&chunk.clauses) == Flag::Raised {
-                    self.live_chunks.push(ci);
+                    self.live_chunks.push(Count(ci));
                 }
             }
             let Ok(start_u32) = u32::try_from(start) else {
@@ -159,14 +156,22 @@ impl RootScanScratch {
         }
     }
 
-    /// Lazily populate `live_any_chunks` for `node_any_token_dispatch` once per file.
+    /// Ensure `kind_range`, `live_chunks`, and `live_any_chunks` are primed for `eval_node`.
     #[inline]
-    fn ensure_node_any_chunks(&mut self, bucket: &FusedBucket, active: ActiveScreenView<'_>) {
-        if self.node_any_ready == Flag::Raised {
+    fn ensure_node_mode(
+        &mut self,
+        node_kind_count: Count,
+        any_bucket: &FusedBucket,
+        active: ActiveScreenView<'_>,
+    ) {
+        if self.chunk_cache_mode == ChunkCacheMode::Node {
             return;
         }
-        self.node_any_ready = Flag::Raised;
-        self.populate_any_chunks(bucket, active);
+        self.reset_chunk_scratch(node_kind_count);
+        if fused::bucket_is_empty(any_bucket) == Flag::Lowered {
+            self.populate_any_chunks(any_bucket, active);
+        }
+        self.chunk_cache_mode = ChunkCacheMode::Node;
     }
 
     /// Evaluate flat token-root clauses across already-collected `self.scratch_tokens`.
@@ -180,8 +185,9 @@ impl RootScanScratch {
             return Ok(());
         }
         let kind_count = Count(input.program.body.flat_token_dispatch.len());
-        self.reset_flat_scratch(kind_count);
+        self.reset_chunk_scratch(kind_count);
         self.populate_any_chunks(&input.program.body.flat_any_token_dispatch, active);
+        self.chunk_cache_mode = ChunkCacheMode::Flat;
         let tokens = mem::take(&mut self.scratch_tokens.0);
         let mut runner = FlatTokenRunner {
             active,
@@ -242,7 +248,7 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
             kind_range: Vec::new(),
             touched_kinds: Vec::new(),
             live_any_chunks: Vec::new(),
-            node_any_ready: Flag::Lowered,
+            chunk_cache_mode: ChunkCacheMode::Unprimed,
         }
     }
 
@@ -256,8 +262,17 @@ impl<I: Instruments> TokenRootsServicePort for TokenRootsService<I> {
                         .0
                         .shrink_to(SCRATCH_TOKENS_RETAIN_CAP);
                 }
-                scratch.reset_flat_scratch(Count(0));
+                scratch.reset_chunk_scratch(Count(0));
             });
+    }
+
+    #[inline]
+    fn collect_line_bucket(
+        &self,
+        query: LineBucketQuery<'_>,
+        out: &mut ClauseIdList,
+    ) -> Result<(), WalkError> {
+        fused::collect_line_bucket(query, &mut out.0)
     }
 }
 
@@ -469,9 +484,11 @@ impl<I: Instruments, T: SyntaxTreeServicePort> TokenRootsSessionServicePort<T::N
         let tokens = mem::take(&mut self.scratch.scratch_tokens.0);
         let any_bucket = &input.program.body.node_any_token_dispatch;
         let has_any_bucket = fused::bucket_is_empty(any_bucket) == Flag::Lowered;
-        if has_any_bucket {
-            self.scratch.ensure_node_any_chunks(any_bucket, active);
-        }
+        self.scratch.ensure_node_mode(
+            Count(input.program.body.node_token_dispatch.len()),
+            any_bucket,
+            active,
+        );
         let outcome = (|| -> Result<(), WalkError> {
             for (ti, &tok) in tokens.iter().enumerate() {
                 let has_prior_same_kind = seen_kinds[tok.kind];

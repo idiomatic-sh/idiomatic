@@ -146,10 +146,6 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for FactBytes
         }
     }
 
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        self.interest(kind)
-    }
-
     fn enter(&mut self, node: T::Node, _facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         let mut name = String::new();
         let found_name = self.tree.fact_bytes(node, SyntaxProperty::StaticName)?;

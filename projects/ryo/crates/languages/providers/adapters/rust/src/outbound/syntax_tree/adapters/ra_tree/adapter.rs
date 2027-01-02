@@ -12,7 +12,7 @@ use super::passes::{bindings, comments, directives, traversal};
 use super::schemas;
 use super::types::{
     BindingNodeFacts, FrameLeave, GreenView, NodePosition, PreparedView, QualifiedSpanKey,
-    QualifiedText, RaBindings, RaFieldFilter, RaNode, RaTreeInput, RaTreeStorage, StructuralDepth,
+    QualifiedText, RaBindings, RaFieldFilter, RaNode, RaTreeInput, RaTreeStorage,
 };
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::labels::types::Field;
@@ -517,7 +517,7 @@ where
     fn run(self) -> Result<(), WalkError> {
         let root = self.tree.root();
         let meta = walk_helpers::root_walk_meta(root, self.tree.bom);
-        let mut stack = RaWalkStack::new(StructuralDepth(0_usize));
+        let mut stack = RaWalkStack::new();
         let root_leave = match self.visitor.interest(meta.bits) {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => FrameLeave::None,
@@ -544,11 +544,7 @@ where
                 RaWalkEvent::Done => break,
                 RaWalkEvent::Leave(node) => self.visitor.leave(node),
                 RaWalkEvent::Child { input, cursor } => {
-                    let interest = if stack.in_structural_only() == Flag::Raised {
-                        self.visitor.structural_interest(input.kind_bits)
-                    } else {
-                        self.visitor.interest(input.kind_bits)
-                    };
+                    let interest = self.visitor.interest(input.kind_bits);
                     let next_leave =
                         match walk_open::classify_child_action(interest, input.raw_child) {
                             ChildAction::Skip => continue,

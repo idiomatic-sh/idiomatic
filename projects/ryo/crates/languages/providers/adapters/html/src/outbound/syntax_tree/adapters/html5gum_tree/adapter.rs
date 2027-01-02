@@ -346,8 +346,6 @@ enum HtmlWalkFrame {
     Enter(HtmlNode),
     /// Leave `HtmlNode` after all descendants finish.
     Leave(HtmlNode),
-    /// Restore `DescendStructuralOnly` depth and leave `HtmlNode` after all descendants finish.
-    LeaveStructural(HtmlNode),
 }
 
 /// Bound preorder traversal session pairing `HtmlTreeService` with one engine visitor.
@@ -372,26 +370,17 @@ where
     fn run(self) -> Result<(), WalkError> {
         let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
         let mut kids = NodeList(Vec::with_capacity(CHILD_VEC_INIT_CAP));
-        let mut structural_only_depth = 0_usize;
         stack.push(HtmlWalkFrame::Enter(self.tree.root()));
         while let Some(frame) = stack.pop() {
             match frame {
                 HtmlWalkFrame::Leave(node) => self.visitor.leave(node),
-                HtmlWalkFrame::LeaveStructural(node) => {
-                    structural_only_depth = structural_only_depth.saturating_sub(1_usize);
-                    self.visitor.leave(node);
-                }
                 HtmlWalkFrame::Enter(node) => {
                     let Ok(entry) = facts::resolve_node(self.tree.arena, node) else {
                         continue;
                     };
                     let kind = syntax_types::kind_bits(Kind::Node(schemas::node_kind(entry.kind)));
                     let leaf = schemas::is_leaf(entry.kind);
-                    let interest = if structural_only_depth > 0_usize {
-                        self.visitor.structural_interest(kind)
-                    } else {
-                        self.visitor.interest(kind)
-                    };
+                    let interest = self.visitor.interest(kind);
                     let descend = match interest {
                         NodeInterest::SkipSubtree => Flag::Lowered,
                         NodeInterest::DescendOnly => {
@@ -416,12 +405,6 @@ where
                             match decision {
                                 WalkDecision::Descend => {
                                     stack.push(HtmlWalkFrame::Leave(node));
-                                    Flag::Raised
-                                }
-                                WalkDecision::DescendStructuralOnly => {
-                                    structural_only_depth =
-                                        structural_only_depth.saturating_add(1_usize);
-                                    stack.push(HtmlWalkFrame::LeaveStructural(node));
                                     Flag::Raised
                                 }
                                 WalkDecision::SkipSubtree => Flag::Lowered,

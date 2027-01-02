@@ -28,15 +28,18 @@ use ryo_operators::direct_match::concepts::evaluator::interface::{
 };
 use ryo_operators::direct_match::concepts::matched_hits::schema::MatchedHits;
 use ryo_operators::direct_match::concepts::matcher::interface::{
-    MatcherServicePort, MatcherSessionServicePort,
+    MatcherLexicalSessionServicePort, MatcherServicePort, MatcherSessionServicePort,
 };
 use ryo_operators::direct_match::concepts::screener::interface::{
     ScreenerServicePort, ScreenerTableSessionServicePort,
 };
 use ryo_operators::direct_match::concepts::token_roots::interface::{
-    FlatTokenInput, RootScanHitList, TokenRootsServicePort, TokenRootsSessionServicePort,
+    ClauseIdList, FlatTokenInput, LineBucketQuery, LineBucketSlot, LineQueryNumber,
+    RootScanHitList, TokenRootsServicePort, TokenRootsSessionServicePort,
 };
-use ryo_operators::direct_match::concepts::vm_ir::schema::{KIND_FLAG_EMPTY, SourceBytes};
+use ryo_operators::direct_match::concepts::vm_ir::schema::{
+    KIND_FLAG_EMPTY, LexicalNoNode, SourceBytes,
+};
 use ryo_operators::direct_match::concepts::{
     compiler, decision_dag, evaluator, flow_reachability, matcher, screener, token_roots,
 };
@@ -49,7 +52,7 @@ use ryo_operators::walk_runner::concepts::walk_pass::interface::{
     WalkPassServicePort, WalkPassSessionServicePort,
 };
 use ryo_operators::walk_runner::concepts::walk_pass::types::{
-    PassInput, PassScratch, PassSessionBind,
+    LexicalWalkBind, PassInput, PassScratch, PassSessionBind,
 };
 use ryo_operators::walk_runner::interface::WalkRunnerServicePort;
 use ryo_operators::walk_runner::types::{
@@ -127,8 +130,23 @@ impl<
     }
 }
 
-/// No-op lexical walk for `PassProbe`.
-struct PassProbeLexicalWalk;
+/// Bound lexical walk for `PassProbe` exercising `MatcherLexicalSessionServicePort`.
+struct PassProbeLexicalWalk<
+    'a,
+    'p,
+    P: WalkPassServicePort,
+    M: MatcherServicePort,
+    Td: DecisionDagServicePort,
+    E: EvaluatorServicePort,
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    L,
+> {
+    /// Outer probe state.
+    probe: &'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>,
+    /// Borrowed lexical file view.
+    lexical: &'a L,
+}
 
 impl<
     'a,
@@ -140,16 +158,43 @@ impl<
     Sc: ScreenerServicePort,
     Tr: TokenRootsServicePort,
     L,
-> From<(&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a L)> for PassProbeLexicalWalk
+> From<(&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a L)>
+    for PassProbeLexicalWalk<'a, 'p, P, M, Td, E, Sc, Tr, L>
 {
-    fn from(_: (&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a L)) -> Self {
-        Self
+    fn from((probe, lexical): (&'a mut PassProbe<'p, P, M, Td, E, Sc, Tr>, &'a L)) -> Self {
+        Self { probe, lexical }
     }
 }
 
-impl TreeWalkServicePort for PassProbeLexicalWalk {
+impl<P, M, Td, E, Sc, Tr, L> TreeWalkServicePort
+    for PassProbeLexicalWalk<'_, '_, P, M, Td, E, Sc, Tr, L>
+where
+    P: WalkPassServicePort,
+    M: MatcherServicePort,
+    Td: DecisionDagServicePort,
+    E: EvaluatorServicePort,
+    Sc: ScreenerServicePort,
+    Tr: TokenRootsServicePort,
+    L: LexicalFileServicePort,
+{
     fn run(&mut self) -> Result<(), WalkError> {
-        Ok(())
+        let mut m_scratch = self.probe.matcher.new_scratch();
+        let mut m_lex = M::LexicalSession::from((self.probe.matcher, &mut m_scratch, self.lexical));
+        MatcherLexicalSessionServicePort::reset_lexical_program(&mut m_lex);
+        let mut observer = WalkObserver::Quiet;
+        let mut lex_walk = P::LexicalWalk::from(LexicalWalkBind {
+            owner: self.probe.pass,
+            scratch: self.probe.pass_scratch,
+            lexical: self.lexical,
+            matcher: &mut m_lex,
+            input: PassInput {
+                program: self.probe.program,
+                source: self.probe.source,
+                observer: &mut observer,
+            },
+            on_chunk: |_: &mut MatchedHits<LexicalNoNode>| Ok(()),
+        });
+        lex_walk.run()
     }
 }
 
@@ -172,7 +217,7 @@ impl<
     where
         Self: 'a;
     type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
-        = PassProbeLexicalWalk
+        = PassProbeLexicalWalk<'a, 'p, P, M, Td, E, Sc, Tr, L>
     where
         Self: 'a;
 }
@@ -214,6 +259,18 @@ where
             );
         }
         let mut tr_scratch = TokenRootsServicePort::new_scratch(self.probe.token_roots);
+        let mut line_cids = ClauseIdList(Vec::new());
+        TokenRootsServicePort::collect_line_bucket(
+            self.probe.token_roots,
+            LineBucketQuery {
+                program: self.probe.program,
+                slot: LineBucketSlot::Current,
+                live_chunks: &[],
+                bytes: self.probe.source,
+                line_number: LineQueryNumber::None,
+            },
+            &mut line_cids,
+        )?;
         {
             let mut tr_sess =
                 Tr::Session::from((self.probe.token_roots, &mut tr_scratch, self.tree));

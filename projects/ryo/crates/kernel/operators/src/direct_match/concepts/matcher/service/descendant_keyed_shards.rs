@@ -8,8 +8,7 @@ use super::super::schema::{
 use super::super::types::{DescKeyCache, DescKeyIndex, EdgeShardList};
 use super::{
     AllocatedShard, AncAt, EntryFound, EscalationPlan, MatcherSessionService, OwnerLookup,
-    ShardHit, ShardLookup, ShardLookupSteps, ShardMatch, ShardMatchSteps, descendant_keyed_euler,
-    descendant_keyed_index,
+    ShardHit, ShardLookup, ShardMatch, StepOut, descendant_keyed_euler, descendant_keyed_index,
 };
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
 use crate::direct_walk::schema::AncestorFrame;
@@ -53,7 +52,7 @@ fn resolve_descendant_in_slot<Node>(
     owner_node: Node,
     owner_facts: NodeFacts,
     owner_depth: TreeDepth,
-) -> Result<ShardLookupSteps, WalkError>
+) -> Result<StepOut<ShardLookup>, WalkError>
 where
     Node: Copy + PartialEq,
 {
@@ -66,13 +65,13 @@ where
         owner_facts,
         owner_depth,
     )?;
-    match res.found {
+    match res.value {
         OwnerLookup::Found(owner) => {
             let Ok(owner_abs_off) = usize::try_from(owner.abs_off.0) else {
                 return Err(WalkError::Library);
             };
-            Ok(ShardLookupSteps {
-                lookup: ShardLookup::Hit(ShardHit {
+            Ok(StepOut {
+                value: ShardLookup::Hit(ShardHit {
                     dslot,
                     build_gen: idx_slot.build_gen,
                     owner_enter: owner.enter,
@@ -83,8 +82,8 @@ where
                 steps: res.steps,
             })
         }
-        OwnerLookup::Absent => Ok(ShardLookupSteps {
-            lookup: ShardLookup::Empty,
+        OwnerLookup::Absent => Ok(StepOut {
+            value: ShardLookup::Empty,
             steps: res.steps,
         }),
     }
@@ -104,7 +103,7 @@ where
         base_ancestors: &[AncestorFrame<T::Node>],
         extra_ancestors: &[AncestorFrame<T::Node>],
         total_depth: TreeDepth,
-    ) -> Result<ShardMatchSteps, WalkError> {
+    ) -> Result<StepOut<ShardMatch>, WalkError> {
         let list = self
             .state
             .desc_index
@@ -117,8 +116,8 @@ where
             let entry = list.entry_at(list.last_hit_entry)?;
             if entry.active == Flag::Raised {
                 if entry.root_depth == total_depth && entry.root_node == owner_node {
-                    return Ok(ShardMatchSteps {
-                        matched: ShardMatch::Root(list.last_hit_entry),
+                    return Ok(StepOut {
+                        value: ShardMatch::Root(list.last_hit_entry),
                         steps: WorkSteps(steps),
                     });
                 }
@@ -132,8 +131,8 @@ where
                         Count(depth_usize),
                     ) && anc.node == entry.root_node
                     {
-                        return Ok(ShardMatchSteps {
-                            matched: ShardMatch::Ancestor(list.last_hit_entry),
+                        return Ok(StepOut {
+                            value: ShardMatch::Ancestor(list.last_hit_entry),
                             steps: WorkSteps(steps),
                         });
                     }
@@ -148,9 +147,9 @@ where
         };
         let self_found = list.find_active_entry(self_key, owner_node)?;
         steps = steps.saturating_add(self_found.steps.0);
-        if let EntryFound::At(entry_idx) = self_found.found {
-            return Ok(ShardMatchSteps {
-                matched: ShardMatch::Root(entry_idx),
+        if let EntryFound::At(entry_idx) = self_found.value {
+            return Ok(StepOut {
+                value: ShardMatch::Root(entry_idx),
                 steps: WorkSteps(steps),
             });
         }
@@ -168,8 +167,8 @@ where
                         Count(depth_usize),
                     ) && anc.node == entry.root_node
                     {
-                        return Ok(ShardMatchSteps {
-                            matched: ShardMatch::Ancestor(OwnerIdx(0)),
+                        return Ok(StepOut {
+                            value: ShardMatch::Ancestor(OwnerIdx(0)),
                             steps: WorkSteps(steps),
                         });
                     }
@@ -201,9 +200,9 @@ where
                         };
                         let anc_found = list.find_active_entry(anc_key, anc.node)?;
                         steps = steps.saturating_add(anc_found.steps.0);
-                        if let EntryFound::At(entry_idx) = anc_found.found {
-                            return Ok(ShardMatchSteps {
-                                matched: ShardMatch::Ancestor(entry_idx),
+                        if let EntryFound::At(entry_idx) = anc_found.value {
+                            return Ok(StepOut {
+                                value: ShardMatch::Ancestor(entry_idx),
                                 steps: WorkSteps(steps),
                             });
                         }
@@ -211,8 +210,8 @@ where
                 }
             }
         }
-        Ok(ShardMatchSteps {
-            matched: ShardMatch::Miss,
+        Ok(StepOut {
+            value: ShardMatch::Miss,
             steps: WorkSteps(steps),
         })
     }
@@ -255,7 +254,7 @@ where
                 .0
                 .saturating_add(found.steps.0),
         );
-        let (entry_idx, matched_root) = match found.matched {
+        let (entry_idx, matched_root) = match found.value {
             ShardMatch::Miss => return Ok(ShardLookup::Miss),
             ShardMatch::Root(entry_idx) => (entry_idx, Flag::Raised),
             ShardMatch::Ancestor(entry_idx) => (entry_idx, Flag::Lowered),
@@ -292,7 +291,7 @@ where
                     .0
                     .saturating_add(res.steps.0),
             );
-            Ok(res.lookup)
+            Ok(res.value)
         }
     }
 }
@@ -343,7 +342,7 @@ impl<Node> DescKeyCache<Node> {
         let res =
             resolve_descendant_in_slot(idx_slot, dslot, owner_node, owner_facts, owner_depth)?;
         self.owner_lookup_steps = WorkSteps(self.owner_lookup_steps.0.saturating_add(res.steps.0));
-        Ok(res.lookup)
+        Ok(res.value)
     }
 
     /// Compute geometric upward-escalation jump plan when `owner_node` expands over a prior shard.
@@ -521,7 +520,7 @@ impl<Node> DescKeyCache<Node> {
         };
         self.shard_register_steps =
             WorkSteps(self.shard_register_steps.0.saturating_add(found.steps.0));
-        let EntryFound::At(old_entry_idx) = found.found else {
+        let EntryFound::At(old_entry_idx) = found.value else {
             return Ok(());
         };
         let old_slot = {

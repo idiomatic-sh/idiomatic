@@ -265,8 +265,6 @@ enum TomlWalkFrame {
     Enter(TomlNodeId),
     /// Leave `TomlNodeId` after all descendants finish.
     Leave(TomlNodeId),
-    /// Restore `DescendStructuralOnly` depth and leave `TomlNodeId` after all descendants finish.
-    LeaveStructural(TomlNodeId),
 }
 
 /// Bound preorder traversal session pairing `TomlTreeService` with one engine visitor.
@@ -291,15 +289,10 @@ where
     fn run(self) -> Result<(), WalkError> {
         let mut stack = Vec::with_capacity(WALK_STACK_INIT_CAP);
         let mut kids = NodeList(Vec::with_capacity(16_usize));
-        let mut structural_only_depth = 0_usize;
         stack.push(TomlWalkFrame::Enter(self.tree.root()));
         while let Some(frame) = stack.pop() {
             match frame {
                 TomlWalkFrame::Leave(node_id) => self.visitor.leave(node_id),
-                TomlWalkFrame::LeaveStructural(node_id) => {
-                    structural_only_depth = structural_only_depth.saturating_sub(1_usize);
-                    self.visitor.leave(node_id);
-                }
                 TomlWalkFrame::Enter(node_id) => {
                     let AstNodeLookup::Found(ast_node) = schemas::node_at(self.tree.arena, node_id)
                     else {
@@ -307,11 +300,7 @@ where
                     };
                     let kind = syntax_types::kind_bits(Kind::Node(ast_node.kind));
                     let leaf = schemas::is_leaf_kind(ast_node.kind);
-                    let interest = if structural_only_depth > 0_usize {
-                        self.visitor.structural_interest(kind)
-                    } else {
-                        self.visitor.interest(kind)
-                    };
+                    let interest = self.visitor.interest(kind);
                     let descend = match interest {
                         NodeInterest::SkipSubtree => Flag::Lowered,
                         NodeInterest::DescendOnly => {
@@ -336,12 +325,6 @@ where
                             match decision {
                                 WalkDecision::Descend => {
                                     stack.push(TomlWalkFrame::Leave(node_id));
-                                    Flag::Raised
-                                }
-                                WalkDecision::DescendStructuralOnly => {
-                                    structural_only_depth =
-                                        structural_only_depth.saturating_add(1_usize);
-                                    stack.push(TomlWalkFrame::LeaveStructural(node_id));
                                     Flag::Raised
                                 }
                                 WalkDecision::SkipSubtree => Flag::Lowered,

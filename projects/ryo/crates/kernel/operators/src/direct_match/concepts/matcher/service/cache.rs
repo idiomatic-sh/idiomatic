@@ -12,12 +12,11 @@ use super::super::types::{
     AncKindCount, CachedDirectItem, Cand, CandFound, DirectItemsCache, MatcherState,
     MatcherWorkerScratch, RegSlot, RootTokenCache, SiblingKeyCache, SiblingKeyIndex, TokenRanks,
 };
-#[cfg(test)]
 use super::worker_scratch;
 use super::{anc_counts, sib_cache, slots_buf};
 use crate::direct_match::concepts::program_ir::constants::MAX_VM_REGS;
 use crate::direct_match::concepts::program_ir::schema::{AncCountQuery, DirectBoundNode};
-use crate::direct_match::concepts::vm_ir::schema::EdgeId;
+use crate::direct_match::concepts::vm_ir::schema::{EdgeId, LexicalNoNode};
 use crate::direct_match::concepts::vm_ops::schema::DirectItemsGranularity;
 use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -121,6 +120,76 @@ where
         desc_stack: Vec::new(),
         through_work: Vec::new(),
         sem_neg_memo,
+        tuple_buf: mem::replace(&mut scratch.tuple_buf, TupleKeyBuf(Vec::new())),
+    }
+}
+
+/// Construct a lexical `MatcherState` moving ONLY the 4 lexical scratch buffers out of `scratch`.
+///
+/// All AST-only scratch maps, vectors, and recycled descendant pools stay intact in `scratch`
+/// across rejected files.
+#[inline]
+pub(super) fn take_lexical_state(
+    scratch: &mut MatcherWorkerScratch,
+) -> MatcherState<LexicalNoNode> {
+    let sibling_slots = array::from_fn(|_| SiblingKeyIndex {
+        tag: empty_sibling_tag(),
+        buckets: FxHashMap::with_hasher(FxBuildHasher),
+        bucket_entries: Vec::new(),
+        has_any_duplicate: Flag::Raised,
+        credit: Count(0),
+        build_gen: BuildGen(0),
+        build_depth: BuildDepth(0),
+    });
+    MatcherState {
+        prefixes: sib_cache::new_prefix_stack(),
+        root_node: RootNode::Unset,
+        root_tokens: SyntaxTokenList(mem::take(&mut scratch.root_tokens.0)),
+        root_tokens_state: RootTokenState::Empty,
+        cache_root_tokens: RootTokenCache::Direct,
+        sibling_index: SiblingKeyCache {
+            slots: sibling_slots,
+            build_links: Vec::new(),
+            build_heads: Vec::new(),
+            order: sib_cache::new_slot_order(),
+            next_gen: BuildGen(0),
+        },
+        desc_index: worker_scratch::empty_desc_index(),
+        nodes_buf: NodeList(Vec::new()),
+        toks_buf: SyntaxTokenList(mem::take(&mut scratch.toks_buf.0)),
+        sib_scratch: Vec::new(),
+        field_counts: FxHashMap::with_hasher(FxBuildHasher),
+        direct_items: DirectItemsCache {
+            ranks: TokenRanks {
+                owners: FxHashMap::with_hasher(FxBuildHasher),
+                locations: Vec::new(),
+            },
+            slots: array::from_fn(|_| sib_cache::new_direct_items_slot()),
+            order: sib_cache::new_slot_order(),
+            spares: Vec::new(),
+        },
+        regs: array::from_fn(|_| RegSlot::Unset),
+        slots: slots_buf::new_bound_slots_buf(),
+        conts: [EndFrame::Emit; MAX_VM_REGS],
+        cont_end_pc: [PcPos(u16::MAX); MAX_VM_REGS],
+        cont_depth: Count(0),
+        snap_slots: Vec::new(),
+        snap_ends: mem::take(&mut scratch.snap_ends),
+        key_stack: Vec::new(),
+        collect_keys_base: CollectKeysBase::Inactive,
+        anc_save: Vec::new(),
+        anc_pool: Vec::new(),
+        anc_pool_peak: Count(0),
+        anc_query_counts: Vec::new(),
+        anc_query_save: Vec::new(),
+        anc_init_steps: WorkSteps(0),
+        anc_probe_memo: FxHashMap::with_hasher(FxBuildHasher),
+        anc_chain_memo: FxHashMap::with_hasher(FxBuildHasher),
+        memo_nodes: Vec::new(),
+        anc_chain_scratch: Vec::new(),
+        desc_stack: Vec::new(),
+        through_work: Vec::new(),
+        sem_neg_memo: FxHashMap::with_hasher(FxBuildHasher),
         tuple_buf: mem::replace(&mut scratch.tuple_buf, TupleKeyBuf(Vec::new())),
     }
 }

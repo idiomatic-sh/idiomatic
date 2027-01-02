@@ -248,10 +248,6 @@ where
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, _node: N, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.0
             .push((facts.kind, facts.field, facts.span, facts.tag));
@@ -472,162 +468,6 @@ fn run_round2_dormancy_and_preorder_matrix() -> Result<Value, Failure> {
     Ok("matrix_ok")
 }
 
-struct StructuralOnlyConsumer {
-    hot1: Vec<KindBits>,
-    cold: Vec<KindBits>,
-    hot2: Vec<KindBits>,
-}
-
-struct StructuralOnlyWalk<'a, T>(&'a mut StructuralOnlyConsumer, &'a T);
-
-impl<'a, T> From<(&'a mut StructuralOnlyConsumer, &'a T)> for StructuralOnlyWalk<'a, T> {
-    fn from((consumer, tree): (&'a mut StructuralOnlyConsumer, &'a T)) -> Self {
-        Self(consumer, tree)
-    }
-}
-
-impl TreeConsumerServicePort for StructuralOnlyConsumer {
-    fn finish_unreported(&mut self) {}
-    fn syntax_diagnostic(&mut self, _: ByteSpan) {}
-    type Walk<'a, T: SyntaxTreeServicePort + 'a>
-        = StructuralOnlyWalk<'a, T>
-    where
-        Self: 'a;
-    type LexicalWalk<'a, L: LexicalFileServicePort + 'a>
-        = NoopLex
-    where
-        Self: 'a;
-}
-
-struct StructuralOnlyVisitor<'a> {
-    func_kind: KindBits,
-    call_kind: KindBits,
-    descend_kinds: [KindBits; 3],
-    hot1_span: ByteSpan,
-    cold_span: ByteSpan,
-    hot2_span: ByteSpan,
-    out: &'a mut StructuralOnlyConsumer,
-}
-
-impl StructuralOnlyVisitor<'_> {
-    fn record(&mut self, facts: NodeFacts) {
-        if facts.span.start >= self.hot1_span.start && facts.span.end <= self.hot1_span.end {
-            self.out.hot1.push(facts.kind);
-        } else if facts.span.start >= self.cold_span.start && facts.span.end <= self.cold_span.end {
-            self.out.cold.push(facts.kind);
-        } else if facts.span.start >= self.hot2_span.start && facts.span.end <= self.hot2_span.end {
-            self.out.hot2.push(facts.kind);
-        } else {
-            // Outside the three function subtrees (for example the root Program node).
-        }
-    }
-}
-
-impl<N: Copy + Eq> PreorderVisitorServicePort<N> for StructuralOnlyVisitor<'_> {
-    fn interest(&self, _: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        if kind == self.call_kind {
-            NodeInterest::Visit
-        } else if kind == self.func_kind || self.descend_kinds.contains(&kind) {
-            NodeInterest::DescendOnly
-        } else {
-            NodeInterest::SkipSubtree
-        }
-    }
-
-    fn enter(&mut self, _: N, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
-        self.record(facts);
-        if facts.kind == self.func_kind && facts.span == self.cold_span {
-            Ok(WalkDecision::DescendStructuralOnly)
-        } else {
-            Ok(WalkDecision::Descend)
-        }
-    }
-
-    fn enter_ancestor(&mut self, _: N, _: KindBits) -> Result<WalkDecision, WalkError> {
-        Ok(WalkDecision::Descend)
-    }
-
-    fn leave(&mut self, _: N) {}
-
-    fn visit_leaf(&mut self, _: N, facts: NodeFacts) -> Result<(), WalkError> {
-        self.record(facts);
-        Ok(())
-    }
-}
-
-impl<T: SyntaxTreeServicePort> TreeWalkServicePort for StructuralOnlyWalk<'_, T> {
-    fn run(&mut self) -> Result<(), WalkError> {
-        let mut kids = NodeList(Vec::new());
-        self.1.children(self.1.root(), &mut kids);
-        assert_eq!(kids.0.len(), 3, "expected 3 top-level functions");
-        let mut visitor = StructuralOnlyVisitor {
-            func_kind: syntax_types::kind_bits(Kind::Node(Node::FunctionDeclaration)),
-            call_kind: syntax_types::kind_bits(Kind::Node(Node::CallExpression)),
-            descend_kinds: [
-                syntax_types::kind_bits(Kind::Node(Node::BlockStatement)),
-                syntax_types::kind_bits(Kind::Node(Node::VariableDeclaration)),
-                syntax_types::kind_bits(Kind::Node(Node::VariableDeclarator)),
-            ],
-            hot1_span: self.1.node(kids.0[0]).span,
-            cold_span: self.1.node(kids.0[1]).span,
-            hot2_span: self.1.node(kids.0[2]).span,
-            out: self.0,
-        };
-        T::Preorder::from((self.1, &mut visitor)).run()
-    }
-}
-
-fn run_descend_structural_only() -> Result<Value, Failure> {
-    let adapter = oxc_tree_factory::new(QuietKit, UnitDecoder);
-    let mut storage = adapter.storage();
-    let src = concat!(
-        "function hot1() { const x = 1 + 2; }\n",
-        "function cold() { const y = f(a, b); }\n",
-        "function hot2() { const z = 3 + 4; }\n",
-    );
-    let mut consumer = StructuralOnlyConsumer {
-        hot1: Vec::new(),
-        cold: Vec::new(),
-        hot2: Vec::new(),
-    };
-    let status = adapter_probe_test::open_outbound(
-        &adapter,
-        &mut consumer,
-        &mut storage,
-        NameText::from("structural_only.ts"),
-        ByteSlice::from(src.as_bytes()),
-    )?;
-    assert_eq!(status, SyntaxAcceptance::Accepted);
-
-    let func_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDeclaration));
-    let call_kind = syntax_types::kind_bits(Kind::Node(Node::CallExpression));
-    let bin_kind = syntax_types::kind_bits(Kind::Node(Node::BinaryExpression));
-    let ident_kind = syntax_types::kind_bits(Kind::Node(Node::Identifier));
-
-    assert!(
-        consumer.hot1.contains(&bin_kind),
-        "hot1 must use active_table and visit BinaryExpression"
-    );
-    assert_eq!(
-        consumer.cold,
-        vec![func_kind, call_kind],
-        "cold subtree must prune BlockStatement/VariableDeclaration/Identifier via structural_table and visit only FunctionDeclaration + CallExpression"
-    );
-    assert!(
-        !consumer.cold.contains(&ident_kind),
-        "cold subtree must skip Identifier nodes"
-    );
-    assert!(
-        consumer.hot2.contains(&bin_kind),
-        "hot2 after cold must restore active_table and visit BinaryExpression"
-    );
-    Ok("structural_ok")
-}
-
 /// Round 2 declaration, token, dormancy, and preorder traversal regression cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
@@ -641,12 +481,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || run_round2_dormancy_and_preorder_matrix,
         expect: Expect::Value("matrix_ok"),
-    },
-    Case {
-        name: CaseName("descend_structural_only_prunes_cold_subtree_and_restores_active_table"),
-        word: Word::Succeeds,
-        input: || run_descend_structural_only,
-        expect: Expect::Value("structural_ok"),
     },
 ];
 

@@ -723,14 +723,10 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let mut active = reader_facts::default_interest_table();
-        let mut structural = reader_facts::default_interest_table();
         for raw in 0_u16..256_u16 {
             let (bits, idx) = (KindBits(raw), usize::from(raw));
             if let Some(slot) = active.0.get_mut(idx) {
                 *slot = self.visitor.interest(bits);
-            }
-            if let Some(slot) = structural.0.get_mut(idx) {
-                *slot = self.visitor.structural_interest(bits);
             }
         }
         let mut traversal = PreorderTraversal::new(
@@ -738,7 +734,6 @@ where
             self.tree.file.source_len,
             self.tree.file.annotations,
             &active,
-            &structural,
         );
         loop {
             match traversal.next_step() {

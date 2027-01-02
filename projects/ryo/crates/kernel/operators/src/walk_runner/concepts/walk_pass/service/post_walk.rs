@@ -12,15 +12,16 @@ use crate::direct_match::concepts::program_ir::schema::{ClauseSpatialRef, TokenR
 use crate::direct_match::concepts::screener::constants::{KF_ACTIVE, KF_DESCEND};
 use crate::direct_match::concepts::screener::types::{ActiveScreenView, TokenRootPlan};
 use crate::direct_match::concepts::vm_ir::schema::{
-    BitWord, ClauseId, KindFlagBits, SourceBytes, TRIE_EMPTY, TrieId,
+    BitWord, ClauseId, KindFlagBits, LexicalNoNode, SourceBytes, TRIE_EMPTY, TrieId,
 };
 use crate::direct_match::schema::{CompiledClause, DirectProgram, FileScreenFlags};
+use crate::direct_walk::schema::AncestorFrame;
 use crate::walk_runner::types::{ActiveDispatch, WalkPhase};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    FileSemanticSummary, KindMask, SEMANTIC_SUMMARY_EMPTY,
+    FileSemanticSummary, KindMask, NodeFacts, OperatorTag, SEMANTIC_SUMMARY_EMPTY,
 };
-use ryo_language::{ByteSpan, Count, Flag, KindBits};
+use ryo_language::{ByteSpan, Count, FieldCode, Flag, KindBits, Offset};
 use std::mem;
 
 /// Look up the combined activity/descent flags for `kind`.
@@ -212,7 +213,7 @@ impl LineLiveChunks {
         let bits = AdmittedBitset(admitted_bits);
         for (ci, chunk) in program.body.line_dispatch.regex_chunks.iter().enumerate() {
             if bits.any_live(&chunk.clauses) == Flag::Raised {
-                self.cur.push(ci);
+                self.cur.push(Count(ci));
             }
         }
         for (ci, chunk) in program
@@ -223,7 +224,7 @@ impl LineLiveChunks {
             .enumerate()
         {
             if bits.any_live(&chunk.clauses) == Flag::Raised {
-                self.prev.push(ci);
+                self.prev.push(Count(ci));
             }
         }
         for (ci, chunk) in program
@@ -234,7 +235,7 @@ impl LineLiveChunks {
             .enumerate()
         {
             if bits.any_live(&chunk.clauses) == Flag::Raised {
-                self.next.push(ci);
+                self.next.push(Count(ci));
             }
         }
     }
@@ -289,4 +290,24 @@ pub(super) fn prepare_lexical_direct_entries(
             kind_mask,
         });
     }
+}
+
+/// Shared root owner frame for rejected-file lexical matcher invocations.
+pub(super) const LEXICAL_OWNER: AncestorFrame<LexicalNoNode> = AncestorFrame {
+    node: LexicalNoNode,
+    kind: KindBits(0),
+};
+
+/// Build whole-file `NodeFacts` for syntax-independent file-root clauses on rejected files.
+pub(super) fn lexical_root_facts(source: SourceBytes<'_>) -> Result<NodeFacts, WalkError> {
+    let end_u32 = u32::try_from(source.0.len()).map_err(|_| WalkError::Library)?;
+    Ok(NodeFacts {
+        kind: KindBits(0),
+        field: FieldCode(0),
+        span: ByteSpan {
+            start: Offset(0),
+            end: Offset(end_u32),
+        },
+        tag: OperatorTag::Absent,
+    })
 }

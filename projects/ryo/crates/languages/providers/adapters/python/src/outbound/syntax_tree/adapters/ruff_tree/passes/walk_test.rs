@@ -43,16 +43,9 @@ fn run_walk<'ast, V: PreorderVisitorServicePort<PyNode<'ast>>>(
     source_len: Offset,
     annotations: &'ast StringAnnotations,
     active_table: &PyInterestTable,
-    structural_table: &PyInterestTable,
     visitor: &mut V,
 ) -> Result<(), WalkError> {
-    let mut traversal = PreorderTraversal::new(
-        root,
-        source_len,
-        annotations,
-        active_table,
-        structural_table,
-    );
+    let mut traversal = PreorderTraversal::new(root, source_len, annotations, active_table);
     loop {
         match traversal.next_step() {
             WalkStep::Done => break,
@@ -101,10 +94,6 @@ struct TraceVisitor {
 
 impl<'ast> PreorderVisitorServicePort<PyNode<'ast>> for TraceVisitor {
     fn interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
-    fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
 
@@ -254,26 +243,12 @@ fn deep_attribute_chain_walks_iteratively_on_512kib_thread_stack() {
             .stack_size(512_usize * 1_024_usize)
             .spawn_scoped(scope, || {
                 let mut full_visitor = TraceVisitor { events: Vec::new() };
-                run_walk(
-                    root,
-                    source_len,
-                    &empty_ann,
-                    &all_visit,
-                    &all_visit,
-                    &mut full_visitor,
-                )
-                .expect("iterative deep walk succeeds without stack overflow");
+                run_walk(root, source_len, &empty_ann, &all_visit, &mut full_visitor)
+                    .expect("iterative deep walk succeeds without stack overflow");
 
                 let mut mixed_visitor = TraceVisitor { events: Vec::new() };
-                run_walk(
-                    root,
-                    source_len,
-                    &empty_ann,
-                    &mixed,
-                    &mixed,
-                    &mut mixed_visitor,
-                )
-                .expect("mixed interest deep walk succeeds without stack overflow");
+                run_walk(root, source_len, &empty_ann, &mixed, &mut mixed_visitor)
+                    .expect("mixed interest deep walk succeeds without stack overflow");
                 (full_visitor.events, mixed_visitor.events)
             })
             .expect("spawn 512 KiB stack thread");
@@ -296,9 +271,6 @@ struct FailOnLeafVisitor {
 
 impl<'ast> PreorderVisitorServicePort<PyNode<'ast>> for FailOnLeafVisitor {
     fn interest(&self, _: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-    fn structural_interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
     fn enter(&mut self, _: PyNode<'ast>, _: NodeFacts) -> Result<WalkDecision, WalkError> {
@@ -346,15 +318,8 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
     let all_visit = table_from_fn(|_| NodeInterest::Visit);
     let expected = reference_preorder(root, source_len, &all_visit);
     let mut actual = TraceVisitor { events: Vec::new() };
-    run_walk(
-        root,
-        source_len,
-        &empty_ann,
-        &all_visit,
-        &all_visit,
-        &mut actual,
-    )
-    .expect("preorder walk succeeds");
+    run_walk(root, source_len, &empty_ann, &all_visit, &mut actual)
+        .expect("preorder walk succeeds");
     assert_eq!(actual.events, expected);
 
     // Also verify deferred Call range under DescendOnly / AncestorsOnly / SkipSubtree.
@@ -373,15 +338,8 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
         });
         let expected_call = reference_preorder(root, source_len, &table);
         let mut actual_call = TraceVisitor { events: Vec::new() };
-        run_walk(
-            root,
-            source_len,
-            &empty_ann,
-            &table,
-            &table,
-            &mut actual_call,
-        )
-        .expect("call-interest walk succeeds");
+        run_walk(root, source_len, &empty_ann, &table, &mut actual_call)
+            .expect("call-interest walk succeeds");
         assert_eq!(actual_call.events, expected_call);
     }
 
@@ -389,14 +347,7 @@ fn leading_leaf_inline_dispatch_preserves_preorder_and_propagates_error() {
         leaves_seen: 0,
         fail_at: 1,
     };
-    let res = run_walk(
-        root,
-        source_len,
-        &empty_ann,
-        &all_visit,
-        &all_visit,
-        &mut failing,
-    );
+    let res = run_walk(root, source_len, &empty_ann, &all_visit, &mut failing);
     assert_eq!(res, Err(WalkError::Library));
     assert_eq!(
         failing.leaves_seen, 1,
@@ -579,147 +530,4 @@ fn string_free_annotation_skip_and_zero_import_qualified_name_dormancy() {
         .collect();
     assert!(ann_quals.contains(&"os.PathLike"));
     assert!(ann_quals.contains(&"builtins.int"));
-}
-
-struct StructuralOnlyVisitor {
-    func_kind: KindBits,
-    call_kind: KindBits,
-    assign_kind: KindBits,
-    cold_span: ByteSpan,
-    seen_hot1: Vec<KindBits>,
-    seen_cold: Vec<KindBits>,
-    seen_hot2: Vec<KindBits>,
-    hot1_span: ByteSpan,
-    hot2_span: ByteSpan,
-}
-
-impl StructuralOnlyVisitor {
-    fn record(&mut self, facts: NodeFacts) {
-        if facts.span.start >= self.hot1_span.start && facts.span.end <= self.hot1_span.end {
-            self.seen_hot1.push(facts.kind);
-        } else if facts.span.start >= self.cold_span.start && facts.span.end <= self.cold_span.end {
-            self.seen_cold.push(facts.kind);
-        } else if facts.span.start >= self.hot2_span.start && facts.span.end <= self.hot2_span.end {
-            self.seen_hot2.push(facts.kind);
-        } else {
-            // Outside the three function subtrees (for example the root ModModule node).
-        }
-    }
-}
-
-impl<'ast> PreorderVisitorServicePort<PyNode<'ast>> for StructuralOnlyVisitor {
-    fn interest(&self, _: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        if kind == self.call_kind {
-            NodeInterest::Visit
-        } else if kind == self.func_kind || kind == self.assign_kind {
-            NodeInterest::DescendOnly
-        } else {
-            NodeInterest::SkipSubtree
-        }
-    }
-
-    fn enter(&mut self, _: PyNode<'ast>, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
-        self.record(facts);
-        if facts.kind == self.func_kind && facts.span == self.cold_span {
-            Ok(WalkDecision::DescendStructuralOnly)
-        } else {
-            Ok(WalkDecision::Descend)
-        }
-    }
-
-    fn enter_ancestor(&mut self, _: PyNode<'ast>, _: KindBits) -> Result<WalkDecision, WalkError> {
-        Ok(WalkDecision::Descend)
-    }
-
-    fn leave(&mut self, _: PyNode<'ast>) {}
-
-    fn visit_leaf(&mut self, _: PyNode<'ast>, facts: NodeFacts) -> Result<(), WalkError> {
-        self.record(facts);
-        Ok(())
-    }
-}
-
-#[test]
-fn descend_structural_only_prunes_cold_subtree_and_restores_active_table() {
-    let source = concat!(
-        "def hot1():\n",
-        "    x = 1 + 2\n",
-        "def cold():\n",
-        "    y = f(a, b)\n",
-        "def hot2():\n",
-        "    z = 3 + 4\n",
-    );
-    let parsed = ruff_python_parser::parse_unchecked(source, ParseOptions::from(Mode::Module));
-    assert_eq!(parsed.errors(), &[]);
-    let source_len = Offset::from(u32::try_from(source.len()).expect("len fits u32"));
-    let empty_ann = annotations::empty();
-    let Mod::Module(module) = parsed.syntax() else {
-        panic!("expected module");
-    };
-    let span_of = |idx: usize| -> ByteSpan {
-        let range = module.body[idx].range();
-        ByteSpan {
-            start: Offset::from(range.start().to_u32()),
-            end: Offset::from(range.end().to_u32()),
-        }
-    };
-    let root = PyNode {
-        ast: AnyNodeRef::ModModule(module),
-        parent: ParentNode::Root,
-        kind: const { syntax_types::kind_bits(Kind::Node(Node::Module)) },
-        field: Field::None,
-        field_code: FieldCode::from(Field::None),
-        strings: StringContext::Formatted,
-        origin: AnnotationOrigin::Main,
-    };
-    let func_kind = syntax_types::kind_bits(Kind::Node(Node::FunctionDef));
-    let call_kind = syntax_types::kind_bits(Kind::Node(Node::Call));
-    let assign_kind = syntax_types::kind_bits(Kind::Node(Node::Assign));
-    let name_kind = syntax_types::kind_bits(Kind::Node(Node::Name));
-    let binop_kind = syntax_types::kind_bits(Kind::Node(Node::BinOp));
-
-    let mut visitor = StructuralOnlyVisitor {
-        func_kind,
-        call_kind,
-        assign_kind,
-        hot1_span: span_of(0),
-        cold_span: span_of(1),
-        hot2_span: span_of(2),
-        seen_hot1: Vec::new(),
-        seen_cold: Vec::new(),
-        seen_hot2: Vec::new(),
-    };
-    let active_table = table_from_fn(|bits| visitor.interest(bits));
-    let structural_table = table_from_fn(|bits| visitor.structural_interest(bits));
-    run_walk(
-        root,
-        source_len,
-        &empty_ann,
-        &active_table,
-        &structural_table,
-        &mut visitor,
-    )
-    .expect("structural-only walk succeeds");
-
-    assert!(
-        visitor.seen_hot1.contains(&binop_kind),
-        "hot1 must use active_table and visit BinOp"
-    );
-    assert_eq!(
-        visitor.seen_cold,
-        vec![func_kind, call_kind],
-        "cold subtree must prune Assign/Name/Constant via structural_table and visit only FunctionDef + Call"
-    );
-    assert!(
-        !visitor.seen_cold.contains(&name_kind),
-        "cold subtree must skip Name nodes"
-    );
-    assert!(
-        visitor.seen_hot2.contains(&binop_kind),
-        "hot2 after cold must restore active_table and visit BinOp"
-    );
 }

@@ -159,11 +159,6 @@ pub(in super::super) fn record_facts(record: &CssNodeRecord) -> NodeFacts {
     }
 }
 
-/// Nesting count inside `DescendStructuralOnly` subtrees during CSS preorder traversal.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-struct StructuralDepth(usize);
-
 /// Next event yielded by [`CssPreorderStack::next_event`].
 pub(in super::super) enum CssWalkEvent<'a> {
     /// Traversal stack is exhausted.
@@ -185,8 +180,6 @@ pub(in super::super) struct CssPreorderStack<'a> {
     nodes: &'a [CssNodeRecord],
     /// Active frame stack.
     frames: Vec<WalkFrame>,
-    /// Nesting count of `DescendStructuralOnly` frames.
-    depth: StructuralDepth,
 }
 
 impl<'a> CssPreorderStack<'a> {
@@ -202,27 +195,7 @@ impl<'a> CssPreorderStack<'a> {
             next: first_child,
             leave,
         });
-        Self {
-            nodes,
-            frames,
-            depth: StructuralDepth(0_usize),
-        }
-    }
-
-    /// Record entry into a `DescendStructuralOnly` subtree.
-    #[inline]
-    pub(in super::super) fn enter_structural(&mut self) {
-        self.depth.0 = self.depth.0.saturating_add(1_usize);
-    }
-
-    /// Whether traversal is inside a `DescendStructuralOnly` subtree.
-    #[inline]
-    pub(in super::super) const fn in_structural_only(&self) -> Flag {
-        if self.depth.0 > 0_usize {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        }
+        Self { nodes, frames }
     }
 
     /// Push a child sibling-chain frame with its exit leave action.
@@ -241,10 +214,6 @@ impl<'a> CssPreorderStack<'a> {
                         match frame.leave {
                             FrameLeave::None => {}
                             FrameLeave::Leave(leaving) => return CssWalkEvent::Leave(leaving),
-                            FrameLeave::LeaveStructural(leaving) => {
-                                self.depth.0 = self.depth.0.saturating_sub(1_usize);
-                                return CssWalkEvent::Leave(leaving);
-                            }
                         }
                     }
                     continue;

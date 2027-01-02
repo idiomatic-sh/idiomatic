@@ -460,10 +460,6 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for DeepTrace
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, _node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.events
             .push(DeepWalkEvent::Enter(facts.kind, facts.span));

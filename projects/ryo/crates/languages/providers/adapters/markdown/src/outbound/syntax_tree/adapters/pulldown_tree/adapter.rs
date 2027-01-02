@@ -6,7 +6,7 @@ use super::passes::{arena, comments, facts, parse, token_sink, tokens};
 use super::schemas;
 use super::types::{
     FrameLeave, LazyMdTokens, MarkdownPoint, MdNode, MdNodeRecord, MdSlice, MdSource, MdStorage,
-    MdTreeInput, NodeLink, SingleFieldMatch, SourceLen, StructuralDepth, VerbatimSpan, WalkFrame,
+    MdTreeInput, NodeLink, SingleFieldMatch, SourceLen, VerbatimSpan, WalkFrame,
 };
 use crate::domain::syntax::types::{self as syntax_types, Kind, MarkdownFileRecognition};
 use crate::domain::tokens::types::Token;
@@ -292,12 +292,10 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for MdPreorderWalkService<'a, T, V> {
 
 /// Closed action after invoking `enter` or `enter_ancestor` on a markdown node.
 enum MdEnterStep {
-    /// Descend into the node's children with updated structural depth and leave action.
+    /// Descend into the node's children with leave action.
     Descend {
         /// Balanced leave callback to invoke on exit.
         leave: FrameLeave,
-        /// Updated structural-only ancestor nesting depth.
-        depth: StructuralDepth,
     },
     /// Skip all descendants of this node.
     Skip,
@@ -305,19 +303,10 @@ enum MdEnterStep {
 
 /// Convert `WalkDecision` into a closed `MdEnterStep` without mutating caller state in place.
 #[inline]
-fn md_decision_step(
-    decision: WalkDecision,
-    node: MdNode,
-    structural_only_depth: StructuralDepth,
-) -> MdEnterStep {
+fn md_decision_step(decision: WalkDecision, node: MdNode) -> MdEnterStep {
     match decision {
         WalkDecision::Descend => MdEnterStep::Descend {
             leave: FrameLeave::Leave(node),
-            depth: structural_only_depth,
-        },
-        WalkDecision::DescendStructuralOnly => MdEnterStep::Descend {
-            leave: FrameLeave::LeaveStructural(node),
-            depth: StructuralDepth(structural_only_depth.0.saturating_add(1_usize)),
         },
         WalkDecision::SkipSubtree => MdEnterStep::Skip,
     }
@@ -334,7 +323,6 @@ where
             return Ok(());
         };
         let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
-        let mut structural_only_depth = StructuralDepth(0_usize);
         let root_interest = self.visitor.interest(root_bits);
         let root_leave = match root_interest {
             NodeInterest::SkipSubtree => return Ok(()),
@@ -346,12 +334,9 @@ where
                 } else {
                     self.visitor.enter(root, record_facts(root_rec))?
                 };
-                let MdEnterStep::Descend { leave, depth } =
-                    md_decision_step(decision, root, structural_only_depth)
-                else {
+                let MdEnterStep::Descend { leave } = md_decision_step(decision, root) else {
                     return Ok(());
                 };
-                structural_only_depth = depth;
                 leave
             }
         };
@@ -369,11 +354,6 @@ where
                         match frame.leave {
                             FrameLeave::None => {}
                             FrameLeave::Leave(leaving) => self.visitor.leave(leaving),
-                            FrameLeave::LeaveStructural(leaving) => {
-                                structural_only_depth.0 =
-                                    structural_only_depth.0.saturating_sub(1_usize);
-                                self.visitor.leave(leaving);
-                            }
                         }
                     }
                     continue;
@@ -392,11 +372,7 @@ where
             } else {
                 Flag::Lowered
             };
-            let interest = if structural_only_depth.0 > 0_usize {
-                self.visitor.structural_interest(bits)
-            } else {
-                self.visitor.interest(bits)
-            };
+            let interest = self.visitor.interest(bits);
             if interest == NodeInterest::SkipSubtree
                 || (is_leaf == Flag::Raised
                     && matches!(
@@ -410,12 +386,9 @@ where
                 FrameLeave::None
             } else if interest == NodeInterest::AncestorsOnly {
                 let decision = self.visitor.enter_ancestor(current, bits)?;
-                let MdEnterStep::Descend { leave, depth } =
-                    md_decision_step(decision, current, structural_only_depth)
-                else {
+                let MdEnterStep::Descend { leave } = md_decision_step(decision, current) else {
                     continue;
                 };
-                structural_only_depth = depth;
                 leave
             } else {
                 let node_facts = record_facts(rec);
@@ -424,12 +397,9 @@ where
                     continue;
                 }
                 let decision = self.visitor.enter(current, node_facts)?;
-                let MdEnterStep::Descend { leave, depth } =
-                    md_decision_step(decision, current, structural_only_depth)
-                else {
+                let MdEnterStep::Descend { leave } = md_decision_step(decision, current) else {
                     continue;
                 };
-                structural_only_depth = depth;
                 leave
             };
             stack.push(WalkFrame {

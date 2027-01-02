@@ -450,7 +450,6 @@ where
         let ArenaSlot::Found(root_rec) = self.tree.record(root) else {
             return Ok(());
         };
-        let mut entered_structural = Flag::Lowered;
         let root_bits = syntax_types::kind_bits(Kind::Node(root_rec.kind));
         let root_interest = self.visitor.interest(root_bits);
         let root_leave = match root_interest {
@@ -465,18 +464,11 @@ where
                 };
                 match decision {
                     WalkDecision::Descend => FrameLeave::Leave(root),
-                    WalkDecision::DescendStructuralOnly => {
-                        entered_structural = Flag::Raised;
-                        FrameLeave::LeaveStructural(root)
-                    }
                     WalkDecision::SkipSubtree => return Ok(()),
                 }
             }
         };
         let mut stack = CssPreorderStack::new(self.tree.nodes, root_rec.first_child, root_leave);
-        if entered_structural == Flag::Raised {
-            stack.enter_structural();
-        }
         loop {
             match stack.next_event() {
                 CssWalkEvent::Done => break,
@@ -488,11 +480,7 @@ where
                     } else {
                         Flag::Lowered
                     };
-                    let interest = if stack.in_structural_only() == Flag::Raised {
-                        self.visitor.structural_interest(bits)
-                    } else {
-                        self.visitor.interest(bits)
-                    };
+                    let interest = self.visitor.interest(bits);
                     if interest == NodeInterest::SkipSubtree
                         || (is_leaf == Flag::Raised
                             && matches!(
@@ -518,10 +506,6 @@ where
                         match decision {
                             WalkDecision::Descend => {
                                 stack.push(record.first_child, FrameLeave::Leave(node));
-                            }
-                            WalkDecision::DescendStructuralOnly => {
-                                stack.enter_structural();
-                                stack.push(record.first_child, FrameLeave::LeaveStructural(node));
                             }
                             WalkDecision::SkipSubtree => {}
                         }
