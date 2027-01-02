@@ -1,14 +1,14 @@
-//! Pure scalar transforms, tuple encoding, gap scanning, and regex match counting helpers.
+//! Pure scalar transforms, zero-alloc scratch-buffer ops, gap scanning, and `MatchValue` walkers.
 
 use super::super::schema::{
-    AffixSide, ArithOp, EvalByteNeedle, EvalBytes, EvalInt, EvalReject, MatchSlice, Scalar,
+    AffixSide, ArithOp, EvalByteNeedle, EvalBytes, EvalInt, EvalReject, IdxRange, MatchSlice,
+    Scalar, StackVal,
 };
 use super::super::types::{EvalAsciiMaskPair, EvalByteBuf};
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, SourceBytes};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::{Count, Flag, Offset};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
-use std::borrow::Cow;
 use std::str;
 
 /// ASCII upper exclusive bound (`128`).
@@ -25,24 +25,120 @@ const TUPLE_INT_TAG: u8 = 0x02;
 const NAT_KEY_RUN_START: u8 = 0x01;
 /// Trailing byte terminating a numeric run in natural-sort keys.
 const NAT_KEY_RUN_END: u8 = 0x00;
-/// Single ASCII zero byte slice used for all-zero digit runs in natural-sort keys.
-const ZERO_DIGIT: &[u8] = &[b'0'];
 /// Extra byte capacity reserved when building a natural-sort key.
 const NAT_KEY_EXTRA_CAP: usize = 16;
 /// Bit mask selecting the top two UTF-8 continuation bits.
 const UTF8_CONT_MASK: u8 = 0b1100_0000;
 /// Bit pattern matching UTF-8 continuation bytes (`10xxxxxx`).
 const UTF8_CONT_BITS: u8 = 0b1000_0000;
-/// High-water retain capacity for reusable scalar byte scratch buffers.
-const EVAL_BYTE_BUF_RETAIN_CAP: usize = 1_024;
-/// Lowercase ASCII hexadecimal digits indexed by 4-bit nibble.
-const HEX_DIGITS: [u8; 16] = [
-    b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f',
-];
 /// Bit mask selecting the low 4-bit nibble.
-const NIBBLE_MASK: usize = 0x0f;
+const NIBBLE_MASK: u8 = 0x0f;
 /// Bit shift extracting the high 4-bit nibble of a byte.
 const HIGH_NIBBLE_SHIFT: u8 = 4;
+/// Decimal base separating `0..=9` from `a..=f` hexadecimal nibbles.
+const HEX_DECIMAL_LIMIT: u8 = 10;
+
+/// Return `Flag::Raised` when `expr` is a leaf `MatchValue` without nested subexpressions.
+#[inline]
+pub(super) const fn is_non_window_leaf(expr: &MatchValue) -> Flag {
+    if matches!(
+        expr,
+        MatchValue::Path(_)
+            | MatchValue::Bytes(_)
+            | MatchValue::ByteSet(_)
+            | MatchValue::TupleSet(_)
+            | MatchValue::Number(_)
+            | MatchValue::Read(..)
+            | MatchValue::Between(..)
+            | MatchValue::LeadingGap(_)
+            | MatchValue::TrailingGap(_)
+            | MatchValue::AncestorCount(..)
+            | MatchValue::ChildCount(..)
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Push non-window compound child `MatchValue` subexpressions onto `stack` in reverse preorder.
+#[inline]
+pub(super) fn push_compound_children<'a>(cur: &'a MatchValue, stack: &mut Vec<&'a MatchValue>) {
+    match cur {
+        MatchValue::StripPrefix(inner, _)
+        | MatchValue::StripSuffix(inner, _)
+        | MatchValue::Lower(inner)
+        | MatchValue::NaturalKey(inner)
+        | MatchValue::CharLen(inner)
+        | MatchValue::CountMatches(inner, _)
+        | MatchValue::DistinctMatches(inner, _) => stack.push(inner),
+        MatchValue::Tuple(items) => stack.extend(items.iter().rev()),
+        MatchValue::Concat(lhs, rhs)
+        | MatchValue::Add(lhs, rhs)
+        | MatchValue::Subtract(lhs, rhs) => {
+            stack.push(rhs);
+            stack.push(lhs);
+        }
+        MatchValue::Path(_)
+        | MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
+        | MatchValue::TupleSet(_)
+        | MatchValue::Number(_)
+        | MatchValue::Read(..)
+        | MatchValue::Between(..)
+        | MatchValue::LeadingGap(_)
+        | MatchValue::TrailingGap(_)
+        | MatchValue::AncestorCount(..)
+        | MatchValue::ChildCount(..)
+        | MatchValue::Maximum(_)
+        | MatchValue::DistinctCount(_)
+        | MatchValue::FirstInFile(_)
+        | MatchValue::PrevInFile(_)
+        | MatchValue::PriorCountInFile(_)
+        | MatchValue::CountInFile(_) => {}
+    }
+}
+
+/// Push all child `MatchValue` subexpressions (including window and file-stream interiors) onto `stack`.
+#[inline]
+pub(super) fn push_all_value_children<'a>(cur: &'a MatchValue, stack: &mut Vec<&'a MatchValue>) {
+    match cur {
+        MatchValue::Maximum(Series::Value(inner))
+        | MatchValue::DistinctCount(Series::Value(inner))
+        | MatchValue::FirstInFile(inner)
+        | MatchValue::PrevInFile(inner)
+        | MatchValue::PriorCountInFile(inner)
+        | MatchValue::CountInFile(inner) => stack.push(inner),
+        MatchValue::Path(_)
+        | MatchValue::Bytes(_)
+        | MatchValue::ByteSet(_)
+        | MatchValue::Tuple(_)
+        | MatchValue::TupleSet(_)
+        | MatchValue::Number(_)
+        | MatchValue::Read(..)
+        | MatchValue::Between(..)
+        | MatchValue::LeadingGap(_)
+        | MatchValue::TrailingGap(_)
+        | MatchValue::StripPrefix(..)
+        | MatchValue::StripSuffix(..)
+        | MatchValue::Concat(..)
+        | MatchValue::Lower(_)
+        | MatchValue::NaturalKey(_)
+        | MatchValue::CharLen(_)
+        | MatchValue::CountMatches(..)
+        | MatchValue::DistinctMatches(..)
+        | MatchValue::AncestorCount(..)
+        | MatchValue::ChildCount(..)
+        | MatchValue::Maximum(
+            Series::Start(_) | Series::Column(..) | Series::Difference(..) | Series::PriorMax(..),
+        )
+        | MatchValue::DistinctCount(
+            Series::Start(_) | Series::Column(..) | Series::Difference(..) | Series::PriorMax(..),
+        )
+        | MatchValue::Add(..)
+        | MatchValue::Subtract(..) => push_compound_children(cur, stack),
+    }
+}
 
 impl EvalAsciiMaskPair {
     /// Test whether an ASCII byte is present in this 128-bit `[low, high]` bitmask.
@@ -61,151 +157,328 @@ impl EvalAsciiMaskPair {
     }
 }
 
+/// Measure `(leading_zeros, total_digits)` at the start of `slice`.
+#[inline]
+fn digit_run_bounds(slice: SourceBytes<'_>) -> IdxRange {
+    let run_len = slice
+        .0
+        .iter()
+        .take_while(|digit| digit.is_ascii_digit())
+        .count();
+    let lead_zeros = match slice.0.get(..run_len) {
+        Some(run) => run.iter().take_while(|&&digit| digit == b'0').count(),
+        None => 0,
+    };
+    IdxRange {
+        start: Count(lead_zeros),
+        end: Count(run_len),
+    }
+}
+
 impl EvalByteBuf {
-    /// Encode one scalar tuple element directly into `self`.
+    /// Resolve a `StackVal` byte slice view against `self`.
     #[inline]
-    pub(super) fn encode_tuple_element(&mut self, val: Scalar<'_>) -> Result<(), EvalReject> {
+    pub(super) fn slice_val<'a>(
+        &'a self,
+        val: StackVal<'a>,
+    ) -> Result<SourceBytes<'a>, EvalReject> {
         match val {
-            Scalar::Bytes(bytes_val) => {
-                let bytes = bytes_val.0.as_ref();
-                let Ok(len) = u32::try_from(bytes.len()) else {
-                    return Err(EvalReject::Undefined);
-                };
-                self.0.push(TUPLE_BYTES_TAG);
-                self.0.extend_from_slice(&len.to_le_bytes());
-                self.0.extend_from_slice(bytes);
-                Ok(())
+            StackVal::Borrowed(bytes) => Ok(SourceBytes(bytes.0)),
+            StackVal::Scratch(range) => self
+                .0
+                .get(range.start.0..range.end.0)
+                .map(SourceBytes)
+                .ok_or(EvalReject::Undefined),
+            StackVal::Number(_) | StackVal::Expression(_) | StackVal::Float(..) => {
+                Err(EvalReject::Undefined)
             }
-            Scalar::Number(num) => {
-                self.0.push(TUPLE_INT_TAG);
-                self.0.extend_from_slice(&num.0.to_le_bytes());
-                Ok(())
-            }
-            Scalar::Expression(_) | Scalar::Float(..) => Err(EvalReject::Undefined),
         }
     }
 
-    /// Write lowercase bytes of `raw` into `self` (ASCII fast path or full Unicode UTF-8 lowering).
-    fn write_lower_bytes(&mut self, raw: SourceBytes<'_>) {
-        self.0.clear();
-        if self.0.capacity() > EVAL_BYTE_BUF_RETAIN_CAP {
-            self.0.shrink_to(EVAL_BYTE_BUF_RETAIN_CAP);
+    /// Append the byte payload of `val` onto the end of `self`.
+    fn append_val_bytes(&mut self, val: StackVal<'_>) -> Result<(), EvalReject> {
+        match val {
+            StackVal::Borrowed(bytes) => {
+                self.0.extend_from_slice(bytes.0);
+                Ok(())
+            }
+            StackVal::Scratch(range) => {
+                if range.start.0 > range.end.0 || range.end.0 > self.0.len() {
+                    return Err(EvalReject::Undefined);
+                }
+                self.0.extend_from_within(range.start.0..range.end.0);
+                Ok(())
+            }
+            StackVal::Number(_) | StackVal::Expression(_) | StackVal::Float(..) => {
+                Err(EvalReject::Undefined)
+            }
         }
-        self.0.reserve(raw.0.len());
-        if raw.0.is_ascii() {
-            self.0.extend(raw.0.iter().map(u8::to_ascii_lowercase));
-        } else if let Ok(text) = str::from_utf8(raw.0) {
-            let mut utf8_buf = [0_u8; 4];
-            for lc in text.chars().flat_map(char::to_lowercase) {
+    }
+
+    /// Encode one `StackVal` tuple element directly onto the end of `self`.
+    pub(super) fn encode_tuple_val(&mut self, val: StackVal<'_>) -> Result<(), EvalReject> {
+        if let StackVal::Number(num) = val {
+            self.0.push(TUPLE_INT_TAG);
+            self.0.extend_from_slice(&num.0.to_le_bytes());
+            return Ok(());
+        }
+        let byte_len = self.slice_val(val)?.0.len();
+        let Ok(len) = u32::try_from(byte_len) else {
+            return Err(EvalReject::Undefined);
+        };
+        self.0.push(TUPLE_BYTES_TAG);
+        self.0.extend_from_slice(&len.to_le_bytes());
+        self.append_val_bytes(val)
+    }
+
+    /// Append the lowercase UTF-8 encoding of the leading valid codepoint in `raw`, returning bytes consumed.
+    fn push_lower_utf8_char(&mut self, raw: SourceBytes<'_>) -> Count {
+        let mut utf8_buf = [0_u8; 4];
+        let valid = match str::from_utf8(raw.0) {
+            Ok(text) => text,
+            Err(err) => {
+                let prefix_len = err.valid_up_to();
+                let Some(head) = raw.0.get(..prefix_len) else {
+                    return Count(0);
+                };
+                let Ok(text) = str::from_utf8(head) else {
+                    return Count(0);
+                };
+                text
+            }
+        };
+        if let Some(ch) = valid.chars().next() {
+            for lc in char::to_lowercase(ch) {
                 self.0
                     .extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
             }
-        } else {
-            self.0.extend(raw.0.iter().map(u8::to_ascii_lowercase));
+            return Count(ch.len_utf8());
+        }
+        Count(0)
+    }
+
+    /// Lowercase `val` with zero heap allocation (borrowing verbatim or mutating scratch in place).
+    pub(super) fn lower_val<'a>(&mut self, val: StackVal<'a>) -> Result<StackVal<'a>, EvalReject> {
+        match val {
+            StackVal::Borrowed(bytes) => {
+                if bytes.0.is_ascii() && !bytes.0.iter().any(u8::is_ascii_uppercase) {
+                    return Ok(StackVal::Borrowed(bytes));
+                }
+                let start = self.0.len();
+                self.0.reserve(bytes.0.len());
+                if bytes.0.is_ascii() {
+                    self.0.extend(bytes.0.iter().map(u8::to_ascii_lowercase));
+                } else if let Ok(text) = str::from_utf8(bytes.0) {
+                    let mut utf8_buf = [0_u8; 4];
+                    for lc in text.chars().flat_map(char::to_lowercase) {
+                        self.0
+                            .extend_from_slice(lc.encode_utf8(&mut utf8_buf).as_bytes());
+                    }
+                } else {
+                    self.0.extend(bytes.0.iter().map(u8::to_ascii_lowercase));
+                }
+                Ok(StackVal::Scratch(IdxRange {
+                    start: Count(start),
+                    end: Count(self.0.len()),
+                }))
+            }
+            StackVal::Scratch(range) => {
+                let slice = self
+                    .0
+                    .get(range.start.0..range.end.0)
+                    .ok_or(EvalReject::Undefined)?;
+                if slice.is_ascii() || str::from_utf8(slice).is_err() {
+                    if let Some(mut_slice) = self.0.get_mut(range.start.0..range.end.0) {
+                        mut_slice.make_ascii_lowercase();
+                    }
+                    return Ok(StackVal::Scratch(range));
+                }
+                let new_start = self.0.len();
+                self.0.reserve(range.end.0 - range.start.0);
+                let mut pos = range.start.0;
+                while pos < range.end.0 {
+                    let Some(tail) = self.0.get(pos..range.end.0) else {
+                        break;
+                    };
+                    let mut chunk = [0_u8; 4];
+                    let take = tail.len().min(4);
+                    if let Some(dst) = chunk.get_mut(..take)
+                        && let Some(src) = tail.get(..take)
+                    {
+                        dst.copy_from_slice(src);
+                    }
+                    let adv = self.push_lower_utf8_char(SourceBytes(
+                        chunk.get(..take).ok_or(EvalReject::Undefined)?,
+                    ));
+                    if adv.0 == 0 {
+                        break;
+                    }
+                    pos += adv.0;
+                }
+                Ok(StackVal::Scratch(IdxRange {
+                    start: Count(new_start),
+                    end: Count(self.0.len()),
+                }))
+            }
+            StackVal::Number(_) | StackVal::Expression(_) | StackVal::Float(..) => {
+                Err(EvalReject::Undefined)
+            }
         }
     }
 
-    /// Lowercase `bytes` borrowing verbatim when already lowercase ASCII or reusing `self`.
-    pub(super) fn lower_scalar_into<'a>(&'a mut self, bytes: EvalBytes<'a>) -> Scalar<'a> {
-        match bytes.0 {
-            Cow::Borrowed(slice)
-                if slice.is_ascii() && !slice.iter().any(u8::is_ascii_uppercase) =>
-            {
-                Scalar::Bytes(EvalBytes(Cow::Borrowed(slice)))
-            }
-            Cow::Owned(mut vec) if vec.is_ascii() => {
-                vec.make_ascii_lowercase();
-                Scalar::Bytes(EvalBytes(Cow::Owned(vec)))
-            }
-            other @ (Cow::Borrowed(_) | Cow::Owned(_)) => {
-                self.write_lower_bytes(SourceBytes(other.as_ref()));
-                Scalar::Bytes(EvalBytes(Cow::Borrowed(self.0.as_slice())))
-            }
-        }
-    }
-
-    /// Append one contiguous ASCII digit `run` as a length-prefixed natural key segment.
-    fn append_digit_run(&mut self, run: SourceBytes<'_>) -> Result<(), EvalReject> {
-        let lead_zeros = run.0.iter().take_while(|&&digit| digit == b'0').count();
-        let sig = if lead_zeros < run.0.len() {
-            run.0.get(lead_zeros..).ok_or(EvalReject::Undefined)?
-        } else {
-            ZERO_DIGIT
-        };
-        let Ok(len) = u32::try_from(sig.len()) else {
+    /// Append the length-prefixed natural-key header for `sig_len` significant digits.
+    fn push_digit_run_header(&mut self, sig_len: Count) -> Result<(), EvalReject> {
+        let Ok(len) = u32::try_from(sig_len.0) else {
             return Err(EvalReject::Undefined);
         };
         let [b0, b1, b2, b3] = len.to_be_bytes();
         self.0.push(NAT_KEY_RUN_START);
-        self.0.extend_from_slice(&[
-            HEX_DIGITS[usize::from(b0 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
-            HEX_DIGITS[usize::from(b0) & NIBBLE_MASK],
-            HEX_DIGITS[usize::from(b1 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
-            HEX_DIGITS[usize::from(b1) & NIBBLE_MASK],
-            HEX_DIGITS[usize::from(b2 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
-            HEX_DIGITS[usize::from(b2) & NIBBLE_MASK],
-            HEX_DIGITS[usize::from(b3 >> HIGH_NIBBLE_SHIFT) & NIBBLE_MASK],
-            HEX_DIGITS[usize::from(b3) & NIBBLE_MASK],
-        ]);
-        self.0.extend_from_slice(sig);
-        self.0.push(NAT_KEY_RUN_END);
+        for nibble in [
+            b0 >> HIGH_NIBBLE_SHIFT,
+            b0 & NIBBLE_MASK,
+            b1 >> HIGH_NIBBLE_SHIFT,
+            b1 & NIBBLE_MASK,
+            b2 >> HIGH_NIBBLE_SHIFT,
+            b2 & NIBBLE_MASK,
+            b3 >> HIGH_NIBBLE_SHIFT,
+            b3 & NIBBLE_MASK,
+        ] {
+            let hex = if nibble < HEX_DECIMAL_LIMIT {
+                b'0' + nibble
+            } else {
+                b'a' + (nibble - HEX_DECIMAL_LIMIT)
+            };
+            self.0.push(hex);
+        }
         Ok(())
     }
 
-    /// Encode `raw` as a natural-sort key into `self`.
-    fn write_natural_key(&mut self, raw: SourceBytes<'_>) -> Result<(), EvalReject> {
-        let mut idx = 0_usize;
-        while idx < raw.0.len() {
-            let Some(rest) = raw.0.get(idx..) else {
-                break;
-            };
-            let Some(&byte) = rest.first() else {
-                break;
-            };
-            if byte.is_ascii_digit() {
-                let run_len = rest
-                    .iter()
-                    .take_while(|digit| digit.is_ascii_digit())
-                    .count();
-                let run = rest.get(..run_len).ok_or(EvalReject::Undefined)?;
-                self.append_digit_run(SourceBytes(run))?;
-                idx += run_len;
-            } else {
-                self.0.push(byte);
-                idx += 1;
+    /// Encode `val` as a natural-sort key in `self` with zero heap allocation.
+    pub(super) fn natural_key_val<'a>(
+        &mut self,
+        val: StackVal<'a>,
+    ) -> Result<StackVal<'a>, EvalReject> {
+        let new_start = self.0.len();
+        match val {
+            StackVal::Borrowed(bytes) => {
+                self.0.reserve(bytes.0.len() + NAT_KEY_EXTRA_CAP);
+                let mut idx = 0_usize;
+                while let Some(rest) = bytes.0.get(idx..)
+                    && let Some(&byte) = rest.first()
+                {
+                    if byte.is_ascii_digit() {
+                        let bounds = digit_run_bounds(SourceBytes(rest));
+                        if bounds.start.0 < bounds.end.0 {
+                            let sig = rest
+                                .get(bounds.start.0..bounds.end.0)
+                                .ok_or(EvalReject::Undefined)?;
+                            self.push_digit_run_header(Count(sig.len()))?;
+                            self.0.extend_from_slice(sig);
+                        } else {
+                            self.push_digit_run_header(Count(1))?;
+                            self.0.push(b'0');
+                        }
+                        self.0.push(NAT_KEY_RUN_END);
+                        idx += bounds.end.0;
+                    } else {
+                        self.0.push(byte);
+                        idx += 1;
+                    }
+                }
+            }
+            StackVal::Scratch(range) => {
+                if range.start.0 > range.end.0 || range.end.0 > self.0.len() {
+                    return Err(EvalReject::Undefined);
+                }
+                self.0
+                    .reserve((range.end.0 - range.start.0) + NAT_KEY_EXTRA_CAP);
+                let mut idx = range.start.0;
+                while idx < range.end.0 {
+                    let Some(&byte) = self.0.get(idx) else {
+                        break;
+                    };
+                    if byte.is_ascii_digit() {
+                        let tail = self.0.get(idx..range.end.0).ok_or(EvalReject::Undefined)?;
+                        let bounds = digit_run_bounds(SourceBytes(tail));
+                        if bounds.start.0 < bounds.end.0 {
+                            self.push_digit_run_header(Count(bounds.end.0 - bounds.start.0))?;
+                            self.0
+                                .extend_from_within((idx + bounds.start.0)..(idx + bounds.end.0));
+                        } else {
+                            self.push_digit_run_header(Count(1))?;
+                            self.0.push(b'0');
+                        }
+                        self.0.push(NAT_KEY_RUN_END);
+                        idx += bounds.end.0;
+                    } else {
+                        self.0.push(byte);
+                        idx += 1;
+                    }
+                }
+            }
+            StackVal::Number(_) | StackVal::Expression(_) | StackVal::Float(..) => {
+                return Err(EvalReject::Undefined);
             }
         }
-        Ok(())
+        Ok(StackVal::Scratch(IdxRange {
+            start: Count(new_start),
+            end: Count(self.0.len()),
+        }))
     }
 
-    /// Encode `bytes` into reusable `self` as a natural-sort key (zero per-hit heap allocations).
-    pub(super) fn natural_key_scalar_into<'a>(
-        &'a mut self,
-        bytes: SourceBytes<'_>,
-    ) -> Result<Scalar<'a>, EvalReject> {
-        self.0.clear();
-        if self.0.capacity() > EVAL_BYTE_BUF_RETAIN_CAP {
-            self.0.shrink_to(EVAL_BYTE_BUF_RETAIN_CAP);
-        }
-        self.0.reserve(bytes.0.len() + NAT_KEY_EXTRA_CAP);
-        self.write_natural_key(bytes)?;
-        Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(self.0.as_slice()))))
+    /// Concatenate two byte `StackVal`s into `self` with zero heap allocation.
+    pub(super) fn concat_vals<'a>(
+        &mut self,
+        left: StackVal<'a>,
+        right: StackVal<'a>,
+    ) -> Result<StackVal<'a>, EvalReject> {
+        let start = self.0.len();
+        self.append_val_bytes(left)?;
+        self.append_val_bytes(right)?;
+        Ok(StackVal::Scratch(IdxRange {
+            start: Count(start),
+            end: Count(self.0.len()),
+        }))
     }
 
-    /// Concatenate two byte scalars into reusable `self` (zero per-hit heap allocations).
-    pub(super) fn concat_bytes_scalar_into<'a>(
-        &'a mut self,
-        left: &EvalBytes<'_>,
-        right: &EvalBytes<'_>,
-    ) -> Scalar<'a> {
-        self.0.clear();
-        if self.0.capacity() > EVAL_BYTE_BUF_RETAIN_CAP {
-            self.0.shrink_to(EVAL_BYTE_BUF_RETAIN_CAP);
+    /// Strip a literal prefix or suffix from `val` with zero copy or allocation.
+    pub(super) fn strip_affix_val<'a>(
+        &self,
+        val: StackVal<'a>,
+        needle: SourceBytes<'_>,
+        side: AffixSide,
+    ) -> Result<StackVal<'a>, EvalReject> {
+        match val {
+            StackVal::Borrowed(bytes) => {
+                let rest = match side {
+                    AffixSide::Prefix => bytes.0.strip_prefix(needle.0),
+                    AffixSide::Suffix => bytes.0.strip_suffix(needle.0),
+                }
+                .ok_or(EvalReject::Mismatch)?;
+                Ok(StackVal::Borrowed(EvalBytes(rest)))
+            }
+            StackVal::Scratch(range) => {
+                let slice = self
+                    .0
+                    .get(range.start.0..range.end.0)
+                    .ok_or(EvalReject::Undefined)?;
+                let trimmed = match side {
+                    AffixSide::Prefix if slice.starts_with(needle.0) => IdxRange {
+                        start: Count(range.start.0 + needle.0.len()),
+                        end: range.end,
+                    },
+                    AffixSide::Suffix if slice.ends_with(needle.0) => IdxRange {
+                        start: range.start,
+                        end: Count(range.end.0 - needle.0.len()),
+                    },
+                    AffixSide::Prefix | AffixSide::Suffix => return Err(EvalReject::Mismatch),
+                };
+                Ok(StackVal::Scratch(trimmed))
+            }
+            StackVal::Number(_) | StackVal::Expression(_) | StackVal::Float(..) => {
+                Err(EvalReject::Undefined)
+            }
         }
-        self.0.reserve(left.0.len() + right.0.len());
-        self.0.extend_from_slice(left.0.as_ref());
-        self.0.extend_from_slice(right.0.as_ref());
-        Scalar::Bytes(EvalBytes(Cow::Borrowed(self.0.as_slice())))
     }
 }
 
@@ -227,8 +500,9 @@ pub(super) fn leading_gap_scalar(
     {
         lo -= 1;
     }
-    let gap = prefix.get(lo..hi).ok_or(EvalReject::Undefined)?;
-    Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(gap))))
+    Ok(Scalar::Bytes(EvalBytes(
+        prefix.get(lo..hi).ok_or(EvalReject::Undefined)?,
+    )))
 }
 
 /// Extract contiguous ASCII whitespace immediately following `end`.
@@ -245,8 +519,9 @@ pub(super) fn trailing_gap_scalar(
         .iter()
         .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
         .count();
-    let gap = suffix.get(..len).ok_or(EvalReject::Undefined)?;
-    Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(gap))))
+    Ok(Scalar::Bytes(EvalBytes(
+        suffix.get(..len).ok_or(EvalReject::Undefined)?,
+    )))
 }
 
 /// Evaluate whether `regex` matches the byte slice `haystack`.
@@ -309,82 +584,40 @@ pub(super) fn regex_is_match(regex: &CompiledRegex, haystack: SourceBytes<'_>) -
     if matched { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Return `Flag::Raised` when `expr` is a leaf `MatchValue` containing no child subexpressions.
-#[inline]
-const fn is_leaf_value(expr: &MatchValue) -> Flag {
-    if matches!(
-        expr,
-        MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::AncestorCount(..)
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Count the number of inline regex slots referenced inside `expr` (zero-alloc on leaves).
+/// Count inline regex slots referenced inside `expr` (zero-alloc on leaves).
 pub(super) fn count_expr_regexes(expr: &MatchValue) -> Count {
-    if is_leaf_value(expr) == Flag::Raised || matches!(expr, MatchValue::ChildCount(..)) {
+    if is_non_window_leaf(expr) == Flag::Raised {
         return Count(0);
     }
     let mut total = 0_usize;
     let mut stack = vec![expr];
     while let Some(cur) = stack.pop() {
-        match cur {
-            MatchValue::CountMatches(inner, _) | MatchValue::DistinctMatches(inner, _) => {
-                total += 1;
-                stack.push(inner);
-            }
-            MatchValue::Maximum(Series::Value(inner))
-            | MatchValue::DistinctCount(Series::Value(inner))
-            | MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner)
-            | MatchValue::FirstInFile(inner)
-            | MatchValue::PrevInFile(inner)
-            | MatchValue::PriorCountInFile(inner)
-            | MatchValue::CountInFile(inner) => stack.push(inner),
-            MatchValue::Tuple(items) => stack.extend(items.iter()),
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::ChildCount(..)
-            | MatchValue::Maximum(
-                Series::Start(_)
-                | Series::Column(..)
-                | Series::Difference(..)
-                | Series::PriorMax(..),
-            )
-            | MatchValue::DistinctCount(
-                Series::Start(_)
-                | Series::Column(..)
-                | Series::Difference(..)
-                | Series::PriorMax(..),
-            ) => {}
+        if matches!(
+            cur,
+            MatchValue::CountMatches(..) | MatchValue::DistinctMatches(..)
+        ) {
+            total += 1;
+        }
+        push_all_value_children(cur, &mut stack);
+    }
+    Count(total)
+}
+
+/// Count `ChildCount` subexpressions inside `expr` (zero-alloc on leaves).
+pub(super) fn count_child_counts(expr: &MatchValue) -> Count {
+    if matches!(expr, MatchValue::ChildCount(..)) {
+        return Count(1);
+    }
+    if is_non_window_leaf(expr) == Flag::Raised {
+        return Count(0);
+    }
+    let mut total = 0_usize;
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        if matches!(cur, MatchValue::ChildCount(..)) {
+            total += 1;
+        } else {
+            push_all_value_children(cur, &mut stack);
         }
     }
     Count(total)
@@ -393,7 +626,7 @@ pub(super) fn count_expr_regexes(expr: &MatchValue) -> Count {
 /// Count distinct non-overlapping matches of `regex` in `haystack`.
 #[inline]
 pub(super) fn regex_distinct_matches(regex: &CompiledRegex, haystack: SourceBytes<'_>) -> Count {
-    let total = match regex {
+    Count(match regex {
         CompiledRegex::Full(data) => {
             let mut seen: FxHashSet<MatchSlice<'_>> = FxHashSet::with_hasher(FxBuildHasher);
             for matched in data.regex.0.find_iter(haystack.0) {
@@ -410,97 +643,11 @@ pub(super) fn regex_distinct_matches(regex: &CompiledRegex, haystack: SourceByte
         | CompiledRegex::StartsWithOneOf(_) => {
             usize::from(regex_is_match(regex, haystack) == Flag::Raised)
         }
-    };
-    Count(total)
-}
-
-/// Count the number of `ChildCount` subexpressions inside `expr` (zero-alloc on leaves).
-pub(super) fn count_child_counts(expr: &MatchValue) -> Count {
-    if is_leaf_value(expr) == Flag::Raised {
-        return Count(0);
-    }
-    if matches!(expr, MatchValue::ChildCount(..)) {
-        return Count(1);
-    }
-    let mut total = 0_usize;
-    let mut stack = vec![expr];
-    while let Some(cur) = stack.pop() {
-        match cur {
-            MatchValue::ChildCount(..) => total += 1,
-            MatchValue::Maximum(Series::Value(inner))
-            | MatchValue::DistinctCount(Series::Value(inner))
-            | MatchValue::StripPrefix(inner, _)
-            | MatchValue::StripSuffix(inner, _)
-            | MatchValue::Lower(inner)
-            | MatchValue::NaturalKey(inner)
-            | MatchValue::CharLen(inner)
-            | MatchValue::CountMatches(inner, _)
-            | MatchValue::DistinctMatches(inner, _)
-            | MatchValue::FirstInFile(inner)
-            | MatchValue::PrevInFile(inner)
-            | MatchValue::PriorCountInFile(inner)
-            | MatchValue::CountInFile(inner) => stack.push(inner),
-            MatchValue::Tuple(items) => stack.extend(items.iter()),
-            MatchValue::Concat(lhs, rhs)
-            | MatchValue::Add(lhs, rhs)
-            | MatchValue::Subtract(lhs, rhs) => {
-                stack.push(rhs);
-                stack.push(lhs);
-            }
-            MatchValue::Path(_)
-            | MatchValue::Bytes(_)
-            | MatchValue::ByteSet(_)
-            | MatchValue::TupleSet(_)
-            | MatchValue::Number(_)
-            | MatchValue::Read(..)
-            | MatchValue::Between(..)
-            | MatchValue::LeadingGap(_)
-            | MatchValue::TrailingGap(_)
-            | MatchValue::AncestorCount(..)
-            | MatchValue::Maximum(
-                Series::Start(_)
-                | Series::Column(..)
-                | Series::Difference(..)
-                | Series::PriorMax(..),
-            )
-            | MatchValue::DistinctCount(
-                Series::Start(_)
-                | Series::Column(..)
-                | Series::Difference(..)
-                | Series::PriorMax(..),
-            ) => {}
-        }
-    }
-    Count(total)
-}
-
-/// Strip a literal prefix or suffix from `bytes_val`, rejecting with `Mismatch` if absent.
-pub(super) fn apply_affix_scalar<'a>(
-    bytes_val: EvalBytes<'a>,
-    needle: SourceBytes<'_>,
-    side: AffixSide,
-) -> Result<Scalar<'a>, EvalReject> {
-    Ok(Scalar::Bytes(EvalBytes(match bytes_val.0 {
-        Cow::Borrowed(slice) => Cow::Borrowed(
-            (match side {
-                AffixSide::Prefix => slice.strip_prefix(needle.0),
-                AffixSide::Suffix => slice.strip_suffix(needle.0),
-            })
-            .ok_or(EvalReject::Mismatch)?,
-        ),
-        Cow::Owned(vec) => Cow::Owned(
-            (match side {
-                AffixSide::Prefix => vec.strip_prefix(needle.0),
-                AffixSide::Suffix => vec.strip_suffix(needle.0),
-            })
-            .ok_or(EvalReject::Mismatch)?
-            .to_vec(),
-        ),
-    })))
+    })
 }
 
 /// Count Unicode scalar values (falling back to byte length for non-UTF-8) in `bytes`.
-pub(super) fn char_len_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>, EvalReject> {
+pub(super) fn char_len_int(bytes: SourceBytes<'_>) -> Result<EvalInt, EvalReject> {
     let len = if bytes.0.is_ascii() {
         bytes.0.len()
     } else if let Ok(text) = str::from_utf8(bytes.0) {
@@ -513,52 +660,15 @@ pub(super) fn char_len_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>,
     let Ok(num) = i64::try_from(len) else {
         return Err(EvalReject::Undefined);
     };
-    Ok(Scalar::Number(EvalInt(num)))
-}
-
-/// Lowercase `bytes` without allocating when already lowercase ASCII or owned ASCII.
-pub(super) fn lower_scalar(bytes: EvalBytes<'_>) -> Scalar<'_> {
-    match bytes.0 {
-        Cow::Borrowed(slice) if slice.is_ascii() && !slice.iter().any(u8::is_ascii_uppercase) => {
-            Scalar::Bytes(EvalBytes(Cow::Borrowed(slice)))
-        }
-        Cow::Owned(mut vec) if vec.is_ascii() => {
-            vec.make_ascii_lowercase();
-            Scalar::Bytes(EvalBytes(Cow::Owned(vec)))
-        }
-        other @ (Cow::Borrowed(_) | Cow::Owned(_)) => {
-            let mut buf = EvalByteBuf(Vec::with_capacity(other.len()));
-            buf.write_lower_bytes(SourceBytes(other.as_ref()));
-            Scalar::Bytes(EvalBytes(Cow::Owned(buf.0)))
-        }
-    }
-}
-
-/// Encode `bytes` into an owned natural-sort comparison key with length-prefixed numeric runs.
-pub(super) fn natural_key_scalar(bytes: SourceBytes<'_>) -> Result<Scalar<'static>, EvalReject> {
-    let mut buf = EvalByteBuf(Vec::with_capacity(bytes.0.len() + NAT_KEY_EXTRA_CAP));
-    buf.write_natural_key(bytes)?;
-    Ok(Scalar::Bytes(EvalBytes(Cow::Owned(buf.0))))
-}
-
-/// Concatenate two byte scalars into one owned byte scalar.
-pub(super) fn concat_bytes_scalar(left: &EvalBytes<'_>, right: &EvalBytes<'_>) -> Scalar<'static> {
-    let mut joined = Vec::with_capacity(left.0.len() + right.0.len());
-    joined.extend_from_slice(left.0.as_ref());
-    joined.extend_from_slice(right.0.as_ref());
-    Scalar::Bytes(EvalBytes(Cow::Owned(joined)))
+    Ok(EvalInt(num))
 }
 
 /// Apply checked integer addition or subtraction to `lhs` and `rhs`.
-pub(super) fn arith_scalar(
-    lhs: EvalInt,
-    rhs: EvalInt,
-    op: ArithOp,
-) -> Result<Scalar<'static>, EvalReject> {
-    let out = match op {
+pub(super) fn arith_int(lhs: EvalInt, rhs: EvalInt, op: ArithOp) -> Result<EvalInt, EvalReject> {
+    match op {
         ArithOp::Add => lhs.0.checked_add(rhs.0),
         ArithOp::Sub => lhs.0.checked_sub(rhs.0),
     }
-    .ok_or(EvalReject::Undefined)?;
-    Ok(Scalar::Number(EvalInt(out)))
+    .map(EvalInt)
+    .ok_or(EvalReject::Undefined)
 }

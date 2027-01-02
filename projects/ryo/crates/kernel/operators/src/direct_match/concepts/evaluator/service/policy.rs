@@ -1,25 +1,29 @@
-//! Scoped attribute directive resolution, dense slot lookup, file-guard checks, and value sharing.
+//! Scoped attribute directive resolution, dense slot lookup, flat-pool views, and file-guard checks.
 
+use super::super::constants::FACT_HEAD_EMPTY_RAW;
 use super::super::schema::{
-    AttributeDecision, BindingSlotPos, BindingsView, BoundLookup, NearestDirective, SharedBytes,
-    SpanWidth,
+    AttributeDecision, BindingSlotPos, BindingsView, BoundLookup, EvalReject, NearestDirective,
+    OverlayIdx, PoolRange, PoolSlotCount, PoolSlotIdx, PreorderKey, SharedBytes, SpanWidth,
 };
 use super::super::types::{
-    CondEvalScratch, EvalCtx, FactEntry, FactView, RowBindings, RowFacts, WinScalar,
+    BindingSource, CondEvalScratch, EvalCtx, FactView, RowBindings, WinScalar,
 };
 use crate::direct_match::concepts::matched_hits::schema::{HitHeader, MatchedHits};
 use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, SlotAncCount};
 use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
 use crate::direct_match::schema::{
-    BoundSlot, CompiledCondition, CompiledOrGroup, DirectHit, DirectProgramBody, RuleOrdinal,
+    BoundSlot, CompiledClause, CompiledCondition, CompiledOrGroup, DirectHit, DirectProgramBody,
+    RuleOrdinal,
 };
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::walk::concepts::syntax_tree::schema::{
     DirectiveEffect, DirectiveTarget, ScopedDirective,
 };
-use ryo_language::{ByteSpan, Flag};
+use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::PolicyScope;
 use ryo_relations::table::types::Count;
+use std::marker::PhantomData;
 use std::rc::Rc;
 
 impl WinScalar {
@@ -33,14 +37,104 @@ impl WinScalar {
     }
 }
 
-impl FactEntry {
-    /// Share this materialized fact entry with an expanded row in O(1) without deep cloning.
+impl<'a> FactView<'a> {
+    /// Look up `(slot, prop)` in either a direct slice or a linked chain inside `fact_pool`.
     #[inline]
-    pub(super) fn share(&self) -> Self {
-        Self {
-            slot: self.slot,
-            prop: self.prop,
-            val: Rc::clone(&self.val),
+    pub(super) fn lookup(
+        self,
+        slot: Count,
+        prop: SyntaxProperty,
+    ) -> Result<&'a SyntaxValue, EvalReject> {
+        match self {
+            Self::Direct(direct) => {
+                for fact in direct {
+                    if fact.direct_slot == slot && fact.direct_prop == prop {
+                        return Ok(&fact.direct_val);
+                    }
+                }
+            }
+            Self::Pool { pool, mut head } => {
+                while head.0 != FACT_HEAD_EMPTY_RAW {
+                    let Ok(idx) = usize::try_from(head.0) else {
+                        break;
+                    };
+                    let Some(node) = pool.get(idx) else {
+                        break;
+                    };
+                    if node.entry.direct_slot == slot && node.entry.direct_prop == prop {
+                        return Ok(&node.entry.direct_val);
+                    }
+                    head = node.prev;
+                }
+            }
+        }
+        Err(EvalReject::Undefined)
+    }
+
+    /// Return whether `(slot, prop)` is already materialized in `self`.
+    #[inline]
+    pub(super) fn has(self, slot: Count, prop: SyntaxProperty) -> Flag {
+        if self.lookup(slot, prop).is_ok() {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+}
+
+/// Slice a flat pool by a compact `PoolRange`, returning an empty slice if out of bounds.
+#[inline]
+pub(super) fn pool_slice<T>(pool: &[T], range: PoolRange) -> &[T] {
+    let (Ok(start), Ok(end)) = (usize::try_from(range.start.0), usize::try_from(range.end.0))
+    else {
+        return &[];
+    };
+    match pool.get(start..end) {
+        Some(slice) => slice,
+        None => &[],
+    }
+}
+
+/// Slice a flat pool by `(start, len)`, returning an empty slice if out of bounds.
+#[inline]
+fn binding_slice<T>(pool: &[T], start: PoolSlotIdx, len: PoolSlotCount) -> &[T] {
+    let Ok(base) = usize::try_from(start.0) else {
+        return &[];
+    };
+    let Some(end) = base.checked_add(usize::from(len.0)) else {
+        return &[];
+    };
+    match pool.get(base..end) {
+        Some(slice) => slice,
+        None => &[],
+    }
+}
+
+impl<'a, N> BindingSource<'a, N>
+where
+    N: Copy,
+{
+    /// Resolve `self` to a `BindingsView` borrowing either direct slices or `binding_pool`.
+    #[inline]
+    pub(super) fn bindings_view<'p>(self, binding_pool: &'p [BoundSlot<N>]) -> BindingsView<'p, N>
+    where
+        'a: 'p,
+    {
+        match self {
+            Self::Direct { bindings, .. } => BindingsView::Slice(bindings),
+            Self::Pooled { bindings, .. } => bindings.view(binding_pool),
+        }
+    }
+
+    /// Resolve `self` to a `SlotAncCount` slice borrowing either direct slices or `anc_pool`.
+    #[inline]
+    pub(super) fn anc_slice<'p>(self, anc_pool: &'p [SlotAncCount]) -> &'p [SlotAncCount]
+    where
+        'a: 'p,
+    {
+        match self {
+            Self::Direct { anc_counts, .. } => anc_counts,
+            Self::Pooled { anc_counts, .. } => pool_slice(anc_pool, anc_counts),
         }
     }
 }
@@ -49,39 +143,52 @@ impl<N> RowBindings<N>
 where
     N: Copy,
 {
-    /// Borrow a lightweight `Copy` view over these bindings without allocating.
+    /// Borrow a lightweight `Copy` view over these bindings inside `pool` without allocating.
     #[inline]
-    pub(super) fn view(&self) -> BindingsView<'_, N> {
+    pub(super) fn view(self, pool: &[BoundSlot<N>]) -> BindingsView<'_, N> {
         match self {
-            Self::Owned(vec) => BindingsView::Slice(vec.as_slice()),
-            Self::Shared(base) => BindingsView::Slice(base.as_ref()),
+            Self::Pool { start, len } => BindingsView::Slice(binding_slice(pool, start, len)),
             Self::Overlay {
-                base,
+                base_start,
+                base_len,
                 patch_idx,
-                patch,
-            } => BindingsView::Overlay {
-                base: base.as_ref(),
-                patch_idx: *patch_idx,
-                patch: *patch,
-            },
+                patch_slot,
+                ..
+            } => {
+                if let Ok(slot_idx) = usize::try_from(patch_slot.0)
+                    && let Some(&patch) = pool.get(slot_idx)
+                {
+                    BindingsView::Overlay {
+                        base: binding_slice(pool, base_start, base_len),
+                        patch_idx: Count(usize::from(patch_idx.0)),
+                        patch,
+                    }
+                } else {
+                    BindingsView::Slice(binding_slice(pool, base_start, base_len))
+                }
+            }
         }
     }
 
     /// Locate the position of `slot` inside `self` for targeted witness-span patching.
     #[inline]
-    pub(super) fn slot_pos(&self, slot: Count) -> BindingSlotPos {
+    pub(super) fn slot_pos(self, pool: &[BoundSlot<N>], slot: Count) -> BindingSlotPos {
         let slice = match self {
-            Self::Owned(vec) => vec.as_slice(),
-            Self::Shared(base) => base.as_ref(),
+            Self::Pool { start, len } => binding_slice(pool, start, len),
             Self::Overlay {
-                base,
+                base_start,
+                base_len,
                 patch_idx,
-                patch,
+                patch_slot,
+                ..
             } => {
-                if patch.slot == slot {
-                    return BindingSlotPos::At(*patch_idx);
+                if let Ok(slot_idx) = usize::try_from(patch_slot.0)
+                    && let Some(patch) = pool.get(slot_idx)
+                    && patch.slot == slot
+                {
+                    return BindingSlotPos::At(Count(usize::from(patch_idx.0)));
                 }
-                base.as_ref()
+                binding_slice(pool, base_start, base_len)
             }
         };
         if let Some(entry) = slice.get(slot.0)
@@ -97,27 +204,31 @@ where
         BindingSlotPos::Absent
     }
 
-    /// Read the entry at `pos` without mutating or allocating.
+    /// Read the entry at `pos` inside `pool` without mutating or allocating.
     #[inline]
-    pub(super) fn get_at(&self, pos: Count) -> BoundLookup<N> {
+    pub(super) fn get_at(self, pool: &[BoundSlot<N>], pos: Count) -> BoundLookup<N> {
         match self {
-            Self::Owned(vec) => match vec.get(pos.0) {
-                Some(&entry) => BoundLookup::Found(entry),
-                None => BoundLookup::Absent,
-            },
-            Self::Shared(base) => match base.get(pos.0) {
+            Self::Pool { start, len } => match binding_slice(pool, start, len).get(pos.0) {
                 Some(&entry) => BoundLookup::Found(entry),
                 None => BoundLookup::Absent,
             },
             Self::Overlay {
-                base,
+                base_start,
+                base_len,
                 patch_idx,
-                patch,
+                patch_slot,
+                ..
             } => {
-                if pos == *patch_idx {
-                    BoundLookup::Found(*patch)
+                if usize::from(patch_idx.0) == pos.0 {
+                    match usize::try_from(patch_slot.0) {
+                        Ok(slot_idx) => match pool.get(slot_idx) {
+                            Some(&entry) => BoundLookup::Found(entry),
+                            None => BoundLookup::Absent,
+                        },
+                        Err(_) => BoundLookup::Absent,
+                    }
                 } else {
-                    match base.get(pos.0) {
+                    match binding_slice(pool, base_start, base_len).get(pos.0) {
                         Some(&entry) => BoundLookup::Found(entry),
                         None => BoundLookup::Absent,
                     }
@@ -125,116 +236,94 @@ where
             }
         }
     }
-
-    /// Update the binding at `pos` in place (materializing an overlay into `Owned` only if needed).
-    pub(super) fn set_at(&mut self, pos: Count, updated: BoundSlot<N>) {
-        match self {
-            Self::Owned(vec) => {
-                if let Some(target) = vec.get_mut(pos.0) {
-                    *target = updated;
-                }
-            }
-            Self::Shared(base) => {
-                let mut owned = Vec::with_capacity(base.len());
-                owned.extend_from_slice(base);
-                if let Some(slot) = owned.get_mut(pos.0) {
-                    *slot = updated;
-                }
-                *self = Self::Owned(owned);
-            }
-            Self::Overlay {
-                base,
-                patch_idx,
-                patch,
-            } => {
-                if pos == *patch_idx {
-                    *patch = updated;
-                } else {
-                    let mut owned = Vec::with_capacity(base.len());
-                    owned.extend_from_slice(base);
-                    if let Some(slot) = owned.get_mut(patch_idx.0) {
-                        *slot = *patch;
-                    }
-                    if let Some(slot) = owned.get_mut(pos.0) {
-                        *slot = updated;
-                    }
-                    *self = Self::Owned(owned);
-                }
-            }
-        }
-    }
-
-    /// Freeze `self` once into an `Rc<[BoundSlot<N>]>` shared across all sibling expanded rows.
-    pub(super) fn into_shared(self) -> Rc<[BoundSlot<N>]> {
-        match self {
-            Self::Owned(vec) => Rc::from(vec),
-            Self::Shared(base) => base,
-            Self::Overlay {
-                base,
-                patch_idx,
-                patch,
-            } => {
-                let mut owned = Vec::with_capacity(base.len());
-                owned.extend_from_slice(&base);
-                if let Some(slot) = owned.get_mut(patch_idx.0) {
-                    *slot = patch;
-                }
-                Rc::from(owned)
-            }
-        }
-    }
 }
 
-impl RowFacts {
-    /// Borrow a lightweight `Copy` view over these facts without allocating.
-    #[inline]
-    pub(super) fn view(&self) -> FactView<'_> {
-        match self {
-            Self::Owned(vec) => FactView::Shared(vec.as_slice()),
-            Self::Appended { prefix, tail } => FactView::Appended {
-                prefix: prefix.as_ref(),
-                tail,
-            },
-        }
-    }
+/// Push a single-slot pooled overlay onto `binding_pool` over a prepared `Pool` base.
+#[inline]
+pub(super) fn overlay_bindings<N>(
+    binding_pool: &mut Vec<BoundSlot<N>>,
+    base_bindings: RowBindings<N>,
+    patch_idx: Count,
+    patch: BoundSlot<N>,
+) -> Result<RowBindings<N>, WalkError>
+where
+    N: Copy,
+{
+    let patch_idx_u16 = u16::try_from(patch_idx.0).map_err(|_| WalkError::Library)?;
+    let patch_slot = u32::try_from(binding_pool.len()).map_err(|_| WalkError::Library)?;
+    binding_pool.push(patch);
+    Ok(match base_bindings {
+        RowBindings::Pool { start, len } => RowBindings::Overlay {
+            base_start: start,
+            base_len: len,
+            patch_idx: OverlayIdx(patch_idx_u16),
+            patch_slot: PoolSlotIdx(patch_slot),
+            marker: PhantomData,
+        },
+        RowBindings::Overlay {
+            base_start,
+            base_len,
+            ..
+        } => RowBindings::Overlay {
+            base_start,
+            base_len,
+            patch_idx: OverlayIdx(patch_idx_u16),
+            patch_slot: PoolSlotIdx(patch_slot),
+            marker: PhantomData,
+        },
+    })
+}
 
-    /// Append one scalar fact entry onto `self`.
-    pub(super) fn push_entry(&mut self, entry: FactEntry) {
-        match self {
-            Self::Owned(vec) => vec.push(entry),
-            Self::Appended { prefix, tail } => {
-                let mut owned = Vec::with_capacity(prefix.len().saturating_add(2));
-                owned.extend(prefix.iter().map(FactEntry::share));
-                owned.push(tail.share());
-                owned.push(entry);
-                *self = Self::Owned(owned);
-            }
-        }
+/// Materialize an existing overlay into `binding_pool` only if a different slot is about to be overlaid.
+pub(super) fn prepare_overlay_base<N>(
+    binding_pool: &mut Vec<BoundSlot<N>>,
+    bindings: RowBindings<N>,
+    target_pos: BindingSlotPos,
+) -> Result<RowBindings<N>, WalkError>
+where
+    N: Copy,
+{
+    let RowBindings::Overlay {
+        base_start,
+        base_len,
+        patch_idx,
+        patch_slot,
+        ..
+    } = bindings
+    else {
+        return Ok(bindings);
+    };
+    let patch_idx_usize = usize::from(patch_idx.0);
+    if matches!(target_pos, BindingSlotPos::At(pos) if pos.0 == patch_idx_usize) {
+        return Ok(RowBindings::Pool {
+            start: base_start,
+            len: base_len,
+        });
     }
-
-    /// Freeze `self` once into an `Rc<[FactEntry]>` shared across all sibling expanded rows.
-    pub(super) fn into_shared(self) -> Rc<[FactEntry]> {
-        match self {
-            Self::Owned(vec) => Rc::from(vec),
-            Self::Appended { prefix, tail } => {
-                let mut owned = Vec::with_capacity(prefix.len().saturating_add(1));
-                owned.extend(prefix.iter().map(FactEntry::share));
-                owned.push(tail);
-                Rc::from(owned)
-            }
-        }
+    let patch = match usize::try_from(patch_slot.0) {
+        Ok(slot_idx) => binding_pool.get(slot_idx).copied(),
+        Err(_) => None,
+    };
+    let start = binding_pool.len();
+    let base_from = usize::try_from(base_start.0).map_err(|_| WalkError::Library)?;
+    let base_end = base_from
+        .checked_add(usize::from(base_len.0))
+        .ok_or(WalkError::Library)?;
+    if base_end <= binding_pool.len() {
+        binding_pool.extend_from_within(base_from..base_end);
     }
-
-    /// Share these facts into a freshly owned `RowFacts` in O(1) when already shared.
-    pub(super) fn share_into_owned(&self) -> Self {
-        match self {
-            Self::Owned(vec) => Self::Owned(vec.iter().map(FactEntry::share).collect()),
-            Self::Appended { prefix, tail } => Self::Appended {
-                prefix: Rc::clone(prefix),
-                tail: tail.share(),
-            },
-        }
+    if let Some(patch_entry) = patch
+        && let Some(dst) = binding_pool.get_mut(start + patch_idx_usize)
+    {
+        *dst = patch_entry;
     }
+    let new_start = u32::try_from(start).map_err(|_| WalkError::Library)?;
+    let new_len =
+        u16::try_from(binding_pool.len().saturating_sub(start)).map_err(|_| WalkError::Library)?;
+    Ok(RowBindings::Pool {
+        start: PoolSlotIdx(new_start),
+        len: PoolSlotCount(new_len),
+    })
 }
 
 /// Test whether `name` matches any target diagnostic name inside `policy`.
@@ -249,6 +338,24 @@ fn policy_names_target(policy: &CompiledPolicy, name: SourceBytes<'_>) -> Flag {
         }
     }
     Flag::Lowered
+}
+
+/// Update `nearest` if `width` is strictly narrower than the current innermost enclosing directive.
+#[inline]
+const fn update_nearest(
+    nearest: NearestDirective,
+    width: SpanWidth,
+    effect: DirectiveEffect,
+) -> NearestDirective {
+    let is_inner = match nearest {
+        NearestDirective::Absent => true,
+        NearestDirective::Found { width: prev, .. } => width.0 < prev.0,
+    };
+    if is_inner {
+        NearestDirective::Found { width, effect }
+    } else {
+        nearest
+    }
 }
 
 /// Evaluate innermost-span scoped attribute directive precedence for `policy` covering `span`.
@@ -270,29 +377,11 @@ pub(super) fn decide_scoped_directives(
         match &dir.target {
             DirectiveTarget::Named(name) => {
                 if policy_names_target(policy, SourceBytes(name.as_bytes())) == Flag::Raised {
-                    let is_inner = match nearest_specific {
-                        NearestDirective::Absent => true,
-                        NearestDirective::Found { width: prev, .. } => width < prev,
-                    };
-                    if is_inner {
-                        nearest_specific = NearestDirective::Found {
-                            width,
-                            effect: dir.effect,
-                        };
-                    }
+                    nearest_specific = update_nearest(nearest_specific, width, dir.effect);
                 }
             }
             DirectiveTarget::AllWarnings => {
-                let is_inner = match nearest_all_warnings {
-                    NearestDirective::Absent => true,
-                    NearestDirective::Found { width: prev, .. } => width < prev,
-                };
-                if is_inner {
-                    nearest_all_warnings = NearestDirective::Found {
-                        width,
-                        effect: dir.effect,
-                    };
-                }
+                nearest_all_warnings = update_nearest(nearest_all_warnings, width, dir.effect);
             }
         }
     }
@@ -477,4 +566,36 @@ pub(super) fn release_hit_bindings<Node>(hits: &mut MatchedHits<Node>) {
     hits.headers.clear();
     hits.bindings = Vec::new();
     hits.anc_counts.clear();
+}
+
+/// File preorder uses widest-first among identical starts.
+pub(super) const fn binding_order<N>(slot: &BoundSlot<N>) -> PreorderKey {
+    PreorderKey {
+        start: slot.start,
+        inv_end: Offset(u32::MAX - slot.end.0),
+    }
+}
+
+/// Rewind a flat arena buffer to `mark` with hysteresis relative to `mark`, preventing per-hit
+/// thrashing while bounding capacity spikes above `2 * (mark + head_room)`.
+#[inline]
+pub(super) fn rewind_pool_vec<T>(pool: &mut Vec<T>, mark: Count, head_room: Count) {
+    pool.truncate(mark.0);
+    let retain = mark.0.saturating_add(head_room.0);
+    if pool.capacity() > retain.saturating_mul(2) {
+        pool.shrink_to(retain);
+    }
+}
+
+/// Return whether `clause` contains any group-window condition.
+pub(super) fn clause_has_group_win(clause: &CompiledClause) -> Flag {
+    if clause
+        .conditions
+        .iter()
+        .any(|cond| cond.meta.has_group_win == Flag::Raised)
+    {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
 }

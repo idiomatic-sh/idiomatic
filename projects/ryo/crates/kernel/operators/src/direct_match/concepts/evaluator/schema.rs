@@ -1,22 +1,19 @@
 //! Passive value types, keys, and leaf data records for `evaluator`.
 
 use crate::compare::schema::{EvalCell, ExtractedRow};
-use crate::direct_match::concepts::matched_hits::schema::HitHeader;
-use crate::direct_match::concepts::program_ir::schema::{AncCountQuery, CompiledPolicy};
+use crate::direct_match::concepts::program_ir::schema::CompiledPolicy;
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, CompiledRegex, SourceBytes};
 use crate::direct_match::schema::{
     BoundSlot, CompiledCondition, DirectHit, NodeIdentity, RuleOrdinal,
 };
-use compact_str::CompactString;
 use rustc_hash::FxHashSet;
 use ryo_language::walk::concepts::syntax_stream::schema::{
-    ExpressionKey, FloatPrecision, RawComment, SyntaxValue,
+    ExpressionKey, FloatPrecision, SyntaxValue,
 };
 use ryo_language::walk::concepts::syntax_tree::schema::DirectiveEffect;
 use ryo_language::{ByteSpan, Flag, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{MatchValue, PolicyScope, Series};
 use ryo_relations::table::types::Count;
-use std::borrow::Cow;
 use std::rc::Rc;
 
 /// Typed scalar integer produced during condition and window evaluation.
@@ -24,25 +21,73 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct EvalInt(pub(super) i64);
 
-/// Typed borrowed or owned byte buffer for scalar condition values.
+/// Typed borrowed byte slice for scalar condition values.
 #[repr(transparent)]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct EvalBytes<'a>(pub(super) Cow<'a, [u8]>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct EvalBytes<'a>(pub(super) &'a [u8]);
 
 /// Typed shared immutable byte slice for window scalars.
 #[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct SharedBytes(pub(super) Rc<[u8]>);
 
-/// Typed borrowed float key bytes for canonical scalar comparison.
+/// Half-open `[start, end)` index range into a flat buffer, pool, or CSR slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct IdxRange {
+    /// Inclusive start index.
+    pub(super) start: Count,
+    /// Exclusive end index.
+    pub(super) end: Count,
+}
+
+/// Index into the per-file flat `fact_pool`, or `FACT_HEAD_EMPTY_RAW` for an empty chain.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FactHead(pub(super) u32);
+
+/// Zero-based position inside a base binding slice replaced by a pooled overlay slot.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OverlayIdx(pub(super) u16);
+
+/// Number of bound capture slots stored in one pooled binding slice.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PoolSlotCount(pub(super) u16);
+
+/// Index of a single entry stored inside a per-file flat pool (`binding_pool` or `anc_pool`).
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct EvalFloatKey<'a>(pub(super) &'a [u8]);
+pub(super) struct PoolSlotIdx(pub(super) u32);
 
-/// Typed owned rendered collection item text.
-#[repr(transparent)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct RenderedItem(pub(super) CompactString);
+/// Compact 8-byte half-open `[start, end)` range into a per-file flat pool (`binding_pool` or `anc_pool`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PoolRange {
+    /// Inclusive start index inside the flat pool.
+    pub(super) start: PoolSlotIdx,
+    /// Exclusive end index inside the flat pool.
+    pub(super) end: PoolSlotIdx,
+}
+
+/// Snapshot of flat pool lengths enabling O(1) rollback after non-deferred hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PoolMark {
+    /// Saved `fact_pool` length.
+    pub(super) facts: Count,
+    /// Saved `binding_pool` length.
+    pub(super) bindings: Count,
+    /// Saved `anc_pool` length.
+    pub(super) ancs: Count,
+}
+
+/// Outcome of evaluating a non-expanding `RowStrategy::Scalar` clause on one hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SimpleClauseOutcome {
+    /// At least one condition or `or` group rejected the hit.
+    Reject,
+    /// All conditions held; carries the head of materialized facts in `fact_pool`.
+    Accept(FactHead),
+}
 
 /// Typed borrowed byte slice key for distinct regex match sets.
 #[repr(transparent)]
@@ -64,80 +109,15 @@ pub(super) struct SpanWidth(pub(super) u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct EvalByteNeedle(pub(super) u8);
 
-/// Transparent inline regex slot index inside `CompiledCondition::expr_regexes`.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RegexSlotIndex(pub(super) usize);
-
-/// Transparent tuple element count for `EvalFrame::Tuple`.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct TupleArity(pub(super) usize);
-
-/// Transparent live inline stack depth (`<= INLINE_VALUES_CAP`).
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct InlineStackLen(pub(super) usize);
-
-/// Transparent monotonic sequence number for grouped rows.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct GroupSeq(pub(super) usize);
-
-/// Transparent dense directive target ordinal.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) struct TargetOrdinal(pub(super) usize);
-
 /// Transparent sweep-line coordinate for 1D interval tables.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SweepCoord(pub(super) u64);
 
-/// Transparent CSR segment index / slice bound.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct SegmentIndex(pub(super) usize);
-
-/// Transparent line cursor index.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct LineCursor(pub(super) usize);
-
-/// Transparent comment cursor index.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct DirectiveCommentCursor(pub(super) usize);
-
-/// Transparent logical line count.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct LogicalLineCount(pub(super) usize);
-
 /// Transparent hit buffer length / prefix watermark.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct HitBufferLen(pub(super) usize);
-
-/// Transparent CFG hit-priority rank (`0` = CFG clause, `1` = non-CFG clause).
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct CfgRank(pub(super) u8);
-
-/// Transparent stream `or`-group ordinal.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct StreamGroupOrdinal(pub(super) usize);
-
-/// Transparent `u32` byte offset wrapper for checked conversions.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RawOffsetU32(pub(super) u32);
-
-/// Transparent `usize` byte offset wrapper for checked conversions.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RawOffsetUsize(pub(super) usize);
 
 /// Inclusive-start / exclusive-end span pair used for deduplication and suppression ranges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -200,12 +180,12 @@ pub(super) enum NearestDirective {
     },
 }
 
-/// Compact structural anchor stored inside `PublishedHit` (omits redundant `SyntaxToken` already in `DirectHit::id`).
+/// Compact structural anchor stored inside `PublishedHit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HitAnchor<N> {
     /// Bound directly to an AST node handle.
     Node(N),
-    /// Bound to a lexical token owned by AST node `N` (span & kind live in `DirectHit::id`).
+    /// Bound to a lexical token owned by AST node `N`.
     Token(N),
     /// Bound to a synthetic leaf span (regex capture, file, or line).
     Leaf,
@@ -291,24 +271,39 @@ pub(super) enum EvalReject {
     Undefined,
     /// Operands evaluated cleanly, but the predicate did not hold.
     Mismatch,
-    /// Compiled contract invariant failed (e.g. missing `AncCountQuery` evidence); must surface `WalkError::Library`.
+    /// Compiled contract invariant failed; must surface `WalkError::Library`.
     LibraryFault,
 }
 
 /// Evaluated scalar value in a `where` condition.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Scalar<'a> {
     /// Signed 64-bit integer scalar.
     Number(EvalInt),
-    /// Borrowed or owned byte slice scalar.
+    /// Borrowed byte slice scalar.
     Bytes(EvalBytes<'a>),
     /// Structural expression comparison key.
     Expression(&'a ExpressionKey),
     /// Canonical floating-point ordering key paired with precision metadata.
-    Float(EvalFloatKey<'a>, &'a FloatPrecision),
+    Float(EvalBytes<'a>, &'a FloatPrecision),
 }
 
-/// Zero-`Rc` materialized semantic fact stored inline on `RowWorkBufs` for simple clauses.
+/// Stack value held during iterative post-order reduction (zero heap allocations at any depth).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum StackVal<'a> {
+    /// Signed 64-bit integer scalar.
+    Number(EvalInt),
+    /// Borrowed source or literal byte slice.
+    Borrowed(EvalBytes<'a>),
+    /// Byte slice stored inside the evaluator's reusable `EvalByteBuf`.
+    Scratch(IdxRange),
+    /// Structural expression comparison key.
+    Expression(&'a ExpressionKey),
+    /// Canonical floating-point ordering key paired with precision metadata.
+    Float(EvalBytes<'a>, &'a FloatPrecision),
+}
+
+/// Zero-`Rc` materialized semantic fact stored inline in `fact_pool` or lexical facts.
 pub(super) struct DirectFactEntry {
     /// Capture slot index.
     pub(super) direct_slot: Count,
@@ -377,15 +372,6 @@ pub(super) enum RecordAction<'a, N> {
     },
 }
 
-/// Precomputed window aggregate bound to its owning condition.
-#[derive(Clone, Copy)]
-pub(super) struct WindowValue<'a> {
-    /// Condition referencing this window aggregate.
-    pub(super) cond: &'a CompiledCondition,
-    /// Precomputed aggregate integer result.
-    pub(super) value: Result<EvalInt, EvalReject>,
-}
-
 /// Preorder sort key ordering rows by ascending start offset and descending end offset.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct PreorderKey {
@@ -393,14 +379,6 @@ pub(super) struct PreorderKey {
     pub(super) start: Offset,
     /// Bitwise-inverted end offset so wider spans precede narrower ones at the same start.
     pub(super) inv_end: Offset,
-}
-
-/// Outcome of attempting direct 1-level compound evaluation without frame/value stacks.
-pub(super) enum ShallowEval<'a> {
-    /// Expression was 1-level shallow and evaluated directly.
-    Hit(Scalar<'a>),
-    /// Expression has nesting depth >= 2 and requires iterative stack evaluation.
-    Deep,
 }
 
 /// Post-order stack frame for iterative compound `MatchValue` evaluation (zero recursion).
@@ -413,10 +391,10 @@ pub(super) enum EvalFrame<'a> {
     NaturalKey,
     /// Compute Unicode character length of the top byte scalar.
     CharLen,
-    /// Count all regex matches using compiled regex `rx_idx`.
-    CountMatches(RegexSlotIndex),
-    /// Count distinct regex matches using compiled regex `rx_idx`.
-    DistinctMatches(RegexSlotIndex),
+    /// Count all regex matches using compiled regex index.
+    CountMatches(Count),
+    /// Count distinct regex matches using compiled regex index.
+    DistinctMatches(Count),
     /// Strip a literal affix from the top byte scalar.
     StripAffix(SourceBytes<'a>, AffixSide),
     /// Concatenate the top two byte scalars (`lhs` below `rhs`).
@@ -424,7 +402,7 @@ pub(super) enum EvalFrame<'a> {
     /// Apply checked integer arithmetic to the top two numeric scalars.
     Arith(ArithOp),
     /// Encode the top `count` scalars into one canonical tuple byte scalar.
-    Tuple(TupleArity),
+    Tuple(Count),
 }
 
 /// One unused or duplicate audited directive span bound to its audit request ordinal.
@@ -457,7 +435,7 @@ pub(super) enum CodeSlotLookup {
 #[derive(Clone, Copy)]
 pub(super) struct TaggedInterval {
     /// Dense target ordinal in `AuditDirectiveIndex`.
-    pub(super) target_id: TargetOrdinal,
+    pub(super) target_id: Count,
     /// Inclusive start coordinate.
     pub(super) start: SweepCoord,
     /// Exclusive end coordinate.
@@ -479,7 +457,7 @@ pub(super) enum SweepOp {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SweepEvent {
     /// Dense target ordinal.
-    pub(super) target_id: TargetOrdinal,
+    pub(super) target_id: Count,
     /// Event coordinate.
     pub(super) coord: SweepCoord,
     /// Transition kind.
@@ -499,20 +477,11 @@ pub(super) struct MinSegment {
     pub(super) min_dir: Count,
 }
 
-/// Half-open `[start, end)` range inside a flat CSR array.
-#[derive(Clone, Copy)]
-pub(super) struct SliceRange {
-    /// Inclusive start index.
-    pub(super) start: SegmentIndex,
-    /// Exclusive end index.
-    pub(super) end: SegmentIndex,
-}
-
 /// One tagged overlap start offset awaiting CSR segment-tree construction.
 #[derive(Clone, Copy)]
 pub(super) struct StartMinEntry {
     /// Dense target ordinal.
-    pub(super) target_id: TargetOrdinal,
+    pub(super) target_id: Count,
     /// Range start byte offset.
     pub(super) start: Offset,
     /// Source-order directive index.
@@ -522,11 +491,11 @@ pub(super) struct StartMinEntry {
 /// Non-dominated `RangeSpanScope::Contain` interval in strictly increasing `(end, dir_idx)` order.
 #[derive(Clone, Copy)]
 pub(super) struct ContainEntry {
-    /// Inclusive range start offset (non-decreasing across entries).
+    /// Inclusive range start offset.
     pub(super) start: Offset,
-    /// Exclusive range end offset (strictly increasing across entries).
+    /// Exclusive range end offset.
     pub(super) end: Offset,
-    /// Source-order directive index in `parsed` (strictly increasing across entries).
+    /// Source-order directive index in `parsed`.
     pub(super) dir_idx: Count,
 }
 
@@ -534,7 +503,7 @@ pub(super) struct ContainEntry {
 #[derive(Clone, Copy)]
 pub(super) struct TaggedContainEntry {
     /// Dense target ordinal.
-    pub(super) target_id: TargetOrdinal,
+    pub(super) target_id: Count,
     /// Containment range payload.
     pub(super) entry: ContainEntry,
 }
@@ -543,7 +512,7 @@ pub(super) struct TaggedContainEntry {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct TargetLineKey {
     /// Dense target ordinal.
-    pub(super) target_id: TargetOrdinal,
+    pub(super) target_id: Count,
     /// Zero-based physical line number.
     pub(super) line: Count,
 }
@@ -555,24 +524,6 @@ pub(super) struct DirCodeKey<'a> {
     pub(super) dir_idx: Count,
     /// Named rule code target bytes.
     pub(super) code: RuleDirectiveTarget<'a>,
-}
-
-/// Position and standalone classification of one matched directive comment.
-pub(super) struct MatchedComment<'src, 'ctx> {
-    /// Comment token span and body span.
-    pub(super) comment: &'ctx RawComment,
-    /// Zero-based physical line of the comment start.
-    pub(super) line: Count,
-    /// Standalone indentation classification on the physical line.
-    pub(super) standalone: StandaloneIndent<'src>,
-}
-
-/// Indentation observed on the nearest preceding or following non-comment code line.
-pub(super) enum AdjacentIndent<'a> {
-    /// No adjacent code line existed in the searched direction.
-    Absent,
-    /// Leading horizontal indentation prefix of the adjacent code line.
-    Indent(SourceBytes<'a>),
 }
 
 /// Parsed relative line range from a numeric `lines` directive argument.
@@ -614,38 +565,13 @@ pub(super) enum BoundLookup<N> {
     Found(BoundSlot<N>),
 }
 
-/// Precomputed position of the target capture slot inside `FactRow::bindings`.
+/// Precomputed position of the target capture slot inside `RowBindings`.
 #[derive(Clone, Copy)]
 pub(super) enum BindingSlotPos {
     /// Target slot does not appear in `bindings`.
     Absent,
     /// Zero-based index inside `bindings`.
     At(Count),
-}
-
-/// Upfront capacity estimate for condition-free simple hits.
-#[derive(Clone, Copy)]
-pub(super) struct SimpleCapEstimate {
-    /// Estimated unconditional published hits.
-    pub(super) published: Count,
-    /// Estimated comment-governed hits.
-    pub(super) governed: Count,
-}
-
-/// Half-open index range into the per-row stream-slot value buffer for one condition.
-#[derive(Clone, Copy)]
-pub(super) struct CondSlotRange {
-    /// Inclusive starting index.
-    pub(super) start: Count,
-    /// Exclusive ending index.
-    pub(super) end: Count,
-}
-
-/// Borrowed clause context shared across stream and group-window evaluations.
-#[derive(Clone, Copy)]
-pub(super) struct StreamEnv<'a> {
-    /// Clause-level deduplicated `ancestor_count(slot, kinds)` query descriptors.
-    pub(super) anc_count_queries: &'a [AncCountQuery],
 }
 
 /// Post-order evaluation step for iterative `eval_series` (zero recursion).
@@ -665,25 +591,6 @@ pub(super) struct SeriesOrderKey {
     pub(super) value: EvalInt,
     /// Row index inside the group.
     pub(super) row_idx: Count,
-}
-
-/// Worklist item tracking whether a subexpression lies on the top-level `Add`/`Subtract` spine.
-pub(super) enum ClassicWinWalk<'a> {
-    /// Directly reachable along top-level `Add`/`Subtract` nodes.
-    OnSpine(&'a MatchValue),
-    /// Inside a non-additive wrapper where any group-window node disqualifies the classic fast path.
-    Disallowed(&'a MatchValue),
-}
-
-/// Ranked hit header entry used for stable CFG-first partitioning.
-#[derive(Clone, Copy)]
-pub(super) struct CfgRankedHeader {
-    /// Priority rank (`0` = CFG, `1` = non-CFG).
-    pub(super) rank: CfgRank,
-    /// Original header index preserving stability.
-    pub(super) idx: Count,
-    /// Hit header payload.
-    pub(super) header: HitHeader,
 }
 
 /// One group-window aggregate extracted from a condition expression before evaluation.
@@ -718,11 +625,9 @@ pub(super) enum PendingSlotKind {
     TotalCount,
 }
 
-/// Pending stream slot specification awaiting initialization against `rows`.
+/// Borrowed expression and regex cursor shared by file-stream slot state machines.
 #[derive(Clone, Copy)]
-pub(super) struct PendingStreamSlot<'a> {
-    /// Stream operator kind.
-    pub(super) kind: PendingSlotKind,
+pub(super) struct StreamSlotExpr<'a> {
     /// Inner expression evaluated per row.
     pub(super) inner: &'a MatchValue,
     /// Inline regex table for `inner`.
@@ -731,22 +636,31 @@ pub(super) struct PendingStreamSlot<'a> {
     pub(super) rx_offset: Count,
 }
 
+/// Pending stream slot specification awaiting initialization against `rows`.
+#[derive(Clone, Copy)]
+pub(super) struct PendingStreamSlot<'a> {
+    /// Stream operator kind.
+    pub(super) kind: PendingSlotKind,
+    /// Inner expression and regex table evaluated per row.
+    pub(super) expr: StreamSlotExpr<'a>,
+}
+
 /// One compiled `or`-group branch tagged with its owning group ordinal.
 #[derive(Clone, Copy)]
 pub(super) struct CompiledStreamBranch {
     /// Owning stream `or`-group ordinal.
-    pub(super) group_id: StreamGroupOrdinal,
+    pub(super) group_id: Count,
     /// Slice range of conditions in `CompiledStreamSlots::conds`.
-    pub(super) conds: SliceRange,
+    pub(super) conds: IdxRange,
 }
 
-/// One compiled stream condition paired with its slot range.
+/// One compiled stream or group-window condition paired with its slot range.
 #[derive(Clone, Copy)]
 pub(super) struct CompiledStreamCond<'a> {
     /// Compiled condition reference.
     pub(super) cond: &'a CompiledCondition,
-    /// Slice range inside `row_vals`.
-    pub(super) range: CondSlotRange,
+    /// Slice range inside precomputed window values.
+    pub(super) range: IdxRange,
 }
 
 /// Outcome of projecting one Stage-1 extraction row.
@@ -757,7 +671,7 @@ pub(super) enum ProjectedExtractRow {
     Row(ExtractedRow),
 }
 
-/// Borrowed view over either a contiguous binding slice or an `Rc`-shared base with one inline override.
+/// Borrowed view over either a contiguous binding slice or a shared pool base with one inline override.
 #[derive(Clone, Copy)]
 pub(super) enum BindingsView<'a, N> {
     /// Contiguous bindings slice (common path before expansion).
@@ -771,12 +685,4 @@ pub(super) enum BindingsView<'a, N> {
         /// Replacement binding at `patch_idx`.
         patch: BoundSlot<N>,
     },
-}
-
-/// Discovered window series during classic integer-window classification.
-pub(super) enum ClassicWindowSeries<'a> {
-    /// No window aggregate has been encountered yet.
-    Absent,
-    /// Exactly one window aggregate series has been encountered so far.
-    Found(&'a Series),
 }

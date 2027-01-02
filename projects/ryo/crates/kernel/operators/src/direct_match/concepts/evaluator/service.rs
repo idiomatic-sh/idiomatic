@@ -6,9 +6,11 @@ use super::interface::{
     LexicalEvalStreamServicePort, StreamTarget,
 };
 use super::schema::{BindingsView, DirectFactEntry, EvalReject, HitBufferLen, PublishedHit};
+#[cfg(test)]
+use super::schema::{EvalBytes, IdxRange, StackVal};
 use super::types::{
-    CondEvalScratch, DeferredQueue, EvalByteBuf, EvalCtx, EvalStreamState, ExtractOutState,
-    ExtractStreamState, FactView, LazyDirectiveFilter, LazyDirectiveState, OutState, RowFacts,
+    CondEvalScratch, DeferredQueue, EvalByteBuf, EvalCtx, EvalStreamState, ExtentTrack,
+    ExtractOutState, ExtractStreamState, FactView, LazyDirectiveState, LazyLineMap, OutState,
     RowWorkBufs, StreamEvalScratch,
 };
 use crate::compare::schema::ExtractedRowList;
@@ -28,12 +30,8 @@ use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
 use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
-mod condition;
-mod condition_compare;
 mod condition_eval;
-mod condition_scratch;
 mod deferred;
 mod directives;
 mod directives_index;
@@ -46,11 +44,8 @@ mod policy;
 mod prop_eval;
 mod row_eval;
 mod scalars;
-mod scalars_expand;
 mod stream;
-mod stream_aux;
 mod window;
-mod window_eval;
 mod window_stream;
 
 /// Minimum `out.published` length before triggering periodic in-place deduplication during chunk flushes.
@@ -76,6 +71,28 @@ impl From<EvaluatorPoint> for PointName {
     }
 }
 
+impl ExtentTrack {
+    /// Construct an empty per-file exclusion, earliest-span, and scoped-directive tracker.
+    pub(super) fn empty() -> Self {
+        Self {
+            excluded: FxHashSet::with_hasher(FxBuildHasher),
+            earliest: FxHashMap::with_hasher(FxBuildHasher),
+            scoped_directives: ScopedDirectiveList(Vec::new()),
+            scoped_directives_loaded: Flag::Lowered,
+        }
+    }
+}
+
+impl LazyLineMap {
+    /// Construct an empty lazily-extended physical-to-logical line table.
+    pub(super) const fn empty() -> Self {
+        Self {
+            ends: Vec::new(),
+            next_line: Count(0),
+        }
+    }
+}
+
 impl<N> OutState<N> {
     /// Construct an empty per-file evaluation accumulator.
     pub(super) fn empty() -> Self {
@@ -83,10 +100,7 @@ impl<N> OutState<N> {
             published: Vec::new(),
             governed: Vec::new(),
             audits: Vec::new(),
-            excluded: FxHashSet::with_hasher(FxBuildHasher),
-            earliest: FxHashMap::with_hasher(FxBuildHasher),
-            scoped_directives: ScopedDirectiveList(Vec::new()),
-            scoped_directives_loaded: Flag::Lowered,
+            track: ExtentTrack::empty(),
         }
     }
 }
@@ -102,41 +116,6 @@ impl CondEvalScratch<'_> {
     }
 }
 
-impl<N> StreamEvalScratch<'_, N> {
-    /// Construct empty reusable stream/window evaluation scratch buffers.
-    pub(super) fn empty() -> Self {
-        Self {
-            ops: Vec::new(),
-            op_slots: Vec::new(),
-            child_counts: Vec::new(),
-            children: NodeList(Vec::new()),
-            expr_stack: Vec::new(),
-            kind_set: FxHashSet::with_hasher(FxBuildHasher),
-            distinct_keys: FxHashSet::with_hasher(FxBuildHasher),
-            win_values: Vec::new(),
-            cond_scratch: CondEvalScratch::empty(),
-        }
-    }
-}
-
-impl<'a, N> RowWorkBufs<'a, N> {
-    /// Allocate empty reusable scratch buffers for one file evaluation pass.
-    pub(super) fn empty(file: FileContext<'a>, source: SourceBytes<'a>) -> Self {
-        Self {
-            file,
-            source,
-            line_starts: Vec::new(),
-            rows: Vec::new(),
-            next: Vec::new(),
-            work: Vec::new(),
-            facts: RowFacts::Owned(Vec::new()),
-            direct_facts: Vec::new(),
-            empty_anc_counts: Rc::from([]),
-            eval: StreamEvalScratch::empty(),
-        }
-    }
-}
-
 impl<N> DeferredQueue<N> {
     /// Construct an empty flat deferred queue.
     pub(super) const fn empty() -> Self {
@@ -147,18 +126,29 @@ impl<N> DeferredQueue<N> {
     }
 }
 
-impl<N> ExtractOutState<N> {
-    /// Construct an empty per-file extraction state accumulator.
-    pub(super) fn empty() -> Self {
+impl<'a, N> RowWorkBufs<'a, N> {
+    /// Allocate empty reusable scratch buffers and flat per-file pools with zero eager heap allocations.
+    fn empty(file: FileContext<'a>, source: SourceBytes<'a>) -> Self {
         Self {
-            accepted: Vec::new(),
-            governed_hits: Vec::new(),
-            governed_rows: Vec::new(),
-            audits: Vec::new(),
-            excluded: FxHashSet::with_hasher(FxBuildHasher),
-            earliest: FxHashMap::with_hasher(FxBuildHasher),
-            scoped_directives: ScopedDirectiveList(Vec::new()),
-            scoped_directives_loaded: Flag::Lowered,
+            file,
+            source,
+            line_starts: Vec::new(),
+            rows: Vec::new(),
+            next: Vec::new(),
+            work: Vec::new(),
+            fact_pool: Vec::new(),
+            binding_pool: Vec::new(),
+            anc_pool: Vec::new(),
+            eval: StreamEvalScratch {
+                ops: Vec::new(),
+                op_slots: Vec::new(),
+                child_counts: Vec::new(),
+                children: NodeList(Vec::new()),
+                expr_stack: Vec::new(),
+                kind_set: FxHashSet::with_hasher(FxBuildHasher),
+                distinct_keys: FxHashSet::with_hasher(FxBuildHasher),
+                cond_scratch: CondEvalScratch::empty(),
+            },
         }
     }
 }
@@ -178,9 +168,8 @@ impl<N> EvalStreamState<'_, N> {
             flush_buf: Vec::new(),
             streamed_counts: Vec::new(),
             deferred: DeferredQueue::empty(),
-            directive_filter: LazyDirectiveFilter {
-                state: LazyDirectiveState::Uninit,
-            },
+            directive_state: LazyDirectiveState::Uninit,
+            line_map: LazyLineMap::empty(),
             next_compact_at: HitBufferLen(COMPACT_PUBLISHED_MIN),
         }
     }
@@ -311,9 +300,7 @@ where
     tree: &'s T,
     /// Compiled program being evaluated.
     program: &'s DirectProgram,
-    /// Full file source bytes.
-    source: SourceBytes<'s>,
-    /// Reusable per-file row evaluation buffers and lazy line index.
+    /// Reusable per-file row evaluation buffers, flat pools, source/file context, and lazy line index.
     bufs: RowWorkBufs<'s, T::Node>,
     /// Phase-1 / Phase-2 evaluation state (zero eager heap allocations when unused).
     eval: EvalStreamState<'s, T::Node>,
@@ -340,63 +327,55 @@ where
         Kit: Instruments,
         Owner: EvaluatorServicePort<Kit = Kit>,
     {
-        match target {
-            StreamTarget::Evaluate(input) => {
-                instruments.measure(EvaluatorPoint::Begin.into(), || Self {
-                    owner,
-                    instruments,
-                    tree,
-                    program: input.program,
-                    source: input.source,
-                    bufs: RowWorkBufs::empty(input.file, input.source),
-                    eval: EvalStreamState::for_program(input.program),
-                    extract: ExtractStreamState {
-                        specs: &[],
-                        file: input.file,
-                        saw_any_hits: Flag::Lowered,
-                        out: ExtractOutState::empty(),
-                        deferred: DeferredQueue::empty(),
-                        cells: Vec::new(),
-                    },
-                    sink,
-                })
-            }
-            StreamTarget::Exclude(input) => Self {
-                owner,
-                instruments,
-                tree,
-                program: input.program,
-                source: input.source,
-                bufs: RowWorkBufs::empty(input.file, input.source),
-                eval: EvalStreamState::empty(),
-                extract: ExtractStreamState {
-                    specs: &[],
-                    file: input.file,
-                    saw_any_hits: Flag::Lowered,
-                    out: ExtractOutState::empty(),
-                    deferred: DeferredQueue::empty(),
-                    cells: Vec::new(),
+        let (program, file, source, eval, specs) = match target {
+            StreamTarget::Evaluate(input) => (
+                input.program,
+                input.file,
+                input.source,
+                EvalStreamState::for_program(input.program),
+                &[][..],
+            ),
+            StreamTarget::Exclude(input) => (
+                input.program,
+                input.file,
+                input.source,
+                EvalStreamState::empty(),
+                &[][..],
+            ),
+            StreamTarget::Extract(input) => (
+                input.program,
+                input.file,
+                input.source,
+                EvalStreamState::empty(),
+                input.specs,
+            ),
+        };
+        let build = || Self {
+            owner,
+            instruments,
+            tree,
+            program,
+            bufs: RowWorkBufs::empty(file, source),
+            eval,
+            extract: ExtractStreamState {
+                specs,
+                saw_any_hits: Flag::Lowered,
+                out: ExtractOutState {
+                    accepted: Vec::new(),
+                    governed_hits: Vec::new(),
+                    governed_rows: Vec::new(),
+                    audits: Vec::new(),
+                    track: ExtentTrack::empty(),
                 },
-                sink,
+                deferred: DeferredQueue::empty(),
+                cells: Vec::new(),
             },
-            StreamTarget::Extract(input) => Self {
-                owner,
-                instruments,
-                tree,
-                program: input.program,
-                source: input.source,
-                bufs: RowWorkBufs::empty(input.file, input.source),
-                eval: EvalStreamState::empty(),
-                extract: ExtractStreamState {
-                    specs: input.specs,
-                    file: input.file,
-                    saw_any_hits: Flag::Lowered,
-                    out: ExtractOutState::empty(),
-                    deferred: DeferredQueue::empty(),
-                    cells: Vec::new(),
-                },
-                sink,
-            },
+            sink,
+        };
+        if matches!(target, StreamTarget::Evaluate(_)) {
+            instruments.measure(EvaluatorPoint::Begin.into(), build)
+        } else {
+            build()
         }
     }
 
@@ -404,6 +383,47 @@ where
     #[inline]
     fn eval_reachability(&self) -> &'s Owner::Reachability {
         self.owner.reachability()
+    }
+}
+
+#[cfg(test)]
+impl<N> OutState<N>
+where
+    N: Copy + Eq,
+{
+    /// Invoke `dedup_governed_in_place` from evaluator unit tests.
+    pub(super) fn dedup_governed_for_test(&mut self) {
+        self.dedup_governed_in_place();
+    }
+}
+
+#[cfg(test)]
+impl<G, I> EvaluatorService<G, I> {
+    /// Lowercase `bytes` directly as `StackVal::Borrowed` for unit parity tests.
+    pub(super) fn lower_borrowed_for_test(
+        bytes: SourceBytes<'_>,
+    ) -> Result<EvalByteBuf, EvalReject> {
+        let mut buf = EvalByteBuf(Vec::new());
+        let val = buf.lower_val(StackVal::Borrowed(EvalBytes(bytes.0)))?;
+        Ok(EvalByteBuf(buf.slice_val(val)?.0.to_vec()))
+    }
+
+    /// Lowercase `bytes` via `StackVal::Scratch` (as produced by `concat`) for unit parity tests.
+    pub(super) fn lower_scratch_for_test(
+        bytes: SourceBytes<'_>,
+    ) -> Result<EvalByteBuf, EvalReject> {
+        let mut buf = EvalByteBuf(bytes.0.to_vec());
+        let range = IdxRange {
+            start: Count(0),
+            end: Count(bytes.0.len()),
+        };
+        let val = buf.lower_val(StackVal::Scratch(range))?;
+        Ok(EvalByteBuf(buf.slice_val(val)?.0.to_vec()))
+    }
+
+    /// Invoke `policy::rewind_pool_vec` from evaluator unit tests.
+    pub(super) fn rewind_pool_for_test<T>(pool: &mut Vec<T>, mark: Count, head_room: Count) {
+        policy::rewind_pool_vec(pool, mark, head_room);
     }
 }
 

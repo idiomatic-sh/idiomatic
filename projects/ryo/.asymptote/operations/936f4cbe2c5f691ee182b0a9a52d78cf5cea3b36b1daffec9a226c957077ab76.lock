@@ -1,0 +1,11 @@
+version = 1
+parents = ["1d660f1fd458c38c5b8946dbab4f4e1d2a0f7702ad1e0e80b7296626b5c215c3"]
+
+[[perf]]
+reasons = ["expand e2e-bmf-ratchet from 4 to all 14 languages with deterministic work counters"]
+records = [
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/elixir", measure = "alloc_bytes", best = 1089920.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/elixir", measure = "alloc_bytes_per_source_byte", best = 218.42084168336677 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/sql", measure = "alloc_bytes", best = 15604284.0 },
+  { tool = "e2e-bmf-ratchet", benchmark = "e2e-ratchet/sql", measure = "alloc_bytes_per_source_byte", best = 1668.9073796791445 },
+]
