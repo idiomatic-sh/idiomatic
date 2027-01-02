@@ -571,10 +571,6 @@ impl PreorderVisitorServicePort<TestNode> for PreorderRecorder {
         }
     }
 
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        self.interest(kind)
-    }
-
     fn enter(&mut self, _node: TestNode, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.entered.push(facts.kind);
         Ok(WalkDecision::Descend)

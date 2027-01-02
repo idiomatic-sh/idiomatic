@@ -5,49 +5,22 @@ use crate::direct_match::concepts::matched_hits::schema::HitHeader;
 use crate::direct_match::concepts::matcher::types::AncKindCount;
 use crate::direct_match::concepts::program_ir::schema::SlotAncCount;
 use crate::direct_match::concepts::screener::types::{ScreenScratch, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::{RootScanHitList, RootScanScratch};
-use crate::direct_match::concepts::vm_ir::schema::{
-    AxisExec, BitWord, ClauseId, LexicalNoNode, SlotTarget, SourceBytes,
+use crate::direct_match::concepts::token_roots::interface::{
+    ClauseIdList, RootScanHit, RootScanHitList, RootScanScratch,
 };
+use crate::direct_match::concepts::vm_ir::schema::{BitWord, ClauseId, LexicalNoNode, SourceBytes};
 use crate::direct_match::schema::{BoundSlot, DirectProgram, WalkObserver};
 use crate::direct_walk::schema::AncestorFrame;
 use ryo_language::walk::concepts::syntax_tree::schema::{
-    KindMask, NodeFacts, NodeList, SyntaxToken, SyntaxTokenList, TokenSelection,
+    KindMask, NodeFacts, NodeList, SyntaxToken, SyntaxTokenList,
 };
-use ryo_language::{ByteSpan, Count, Flag, KindBits, SyntaxProperty};
+use ryo_language::{ByteSpan, Count, Flag, KindBits};
 use std::collections::BTreeMap;
-
-/// Private element alias matching `LiveChunkList::Precomputed(&[usize])`.
-type LiveChunkSlot = usize;
-/// Private element alias matching `FxHashSet::contains(&[u8])`.
-type TupleByte = u8;
 
 /// Single ASCII/leading source byte (`0xFF` sentinel when empty or non-ASCII).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub(super) struct WalkPassAsciiByte(pub(super) u8);
-
-/// Transparent two-word 128-bit ASCII byte bitmask.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct WalkAsciiMask(pub(super) [u64; 2]);
-
-/// Byte-content summary for prefiltering fused regex chunks on one candidate line/token.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct LineByteProfile {
-    /// Raised when the slice contains at least one ASCII non-whitespace byte.
-    pub(super) has_ascii_non_ws: Flag,
-    /// Raised when the slice contains at least one ASCII decimal digit.
-    pub(super) has_digit: Flag,
-}
-
-/// Ephemeral two-field collector appending matching fused-bucket clause IDs for one slice.
-pub(super) struct BucketCollector<'a> {
-    /// Borrowed candidate line or token bytes.
-    pub(super) bytes: SourceBytes<'a>,
-    /// Output clause accumulator.
-    pub(super) out: &'a mut Vec<ClauseId>,
-}
 
 /// 64-bit bitmask of scoped ancestor guards (`0..64`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,51 +84,15 @@ pub(super) struct SpanRange {
 #[repr(transparent)]
 pub(super) struct MergedUnionId(pub(super) usize);
 
-/// Which line fused bucket (`current`, `prev`, or `next`) is being dispatched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LineBucketSlot {
-    /// Current line bucket (`program.body.line_dispatch`).
-    Current,
-    /// Previous-line lookback bucket (`program.body.line_prev_dispatch`).
-    Prev,
-    /// Next-line lookahead bucket (`program.body.line_next_dispatch`).
-    Next,
-}
-
 /// Zero-based line ordinal into `line_tokens`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub(super) struct WalkLineIndex(pub(super) usize);
 
-/// Lexical VM instruction pointer into `CompiledClause::vm.ops`.
+/// Saved length/index mark into a per-pass scratch buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
-pub(super) struct VmPc(pub(super) usize);
-
-/// Lexical VM register index (`0..256`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct RegId(pub(super) u8);
-
-/// Saved length/index mark into a lexical VM stack buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct LexStackMark(pub(super) usize);
-
-/// Witness/match counter inside lexical descendant seals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct MatchCount(pub(super) u32);
-
-/// Signed line number or line delta used by `JoinAffix::Add`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct LineDelta(pub(super) i64);
-
-/// Index into `CompiledClause::vm.ops` identifying a `CheckFact` / `DescendantAxis` instruction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct OpIndex(pub(super) usize);
+pub(super) struct SliceMark(pub(super) usize);
 
 /// One AST node's kind and source byte span collected for line spatial filtering.
 #[derive(Clone, Copy, Debug)]
@@ -271,13 +208,13 @@ pub(super) enum LazyBytes<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BindingGroupSpan {
     /// Start index into `DirectProgramBody::binding_root_clauses`.
-    pub(super) clause_start: LexStackMark,
+    pub(super) clause_start: SliceMark,
     /// Exclusive end index into `DirectProgramBody::binding_root_clauses`.
-    pub(super) clause_end: LexStackMark,
+    pub(super) clause_end: SliceMark,
     /// Start index into `WalkPassState::binding_nodes`.
-    pub(super) node_start: LexStackMark,
+    pub(super) node_start: SliceMark,
     /// Exclusive end index into `WalkPassState::binding_nodes`.
-    pub(super) node_end: LexStackMark,
+    pub(super) node_end: SliceMark,
 }
 
 /// Precomputed direct token-root filter entry avoiding linear kind scans per token.
@@ -289,297 +226,6 @@ pub(super) struct DirectTokenEntry {
     pub(super) any_kind: Flag,
     /// O(1) bitset of allowed token kinds.
     pub(super) kind_mask: KindMask,
-}
-
-/// Lightweight candidate held inside one lexical VM register (zero AST node handle).
-#[derive(Clone, Copy, Debug)]
-pub(super) enum LexCand {
-    /// Whole-file virtual span (used for file-root clauses).
-    File {
-        /// Full byte span of the file.
-        span: ByteSpan,
-    },
-    /// Concrete lexical token (or synthetic line token).
-    Token {
-        /// Lexical token metadata and byte span.
-        token: SyntaxToken,
-        /// Zero-based positional ordinal (token or line index).
-        fi: Count,
-    },
-}
-
-/// Register slot state inside the lexical VM.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum LexReg {
-    /// Unassigned register.
-    Empty,
-    /// Assigned lexical candidate.
-    Full(LexCand),
-}
-
-/// Direct-indexed slot binding presence for O(1) tuple-set lookup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LexSlotPos {
-    /// Capture slot has not been bound on the current branch.
-    Unbound,
-    /// Capture slot is bound at the given index inside `LexVmScratch::bindings`.
-    Bound(LexStackMark),
-}
-
-/// Outcome of executing one non-branching lexical VM instruction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LexStepVerdict {
-    /// Advance to `pc + 1`.
-    Next,
-    /// Predicate failed; unwind bindings and continue enclosing search.
-    Reject,
-}
-
-/// Whether a yielded lexical fact query targets a single `CheckFact` or one arm of `CheckFactOr`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LexFactKind {
-    /// Single `VmOp::CheckFact` instruction.
-    Single,
-    /// Element `idx` inside `VmOp::CheckFactOr::tests`.
-    AnyOf(LexStackMark),
-}
-
-/// Execution phase for a stream-mode (`StreamExists`/`StreamFirst`) lexical descendant frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LexStreamPhase {
-    /// Running the sub-program on the next candidate token.
-    RunSub,
-    /// Replaying collected sub-hits through the continuation PC.
-    ReplayHits,
-}
-
-/// Execution phase for a collect-mode (`CollectLast`/`CollectCount`/`CollectMoreThan`) frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LexCollectPhase {
-    /// Collecting sub-program witnesses across all candidate tokens.
-    CollectSubs,
-    /// Replaying surviving witnesses through the continuation PC.
-    ReplayWitnesses,
-}
-
-/// Explicit iterative continuation frame for the non-recursive lexical VM.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum LexFrame {
-    /// Resume executing `CapturePattern::Group` matches from pre-collected group spans.
-    CaptureGroup {
-        /// Instruction PC after `CapturePattern`.
-        next_pc: VmPc,
-        /// Saved binding stack length before entering this frame.
-        saved_bindings: LexStackMark,
-        /// Syntax kind of the matched candidate.
-        cand_kind: KindBits,
-        /// Positional field index of the matched candidate.
-        cand_fi: Count,
-        /// Optional capture slot target.
-        slot: SlotTarget,
-        /// Start index in `LexVmScratch::group_spans`.
-        spans_start: LexStackMark,
-        /// Exclusive end index in `LexVmScratch::group_spans`.
-        spans_end: LexStackMark,
-        /// Next group span index to dispatch.
-        cursor: LexStackMark,
-    },
-    /// Probe mode (`ProbeExists`/`ProbeAbsent`/`ProbeCount`/`ProbeMoreThan`) descendant frame.
-    DescProbe {
-        /// Start PC of the sub-program body.
-        sub_pc: VmPc,
-        /// Continuation PC following the descendant axis.
-        cont_pc: VmPc,
-        /// Destination register receiving each candidate token.
-        dst: RegId,
-        /// Probe seal mode.
-        exec: AxisExec,
-        /// Saved binding stack length before entering this frame.
-        saved_bindings: LexStackMark,
-        /// Start index in `LexVmScratch::frame_toks`.
-        toks_start: LexStackMark,
-        /// Exclusive end index in `LexVmScratch::frame_toks`.
-        toks_end: LexStackMark,
-        /// Next token index to probe.
-        cursor: LexStackMark,
-        /// Number of tokens whose sub-program reached `EndSub`.
-        matched_count: MatchCount,
-        /// Raised if the currently running sub-program reached `EndSub`.
-        saw_sub_hit: Flag,
-        /// Raised when currently executing `cont_pc` (as opposed to `sub_pc`).
-        in_cont: Flag,
-    },
-    /// Stream mode (`StreamExists`/`StreamFirst`) descendant frame.
-    DescStream {
-        /// Start PC of the sub-program body.
-        sub_pc: VmPc,
-        /// Continuation PC following the descendant axis.
-        cont_pc: VmPc,
-        /// Destination register receiving each candidate token.
-        dst: RegId,
-        /// Raised for `AxisExec::StreamFirst`.
-        first_only: Flag,
-        /// Saved binding stack length before entering this frame.
-        saved_bindings: LexStackMark,
-        /// Start index in `LexVmScratch::frame_toks`.
-        toks_start: LexStackMark,
-        /// Exclusive end index in `LexVmScratch::frame_toks`.
-        toks_end: LexStackMark,
-        /// Next token index to evaluate.
-        tok_cursor: LexStackMark,
-        /// Start range index in `LexVmScratch::sub_hit_ranges` for this frame.
-        hit_start: LexStackMark,
-        /// Start binding index in `LexVmScratch::sub_hit_bindings` for this frame.
-        bind_start: LexStackMark,
-        /// Next range index in `LexVmScratch::sub_hit_ranges` to replay.
-        hit_cursor: LexStackMark,
-        /// Current stream execution phase.
-        phase: LexStreamPhase,
-    },
-    /// Collector mode (`CollectLast`/`CollectCount`/`CollectMoreThan`) descendant frame.
-    DescCollect {
-        /// Start PC of the sub-program body.
-        sub_pc: VmPc,
-        /// Continuation PC following the descendant axis.
-        cont_pc: VmPc,
-        /// Destination register receiving each candidate token.
-        dst: RegId,
-        /// Collector seal mode.
-        exec: AxisExec,
-        /// Saved binding stack length before entering this frame.
-        saved_bindings: LexStackMark,
-        /// Start index in `LexVmScratch::frame_toks`.
-        toks_start: LexStackMark,
-        /// Exclusive end index in `LexVmScratch::frame_toks`.
-        toks_end: LexStackMark,
-        /// Next token index to evaluate.
-        tok_cursor: LexStackMark,
-        /// Start range index in `LexVmScratch::sub_hit_ranges` for collected witnesses.
-        witness_start: LexStackMark,
-        /// Start binding index in `LexVmScratch::sub_hit_bindings` for collected witnesses.
-        bind_start: LexStackMark,
-        /// Exclusive end range index in `LexVmScratch::sub_hit_ranges` for collected witnesses.
-        witness_end: LexStackMark,
-        /// Next witness range index to replay.
-        witness_cursor: LexStackMark,
-        /// Current collect execution phase.
-        phase: LexCollectPhase,
-    },
-}
-
-/// Request yielded by the iterative lexical VM whenever an instruction needs `LexicalFileServicePort`.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum LexYield {
-    /// Active clause execution completed.
-    Done,
-    /// Query `lexical.token_fact(token, property)` for `VmOp::CheckFact` or one arm of `CheckFactOr`.
-    CheckFact {
-        /// Instruction PC of `CheckFact` / `CheckFactOr`.
-        op_pc: OpIndex,
-        /// Whether this query is `Single` or `AnyOf(test_idx)`.
-        kind: LexFactKind,
-        /// Target lexical token.
-        token: SyntaxToken,
-        /// Syntax property to query.
-        property: SyntaxProperty,
-    },
-    /// Query `lexical.file_tokens(selection, out)` for `VmOp::DescendantAxis(Token)` at `op_pc`.
-    DescTokens {
-        /// Instruction PC of `VmOp::DescendantAxis`.
-        op_pc: OpIndex,
-        /// Token selection filter.
-        selection: TokenSelection,
-        /// Enclosing parent span.
-        parent_span: ByteSpan,
-    },
-}
-
-/// Pending syntax-independent lexical clause candidate queued for iterative VM execution.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct LexPendingItem {
-    /// Admitted clause identifier.
-    pub(super) cid: ClauseId,
-    /// Root lexical candidate (file or token/line).
-    pub(super) cand: LexCand,
-}
-
-/// Execution state of the iterative non-recursive lexical VM.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LexExecState {
-    /// No clause is currently executing.
-    Idle,
-    /// Execute instruction at `LexVmScratch::pc`.
-    Step,
-    /// Advance or unwind the top continuation frame in `LexVmScratch::frames`.
-    Backtrack,
-}
-
-/// Active lexical pass stage drained sequentially by `WalkPassLexicalReader`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LexStage {
-    /// Draining flat token-root hits.
-    FlatTokens,
-    /// Draining direct token-root clauses over file tokens.
-    DirectTokens,
-    /// Draining file-root clauses.
-    FileClauses,
-    /// Draining line-root clauses one line at a time.
-    LineClauses,
-    /// All lexical stages finished.
-    Done,
-}
-
-/// Reusable warm buffers for the iterative non-recursive lexical VM (zero per-clause heap churn).
-#[derive(Debug)]
-pub(super) struct LexVmScratch {
-    /// Active instruction pointer.
-    pub(super) pc: VmPc,
-    /// Active clause identifier.
-    pub(super) active_cid: ClauseId,
-    /// Current iterative execution state (`Idle`, `Step`, or `Backtrack`).
-    pub(super) exec_state: LexExecState,
-    /// Active arm index inside `VmOp::CheckFactOr::tests`.
-    pub(super) fact_or_idx: LexStackMark,
-    /// Register file for the active clause.
-    pub(super) regs: Vec<LexReg>,
-    /// Active capture bindings stack.
-    pub(super) bindings: Vec<BoundSlot<LexicalNoNode>>,
-    /// Reusable tuple-set encoding scratch buffer.
-    pub(super) tuple_buf: Vec<TupleByte>,
-    /// Explicit iterative continuation stack.
-    pub(super) frames: Vec<LexFrame>,
-    /// Flat arena of candidate tokens pushed by active `Desc*` frames.
-    pub(super) frame_toks: Vec<SyntaxToken>,
-    /// Flat arena of matched capture group spans pushed by active `CaptureGroup` frames.
-    pub(super) group_spans: Vec<ByteSpan>,
-    /// Flat range index for collected descendant sub-hits into `sub_hit_bindings`.
-    pub(super) sub_hit_ranges: Vec<SpanRange>,
-    /// Flat binding arena for collected descendant sub-hits across active frames.
-    pub(super) sub_hit_bindings: Vec<BoundSlot<LexicalNoNode>>,
-    /// Direct-indexed O(1) slot -> latest binding index lookup table for tuple-set evaluation.
-    pub(super) slot_pos: Vec<LexSlotPos>,
-    /// Prebuilt O(1) kind-mask entries for lexical direct token-root clauses.
-    pub(super) direct_entries: Vec<DirectTokenEntry>,
-    /// Warm buffer for direct file tokens in lexical passes.
-    pub(super) direct_toks: SyntaxTokenList,
-    /// Small FIFO batch of pending clause candidates drained by the flat lexical/line loop.
-    pub(super) pending: Vec<LexPendingItem>,
-    /// Next FIFO index into `pending`.
-    pub(super) pending_cursor: LexStackMark,
-    /// Active lexical pass stage.
-    pub(super) stage: LexStage,
-    /// Cursor into `token_hits` during `LexStage::FlatTokens`.
-    pub(super) flat_idx: LexStackMark,
-    /// Token cursor into `direct_toks` during `LexStage::DirectTokens`.
-    pub(super) tok_idx: LexStackMark,
-    /// Entry cursor into `direct_entries` during `LexStage::DirectTokens`.
-    pub(super) ent_idx: LexStackMark,
-    /// Cursor into `file_clauses` during `LexStage::FileClauses`.
-    pub(super) file_idx: LexStackMark,
-    /// Cursor into `line_tokens` during `LexStage::LineClauses`.
-    pub(super) line_idx: LexStackMark,
-    /// Raised when at least one non-spatial syntax-independent line clause is active.
-    pub(super) has_lines: Flag,
 }
 
 /// Precomputed per-pass flags and spatial mask produced before resetting `WalkPassState`.
@@ -680,15 +326,32 @@ pub struct PassSessionBind<'a, 'p, Owner, T, MS, TDS, F> {
     pub on_chunk: F,
 }
 
+/// Bundled session construction inputs for `WalkPassServicePort::LexicalWalk`.
+#[derive(Debug)]
+pub struct LexicalWalkBind<'a, 'p, Owner, L, MS, F> {
+    /// Immutable borrow of the stateless walk-pass service.
+    pub owner: &'p Owner,
+    /// Mutable borrow of per-worker reusable pass scratch buffers.
+    pub scratch: &'p mut PassScratch,
+    /// Borrow of the rejected file's `LexicalFileServicePort`.
+    pub lexical: &'p L,
+    /// Active structural matcher session bound to `lexical`.
+    pub matcher: &'p mut MS,
+    /// Per-pass program, source, and observer inputs.
+    pub input: PassInput<'a, 'p>,
+    /// Streaming chunk callback invoked on bounded lexical hit chunks and final remainder.
+    pub on_chunk: F,
+}
+
 /// Reusable precomputed live regex chunk index buffers for current, previous, and next line buckets.
 #[derive(Debug)]
 pub(super) struct LineLiveChunks {
     /// Reusable live regex chunk indices for `line_dispatch`.
-    pub(super) cur: Vec<LiveChunkSlot>,
+    pub(super) cur: Vec<Count>,
     /// Reusable live regex chunk indices for `line_prev_dispatch`.
-    pub(super) prev: Vec<LiveChunkSlot>,
+    pub(super) prev: Vec<Count>,
     /// Reusable live regex chunk indices for `line_next_dispatch`.
-    pub(super) next: Vec<LiveChunkSlot>,
+    pub(super) next: Vec<Count>,
 }
 
 /// Reusable per-worker scratch buffers owned outside stateless [`super::interface::WalkPassServicePort`].
@@ -700,8 +363,8 @@ pub struct PassScratch {
     pub(super) token_roots: RootScanScratch,
     /// Reusable per-file line-start byte offset cache.
     pub(super) line_starts: Vec<Count>,
-    /// Reusable candidate clause buffer populated by trie dispatch.
-    pub(super) candidates: Vec<ClauseId>,
+    /// Reusable candidate clause buffer populated by trie or line-bucket dispatch.
+    pub(super) candidates: ClauseIdList,
     /// Reusable active line-clause buffer populated once per pass.
     pub(super) active_lines: Vec<ClauseId>,
     /// Reusable incremental O(1) per-`KindBits` ancestor counts persisted across files.
@@ -716,16 +379,22 @@ pub struct PassScratch {
     pub(super) token_hits: RootScanHitList,
     /// Reusable spatial containment CSR cache avoiding per-file spatial allocation churn.
     pub(super) spatial_cache: SpatialSetCache,
-    /// Reusable lexical token buffer for `LexicalWalk` descendant token axes.
-    pub(super) lexical_tokens: SyntaxTokenList,
-    /// Reusable warm lexical VM buffers persisted across files on this worker.
-    pub(super) lex_vm: LexVmScratch,
+    /// Prebuilt O(1) kind-mask entries for lexical direct token-root clauses.
+    pub(super) direct_entries: Vec<DirectTokenEntry>,
+    /// Warm buffer for direct file tokens in rejected-file lexical passes.
+    pub(super) direct_toks: SyntaxTokenList,
+    /// Reusable batch of surviving line-root clause candidates for one line.
+    pub(super) pending_lines: Vec<RootScanHit>,
+    /// Next FIFO cursor into `pending_lines`.
+    pub(super) pending_cursor: SliceMark,
     /// Reusable hit headers for rejected-file lexical passes persisted across files.
     pub(super) lexical_headers: Vec<HitHeader>,
     /// Reusable hit bindings for rejected-file lexical passes persisted across files.
     pub(super) lexical_bindings: Vec<BoundSlot<LexicalNoNode>>,
     /// Reusable hit ancestor counts for rejected-file lexical passes persisted across files.
     pub(super) lexical_anc_counts: Vec<SlotAncCount>,
+    /// Reusable scratch ancestor buffer for lexical matcher invocations.
+    pub(super) lexical_extra_anc: Vec<AncestorFrame<LexicalNoNode>>,
 }
 
 /// Outcome of pre-guard active node processing in `PreorderVisitorServicePort::enter`.

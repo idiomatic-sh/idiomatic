@@ -29,7 +29,7 @@ use std::str;
 
 /// Project span, identity, and field ordinal metadata from a VM register candidate.
 #[inline]
-const fn cand_meta<N>(cand: Cand<N>) -> CandMeta
+pub(super) const fn cand_meta<N>(cand: Cand<N>) -> CandMeta
 where
     N: Copy,
 {
@@ -118,7 +118,7 @@ pub(super) fn slot_needs_anc_count(queries: &[AncCountQuery], slot: Count) -> Fl
 
 /// Return `Flag::Raised` when `slot` is bound inside `inner_slots`.
 #[inline]
-fn slot_bound_in_slice<Node>(inner_slots: &[BoundSlot<Node>], slot: Count) -> Flag {
+pub(super) fn slot_bound_in_slice<Node>(inner_slots: &[BoundSlot<Node>], slot: Count) -> Flag {
     for bound in inner_slots {
         if bound.slot == slot {
             return Flag::Raised;

@@ -32,9 +32,9 @@ impl<
 where
     Self: WalkPassSessionServicePort<T::Node>,
 {
-    /// Compute structural preorder interest for `kind` ignoring token-root overrides.
+    /// Compute structural preorder interest for `kind` when no token-root override applies.
     #[inline]
-    pub(super) fn compute_structural_interest(&self, kind: KindBits) -> NodeInterest {
+    pub(super) fn compute_interest(&self, kind: KindBits) -> NodeInterest {
         if self.input.is_profiled() == Flag::Raised
             || (self.state.has_spatial == Flag::Raised
                 && self.state.active_spatial_mask[kind] == Flag::Raised)

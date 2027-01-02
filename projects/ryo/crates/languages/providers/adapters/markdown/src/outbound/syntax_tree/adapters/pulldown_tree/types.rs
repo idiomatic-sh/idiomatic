@@ -130,11 +130,6 @@ pub(crate) struct RefCount(pub i64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StepCount(pub usize);
 
-/// Nesting depth of `DescendStructuralOnly` frames during preorder traversal.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct StructuralDepth(pub usize);
-
 /// Starting ordinal of an ordered Markdown list (`u64` from `pulldown-cmark`).
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,8 +353,6 @@ pub(super) enum FrameLeave {
     None,
     /// Call `visitor.leave(node)` when leaving this ancestor.
     Leave(MdNode),
-    /// Restore `DescendStructuralOnly` depth and call `visitor.leave(node)` when leaving this ancestor.
-    LeaveStructural(MdNode),
 }
 
 /// Explicit traversal stack frame for zero-allocation preorder walk over `MdNodeRecord`s.

@@ -1,6 +1,6 @@
 //! Grammar descent bitmasks, first-byte masks, max-end bounds, and required root needles.
 
-use super::gates_needles;
+use super::{gates_needles, gates_owner};
 use crate::direct_match::concepts::compiler::types::DraftClause;
 use crate::direct_match::concepts::compiler_screening::types::{
     BindingRootSlice, GrammarReachIndex,
@@ -152,18 +152,18 @@ const fn flip_cmp(op: Comparison) -> Comparison {
         Comparison::AtMost => Comparison::AtLeast,
         Comparison::Greater => Comparison::Less,
         Comparison::AtLeast => Comparison::AtMost,
-        Comparison::Equal => Comparison::Equal,
-        Comparison::Unequal => Comparison::Unequal,
-        Comparison::Matches => Comparison::Matches,
-        Comparison::Excludes => Comparison::Excludes,
-        Comparison::In => Comparison::In,
-        Comparison::NotIn => Comparison::NotIn,
-        Comparison::StartsWith => Comparison::StartsWith,
-        Comparison::NotStartsWith => Comparison::NotStartsWith,
-        Comparison::EndsWith => Comparison::EndsWith,
-        Comparison::NotEndsWith => Comparison::NotEndsWith,
-        Comparison::Glob => Comparison::Glob,
-        Comparison::NotGlob => Comparison::NotGlob,
+        Comparison::Equal
+        | Comparison::Unequal
+        | Comparison::Matches
+        | Comparison::Excludes
+        | Comparison::In
+        | Comparison::NotIn
+        | Comparison::StartsWith
+        | Comparison::NotStartsWith
+        | Comparison::EndsWith
+        | Comparison::NotEndsWith
+        | Comparison::Glob
+        | Comparison::NotGlob => op,
     }
 }
 
@@ -191,42 +191,32 @@ pub(super) fn extract_root_fact_cmp_span(
         match (&cond.condition.left, &cond.condition.right) {
             (
                 MatchValue::Read(ls, MatchProperty::Fact(prop)),
-                MatchValue::Read(rs, MatchProperty::Start),
+                MatchValue::Read(rs, bound_prop @ (MatchProperty::Start | MatchProperty::End)),
             ) if *ls == slot && *rs == slot => {
+                let bound = if *bound_prop == MatchProperty::Start {
+                    TrieSpanBound::Start
+                } else {
+                    TrieSpanBound::End
+                };
                 return RootFactSpanCmp::Found(FactSpanCmpKey {
                     property: *prop,
                     op,
-                    bound: TrieSpanBound::Start,
+                    bound,
                 });
             }
             (
-                MatchValue::Read(ls, MatchProperty::Fact(prop)),
-                MatchValue::Read(rs, MatchProperty::End),
-            ) if *ls == slot && *rs == slot => {
-                return RootFactSpanCmp::Found(FactSpanCmpKey {
-                    property: *prop,
-                    op,
-                    bound: TrieSpanBound::End,
-                });
-            }
-            (
-                MatchValue::Read(ls, MatchProperty::Start),
+                MatchValue::Read(ls, bound_prop @ (MatchProperty::Start | MatchProperty::End)),
                 MatchValue::Read(rs, MatchProperty::Fact(prop)),
             ) if *ls == slot && *rs == slot => {
+                let bound = if *bound_prop == MatchProperty::Start {
+                    TrieSpanBound::Start
+                } else {
+                    TrieSpanBound::End
+                };
                 return RootFactSpanCmp::Found(FactSpanCmpKey {
                     property: *prop,
                     op: flip_cmp(op),
-                    bound: TrieSpanBound::Start,
-                });
-            }
-            (
-                MatchValue::Read(ls, MatchProperty::End),
-                MatchValue::Read(rs, MatchProperty::Fact(prop)),
-            ) if *ls == slot && *rs == slot => {
-                return RootFactSpanCmp::Found(FactSpanCmpKey {
-                    property: *prop,
-                    op: flip_cmp(op),
-                    bound: TrieSpanBound::End,
+                    bound,
                 });
             }
             _ => {}
@@ -312,6 +302,7 @@ pub(super) fn extract_max_end(root: &CompiledShape, conds: &[CompiledCondition])
 fn build_grammar_reach_index(grammar: &[GrammarClosure]) -> GrammarReachIndex {
     let mut index = GrammarReachIndex {
         defined_roots: DESCEND_BITS_EMPTY,
+        can_have_child: FxHashMap::with_hasher(FxBuildHasher),
         can_reach: FxHashMap::with_hasher(FxBuildHasher),
         has_grammar: if grammar.is_empty() {
             Flag::Lowered
@@ -320,11 +311,12 @@ fn build_grammar_reach_index(grammar: &[GrammarClosure]) -> GrammarReachIndex {
         },
     };
     let mut closure_idx = 0_usize;
-    let mut desc_idx = 0_usize;
+    let mut item_idx = 0_usize;
+    let mut scanning_children = Flag::Raised;
     let mut active_word_idx = 0_usize;
     let mut active_bit = 0_u64;
     while let Some(closure) = grammar.get(closure_idx) {
-        if desc_idx == 0 {
+        if scanning_children == Flag::Raised && item_idx == 0 {
             let root_code = usize::from(closure.root);
             let word_idx = root_code >> u32::from(WORD_SHIFT);
             let bit = 1_u64 << (root_code & usize::from(WORD_MASK));
@@ -344,7 +336,21 @@ fn build_grammar_reach_index(grammar: &[GrammarClosure]) -> GrammarReachIndex {
             active_word_idx = word_idx;
             active_bit = bit;
         }
-        if let Some(&desc) = closure.descendants.get(desc_idx) {
+        if scanning_children == Flag::Raised {
+            if let Some(&child) = closure.children.get(item_idx) {
+                let entry = index
+                    .can_have_child
+                    .entry(KindBits(child))
+                    .or_insert(DESCEND_BITS_EMPTY);
+                if let Some(target_word) = entry.0.get_mut(active_word_idx) {
+                    *target_word |= active_bit;
+                }
+                item_idx += 1;
+            } else {
+                scanning_children = Flag::Lowered;
+                item_idx = 0;
+            }
+        } else if let Some(&desc) = closure.descendants.get(item_idx) {
             let entry = index
                 .can_reach
                 .entry(KindBits(desc))
@@ -352,37 +358,41 @@ fn build_grammar_reach_index(grammar: &[GrammarClosure]) -> GrammarReachIndex {
             if let Some(target_word) = entry.0.get_mut(active_word_idx) {
                 *target_word |= active_bit;
             }
-            desc_idx += 1;
+            item_idx += 1;
         } else {
             closure_idx += 1;
-            desc_idx = 0;
+            scanning_children = Flag::Raised;
+            item_idx = 0;
         }
     }
     index
 }
 
-/// Computes the union of grammar root reachability bitsets across `target_kinds`.
-fn union_reach_bits(index: &GrammarReachIndex, target_kinds: &[KindBits]) -> DescendBits {
+/// Computes the union of grammar root bitsets from `map` across `target_kinds`.
+fn union_index_bits(
+    map: &FxHashMap<KindBits, DescendBits>,
+    target_kinds: &[KindBits],
+) -> DescendBits {
     let mut reach = [0_u64; 16];
     for &kind in target_kinds {
-        if let Some(roots) = index.can_reach.get(&kind) {
-            let words = &roots.0;
-            reach[0] |= words[0];
-            reach[1] |= words[1];
-            reach[2] |= words[2];
-            reach[3] |= words[3];
-            reach[4] |= words[4];
-            reach[5] |= words[5];
-            reach[6] |= words[6];
-            reach[7] |= words[7];
-            reach[8] |= words[8];
-            reach[9] |= words[9];
-            reach[10] |= words[10];
-            reach[11] |= words[11];
-            reach[12] |= words[12];
-            reach[13] |= words[13];
-            reach[14] |= words[14];
-            reach[15] |= words[15];
+        if let Some(roots) = map.get(&kind) {
+            let w = &roots.0;
+            reach[0] |= w[0];
+            reach[1] |= w[1];
+            reach[2] |= w[2];
+            reach[3] |= w[3];
+            reach[4] |= w[4];
+            reach[5] |= w[5];
+            reach[6] |= w[6];
+            reach[7] |= w[7];
+            reach[8] |= w[8];
+            reach[9] |= w[9];
+            reach[10] |= w[10];
+            reach[11] |= w[11];
+            reach[12] |= w[12];
+            reach[13] |= w[13];
+            reach[14] |= w[14];
+            reach[15] |= w[15];
         }
     }
     DescendBits(reach)
@@ -390,26 +400,12 @@ fn union_reach_bits(index: &GrammarReachIndex, target_kinds: &[KindBits]) -> Des
 
 /// Computes the `skip_descend_mask` for a descendant edge targeting `target_kinds`.
 fn compute_skip_mask(index: &GrammarReachIndex, target_kinds: &[KindBits]) -> KindMask {
-    let reach = union_reach_bits(index, target_kinds).0;
+    let reach = union_index_bits(&index.can_reach, target_kinds).0;
     let def = &index.defined_roots.0;
-    let skip = [
-        def[0] & !reach[0],
-        def[1] & !reach[1],
-        def[2] & !reach[2],
-        def[3] & !reach[3],
-        def[4] & !reach[4],
-        def[5] & !reach[5],
-        def[6] & !reach[6],
-        def[7] & !reach[7],
-        def[8] & !reach[8],
-        def[9] & !reach[9],
-        def[10] & !reach[10],
-        def[11] & !reach[11],
-        def[12] & !reach[12],
-        def[13] & !reach[13],
-        def[14] & !reach[14],
-        def[15] & !reach[15],
-    ];
+    let mut skip = [0_u64; 16];
+    for ((dst, &d), &r) in skip.iter_mut().zip(def).zip(&reach) {
+        *dst = d & !r;
+    }
     let mut mask = KindMask::EMPTY;
     for raw in 0_u16..1024_u16 {
         if let Some(&word) = skip.get(usize::from(raw >> 6_u16))
@@ -421,31 +417,24 @@ fn compute_skip_mask(index: &GrammarReachIndex, target_kinds: &[KindBits]) -> Ki
     mask
 }
 
+/// Computes `(!defined_roots) | reach` word-by-word.
+fn open_world_descend_bits(def: DescendBits, reach: DescendBits) -> DescendBits {
+    let mut out = [0_u64; 16];
+    for ((dst, &d), &r) in out.iter_mut().zip(&def.0).zip(&reach.0) {
+        *dst = (!d) | r;
+    }
+    DescendBits(out)
+}
+
 /// Computes the `DescendBits` mask for a clause targeting `target_kinds`.
 fn compute_clause_descend_bits(
     index: &GrammarReachIndex,
     target_kinds: &[KindBits],
 ) -> DescendBits {
-    let reach = union_reach_bits(index, target_kinds).0;
-    let def = &index.defined_roots.0;
-    DescendBits([
-        (!def[0]) | reach[0],
-        (!def[1]) | reach[1],
-        (!def[2]) | reach[2],
-        (!def[3]) | reach[3],
-        (!def[4]) | reach[4],
-        (!def[5]) | reach[5],
-        (!def[6]) | reach[6],
-        (!def[7]) | reach[7],
-        (!def[8]) | reach[8],
-        (!def[9]) | reach[9],
-        (!def[10]) | reach[10],
-        (!def[11]) | reach[11],
-        (!def[12]) | reach[12],
-        (!def[13]) | reach[13],
-        (!def[14]) | reach[14],
-        (!def[15]) | reach[15],
-    ])
+    open_world_descend_bits(
+        index.defined_roots,
+        union_index_bits(&index.can_reach, target_kinds),
+    )
 }
 
 /// Computes the `DescendBits` mask for a clause targeting every kind raised in `mask`.
@@ -462,26 +451,7 @@ fn compute_clause_descend_bits_from_mask(
             reach = or_descend_bits(reach, *roots);
         }
     }
-    let reach = reach.0;
-    let def = &index.defined_roots.0;
-    DescendBits([
-        (!def[0]) | reach[0],
-        (!def[1]) | reach[1],
-        (!def[2]) | reach[2],
-        (!def[3]) | reach[3],
-        (!def[4]) | reach[4],
-        (!def[5]) | reach[5],
-        (!def[6]) | reach[6],
-        (!def[7]) | reach[7],
-        (!def[8]) | reach[8],
-        (!def[9]) | reach[9],
-        (!def[10]) | reach[10],
-        (!def[11]) | reach[11],
-        (!def[12]) | reach[12],
-        (!def[13]) | reach[13],
-        (!def[14]) | reach[14],
-        (!def[15]) | reach[15],
-    ])
+    open_world_descend_bits(index.defined_roots, reach)
 }
 
 /// Bitwise-OR `rhs` into `lhs` word-by-word.
@@ -504,6 +474,14 @@ pub(super) fn build_descent(
     let mut stack: Vec<&mut [CompiledEdge]> =
         Vec::with_capacity(drafts.len().min(MAX_EDGE_STACK_CAP));
     for (idx, draft) in drafts.iter_mut().enumerate() {
+        let owner_keep = gates_owner::compute_token_root_owner_keep(&index, draft);
+        if owner_keep.0 != [u64::MAX; 16]
+            && let TokenRootPresence::Token(meta) = &mut draft.clause.token_root
+            && (meta.has_owner_kinds == Flag::Raised || max_k.0 <= KIND_MASK_BITS)
+        {
+            *meta.owner_kinds = gates_owner::pruned_owner_mask(meta, owner_keep);
+            meta.has_owner_kinds = Flag::Raised;
+        }
         let is_binding = binding_roots.0.get(idx).copied() == Some(Flag::Raised);
         let spatial_kinds: &[KindBits] = match &draft.clause.line_spatial {
             LineSpatialFilter::Outside(ks) | LineSpatialFilter::Inside(ks) => ks.as_slice(),

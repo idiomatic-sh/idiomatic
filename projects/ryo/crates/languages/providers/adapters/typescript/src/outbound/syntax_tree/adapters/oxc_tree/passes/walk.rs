@@ -46,25 +46,14 @@ pub(in super::super) enum OxcWalkStep<'ast> {
     },
 }
 
-/// Nesting depth inside `WalkDecision::DescendStructuralOnly` subtrees.
-#[repr(transparent)]
-#[derive(Clone, Copy)]
-struct StructuralDepth(usize);
-
 /// Visitor-free explicit iterative preorder traversal cursor over a live Oxc AST.
 pub(in super::super) struct OxcPreorderTraversal<'a, 'ast> {
     /// Source byte length for child span clamping.
     source_len: Offset,
-    /// Active per-kind interest table outside structural-only subtrees.
-    active_table: &'a InterestTable,
-    /// Structural-only per-kind interest table inside `DescendStructuralOnly` subtrees.
-    structural_table: &'a InterestTable,
-    /// Currently selected per-kind interest table.
-    cur_table: &'a InterestTable,
+    /// Active per-kind interest table.
+    table: &'a InterestTable,
     /// Explicit iterative traversal frame stack.
     frames: Vec<WalkFrame<'ast>>,
-    /// Nesting count of open `DescendStructuralOnly` frames.
-    structural_only_depth: StructuralDepth,
 }
 
 impl<'a, 'ast> OxcPreorderTraversal<'a, 'ast> {
@@ -72,11 +61,10 @@ impl<'a, 'ast> OxcPreorderTraversal<'a, 'ast> {
     pub(in super::super) fn new(
         root: OxcNode<'ast>,
         source_len: Offset,
-        active_table: &'a InterestTable,
-        structural_table: &'a InterestTable,
+        table: &'a InterestTable,
     ) -> Self {
         let root_bits = syntax_types::kind_bits(Kind::Node(root.node));
-        let root_interest = match active_table.0.get(usize::from(u16::from(root_bits))) {
+        let root_interest = match table.0.get(usize::from(u16::from(root_bits))) {
             Some(&entry) => entry,
             None => NodeInterest::Visit,
         };
@@ -98,11 +86,8 @@ impl<'a, 'ast> OxcPreorderTraversal<'a, 'ast> {
         }
         Self {
             source_len,
-            active_table,
-            structural_table,
-            cur_table: active_table,
+            table,
             frames,
-            structural_only_depth: StructuralDepth(0_usize),
         }
     }
 
@@ -112,14 +97,6 @@ impl<'a, 'ast> OxcPreorderTraversal<'a, 'ast> {
         while let Some(frame) = self.frames.pop() {
             match frame {
                 WalkFrame::Leave(node) => return OxcWalkStep::Leave(node),
-                WalkFrame::LeaveStructural(node) => {
-                    self.structural_only_depth.0 =
-                        self.structural_only_depth.0.saturating_sub(1_usize);
-                    if self.structural_only_depth.0 == 0_usize {
-                        self.cur_table = self.active_table;
-                    }
-                    return OxcWalkStep::Leave(node);
-                }
                 WalkFrame::VisitLeaf(node) => {
                     return OxcWalkStep::VisitLeaf {
                         node,
@@ -127,12 +104,7 @@ impl<'a, 'ast> OxcPreorderTraversal<'a, 'ast> {
                     };
                 }
                 WalkFrame::Descend(node) => {
-                    children::push_walk_frames(
-                        node,
-                        self.source_len,
-                        self.cur_table,
-                        &mut self.frames,
-                    );
+                    children::push_walk_frames(node, self.source_len, self.table, &mut self.frames);
                 }
                 WalkFrame::EnterAncestor { node, kind } => {
                     return OxcWalkStep::EnterAncestor { node, kind };
@@ -154,13 +126,7 @@ impl<'a, 'ast> OxcPreorderTraversal<'a, 'ast> {
         match decision {
             WalkDecision::Descend => {
                 self.frames.push(WalkFrame::Leave(node));
-                children::push_walk_frames(node, self.source_len, self.cur_table, &mut self.frames);
-            }
-            WalkDecision::DescendStructuralOnly => {
-                self.structural_only_depth.0 = self.structural_only_depth.0.saturating_add(1_usize);
-                self.cur_table = self.structural_table;
-                self.frames.push(WalkFrame::LeaveStructural(node));
-                children::push_walk_frames(node, self.source_len, self.cur_table, &mut self.frames);
+                children::push_walk_frames(node, self.source_len, self.table, &mut self.frames);
             }
             WalkDecision::SkipSubtree => {}
         }

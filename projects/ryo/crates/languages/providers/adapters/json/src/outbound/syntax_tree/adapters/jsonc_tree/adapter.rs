@@ -317,16 +317,12 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let (nodes, bom, source_len) = (self.tree.nodes, self.tree.bom, self.tree.source_len);
-        let (mut leaves, mut struct_depth, mut idx) =
-            (Vec::with_capacity(64_usize), 0_usize, 0_usize);
+        let (mut leaves, mut idx) = (Vec::with_capacity(64_usize), 0_usize);
         while idx < nodes.len() || !leaves.is_empty() {
-            if let Some(&(end, _, _)) = leaves.last()
+            if let Some(&(end, _)) = leaves.last()
                 && end <= idx
             {
-                if let Some((_, node, structural)) = leaves.pop() {
-                    if structural == Flag::Raised {
-                        struct_depth = struct_depth.saturating_sub(1_usize);
-                    }
+                if let Some((_, node)) = leaves.pop() {
                     self.visitor.leave(node);
                 }
                 continue;
@@ -336,11 +332,7 @@ where
             let leaf = schemas::flat_is_leaf(flat.kind());
             let end = schemas::u32_to_usize(u32::from(flat.subtree_end()))
                 .clamp(idx.saturating_add(1_usize), nodes.len());
-            let interest = if struct_depth > 0_usize {
-                self.visitor.structural_interest(kind)
-            } else {
-                self.visitor.interest(kind)
-            };
+            let interest = self.visitor.interest(kind);
             idx = match interest {
                 NodeInterest::SkipSubtree => end,
                 NodeInterest::DescendOnly => {
@@ -367,12 +359,7 @@ where
                     };
                     match dec {
                         WalkDecision::Descend => {
-                            leaves.push((end, node, Flag::Lowered));
-                            idx.saturating_add(1_usize)
-                        }
-                        WalkDecision::DescendStructuralOnly => {
-                            struct_depth = struct_depth.saturating_add(1_usize);
-                            leaves.push((end, node, Flag::Raised));
+                            leaves.push((end, node));
                             idx.saturating_add(1_usize)
                         }
                         WalkDecision::SkipSubtree => end,

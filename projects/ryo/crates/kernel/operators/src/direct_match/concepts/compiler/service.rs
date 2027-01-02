@@ -57,6 +57,7 @@ mod gates;
 mod gates_fast_gate;
 mod gates_needles;
 mod gates_needles_facts;
+mod gates_owner;
 mod ir_builders;
 mod join_pushdown;
 mod pack;

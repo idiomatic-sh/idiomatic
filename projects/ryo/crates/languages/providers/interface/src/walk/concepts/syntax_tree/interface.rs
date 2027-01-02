@@ -19,10 +19,6 @@ pub trait PreorderVisitorServicePort<Node: Copy + Eq> {
     /// Classify engine interest for `kind` before materializing `NodeFacts` or invoking `enter`.
     fn interest(&self, kind: KindBits) -> NodeInterest;
 
-    /// Classify pure structural engine interest for `kind` inside a `DescendStructuralOnly`
-    /// subtree (excluding token-root span checks).
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest;
-
     /// Inspect one visited production in preorder and decide whether to descend into its children.
     ///
     /// # Errors

@@ -42,6 +42,7 @@ use std::iter;
 use std::mem;
 
 mod descendant_keyed;
+mod lexical;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct EmptyNode(u32);
@@ -216,7 +217,7 @@ impl SyntaxTreeServicePort for EmptyTree {
     fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
 }
 
-fn trivial_emit_clause() -> CompiledClause {
+pub(super) fn trivial_emit_clause() -> CompiledClause {
     CompiledClause {
         rule: RuleOrdinal(0),
         clause_in_rule: Count(0),

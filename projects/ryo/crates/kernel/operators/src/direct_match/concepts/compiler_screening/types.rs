@@ -375,10 +375,12 @@ pub(crate) enum WholeFileRegexScreen {
     GeneralWithLiterals(WordList),
 }
 
-/// Precomputed inverted grammar reachability index from descendant kind to ancestor root bitsets.
+/// Precomputed inverted grammar reachability index from child/descendant kind to ancestor root bitsets.
 pub(crate) struct GrammarReachIndex {
     /// Bitset of grammar root kinds present in the grammar table (for kinds `< KIND_MASK_BITS`).
     pub(crate) defined_roots: DescendBits,
+    /// Map from direct child kind code to the bitset of grammar roots that can own it directly.
+    pub(crate) can_have_child: FxHashMap<KindBits, DescendBits>,
     /// Map from descendant kind code to the bitset of grammar roots that can reach it.
     pub(crate) can_reach: FxHashMap<KindBits, DescendBits>,
     /// Whether the input grammar table was non-empty.

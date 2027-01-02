@@ -1,19 +1,17 @@
 //! Source line tokenization, line fast-gating, spatial CSR caching, and pure span helpers.
 
 use super::super::constants::{
-    ACTIVE_LINES_RETAIN_CAP, ANC_KIND_COUNTS_RETAIN_CAP, CANDIDATES_RETAIN_CAP,
-    LEX_BINDINGS_RETAIN_CAP, LEX_DIRECT_ENTRIES_RETAIN_CAP, LEX_DIRECT_TOKS_RETAIN_CAP,
-    LEX_FRAME_TOKS_RETAIN_CAP, LEX_FRAMES_RETAIN_CAP, LEX_GROUP_SPANS_RETAIN_CAP,
+    ACTIVE_LINES_RETAIN_CAP, ANC_KIND_COUNTS_RETAIN_CAP, ANCESTORS_RETAIN_CAP,
+    CANDIDATES_RETAIN_CAP, LEX_DIRECT_ENTRIES_RETAIN_CAP, LEX_DIRECT_TOKS_RETAIN_CAP,
     LEX_HIT_ANC_RETAIN_CAP, LEX_HIT_BINDINGS_RETAIN_CAP, LEX_HIT_HEADERS_RETAIN_CAP,
-    LEX_PENDING_RETAIN_CAP, LEX_REGS_RETAIN_CAP, LEX_SLOT_POS_RETAIN_CAP, LEX_TUPLE_BUF_RETAIN_CAP,
-    LEXICAL_TOKENS_RETAIN_CAP, LINE_LIVE_CHUNKS_RETAIN_CAP, LINE_STARTS_RETAIN_CAP,
-    LINE_TOKENS_RETAIN_CAP, SPATIAL_CSR_RETAIN_CAP, SPATIAL_SETS_RETAIN_CAP,
+    LINE_LIVE_CHUNKS_RETAIN_CAP, LINE_STARTS_RETAIN_CAP, LINE_TOKENS_RETAIN_CAP,
+    PENDING_LINES_RETAIN_CAP, SPATIAL_CSR_RETAIN_CAP, SPATIAL_SETS_RETAIN_CAP,
     SPATIAL_SPANS_RETAIN_CAP, TOKEN_HITS_RETAIN_CAP,
 };
 use super::super::types::{
-    AdmittedBitset, CachedSpatialSet, KindSpanCsr, LazyBytes, LexExecState, LexStackMark, LexStage,
-    MergedUnionId, PassScratch, SpanLen, SpanOffset, SpanRange, SpatialMask, SpatialSetCache,
-    SpatialSpan, TokenSpanMatch, WalkPassAsciiByte,
+    AdmittedBitset, CachedSpatialSet, KindSpanCsr, LazyBytes, MergedUnionId, PassScratch,
+    SliceMark, SpanLen, SpanOffset, SpanRange, SpatialMask, SpatialSetCache, SpatialSpan,
+    TokenSpanMatch, WalkPassAsciiByte,
 };
 use super::local_helpers;
 use crate::direct_match::concepts::matched_hits::schema::HitHeader;
@@ -553,21 +551,21 @@ impl PassScratch {
         }
     }
 
-    /// Clear and capacity-cap `candidates` after node dispatch.
+    /// Clear and capacity-cap `candidates` after node or line-bucket dispatch.
     #[inline]
     pub(super) fn clear_candidates(&mut self) {
-        self.candidates.clear();
-        if self.candidates.capacity() > CANDIDATES_RETAIN_CAP {
-            self.candidates.shrink_to(CANDIDATES_RETAIN_CAP);
+        self.candidates.0.clear();
+        if self.candidates.0.capacity() > CANDIDATES_RETAIN_CAP {
+            self.candidates.0.shrink_to(CANDIDATES_RETAIN_CAP);
         }
     }
 
-    /// Clear and capacity-cap `lexical_tokens` before querying file tokens.
+    /// Clear and capacity-cap `lexical_extra_anc` before one lexical matcher call.
     #[inline]
-    pub(super) fn clear_lexical_tokens(&mut self) {
-        self.lexical_tokens.0.clear();
-        if self.lexical_tokens.0.capacity() > LEXICAL_TOKENS_RETAIN_CAP {
-            self.lexical_tokens.0.shrink_to(LEXICAL_TOKENS_RETAIN_CAP);
+    pub(super) fn clear_lexical_extra_anc(&mut self) {
+        self.lexical_extra_anc.clear();
+        if self.lexical_extra_anc.capacity() > ANCESTORS_RETAIN_CAP {
+            self.lexical_extra_anc.shrink_to(ANCESTORS_RETAIN_CAP);
         }
     }
 
@@ -605,81 +603,30 @@ impl PassScratch {
         if self.token_hits.0.capacity() > TOKEN_HITS_RETAIN_CAP {
             self.token_hits.0.shrink_to(TOKEN_HITS_RETAIN_CAP);
         }
-        self.clear_lexical_tokens();
+        self.pending_lines.clear();
+        if self.pending_lines.capacity() > PENDING_LINES_RETAIN_CAP {
+            self.pending_lines.shrink_to(PENDING_LINES_RETAIN_CAP);
+        }
+        self.pending_cursor = SliceMark(0);
         self.clear_candidates();
     }
 
-    /// Clear and capacity-cap reusable lexical VM buffers once per lexical pass.
+    /// Clear and capacity-cap reusable lexical pass buffers once per rejected-file lexical pass.
     pub(super) fn reset_for_lexical_pass(&mut self) {
         self.clear_line_starts();
         self.reset_for_pass();
-        self.lex_vm.regs.clear();
-        if self.lex_vm.regs.capacity() > LEX_REGS_RETAIN_CAP {
-            self.lex_vm.regs.shrink_to(LEX_REGS_RETAIN_CAP);
+        self.direct_entries.clear();
+        if self.direct_entries.capacity() > LEX_DIRECT_ENTRIES_RETAIN_CAP {
+            self.direct_entries.shrink_to(LEX_DIRECT_ENTRIES_RETAIN_CAP);
         }
-        self.lex_vm.bindings.clear();
-        if self.lex_vm.bindings.capacity() > LEX_BINDINGS_RETAIN_CAP {
-            self.lex_vm.bindings.shrink_to(LEX_BINDINGS_RETAIN_CAP);
+        self.direct_toks.0.clear();
+        if self.direct_toks.0.capacity() > LEX_DIRECT_TOKS_RETAIN_CAP {
+            self.direct_toks.0.shrink_to(LEX_DIRECT_TOKS_RETAIN_CAP);
         }
-        self.lex_vm.tuple_buf.clear();
-        if self.lex_vm.tuple_buf.capacity() > LEX_TUPLE_BUF_RETAIN_CAP {
-            self.lex_vm.tuple_buf.shrink_to(LEX_TUPLE_BUF_RETAIN_CAP);
+        self.lexical_extra_anc.clear();
+        if self.lexical_extra_anc.capacity() > ANCESTORS_RETAIN_CAP {
+            self.lexical_extra_anc.shrink_to(ANCESTORS_RETAIN_CAP);
         }
-        self.lex_vm.frames.clear();
-        if self.lex_vm.frames.capacity() > LEX_FRAMES_RETAIN_CAP {
-            self.lex_vm.frames.shrink_to(LEX_FRAMES_RETAIN_CAP);
-        }
-        self.lex_vm.frame_toks.clear();
-        if self.lex_vm.frame_toks.capacity() > LEX_FRAME_TOKS_RETAIN_CAP {
-            self.lex_vm.frame_toks.shrink_to(LEX_FRAME_TOKS_RETAIN_CAP);
-        }
-        self.lex_vm.group_spans.clear();
-        if self.lex_vm.group_spans.capacity() > LEX_GROUP_SPANS_RETAIN_CAP {
-            self.lex_vm
-                .group_spans
-                .shrink_to(LEX_GROUP_SPANS_RETAIN_CAP);
-        }
-        self.lex_vm.sub_hit_ranges.clear();
-        if self.lex_vm.sub_hit_ranges.capacity() > LEX_FRAMES_RETAIN_CAP {
-            self.lex_vm.sub_hit_ranges.shrink_to(LEX_FRAMES_RETAIN_CAP);
-        }
-        self.lex_vm.sub_hit_bindings.clear();
-        if self.lex_vm.sub_hit_bindings.capacity() > LEX_BINDINGS_RETAIN_CAP {
-            self.lex_vm
-                .sub_hit_bindings
-                .shrink_to(LEX_BINDINGS_RETAIN_CAP);
-        }
-        self.lex_vm.slot_pos.clear();
-        if self.lex_vm.slot_pos.capacity() > LEX_SLOT_POS_RETAIN_CAP {
-            self.lex_vm.slot_pos.shrink_to(LEX_SLOT_POS_RETAIN_CAP);
-        }
-        self.lex_vm.direct_entries.clear();
-        if self.lex_vm.direct_entries.capacity() > LEX_DIRECT_ENTRIES_RETAIN_CAP {
-            self.lex_vm
-                .direct_entries
-                .shrink_to(LEX_DIRECT_ENTRIES_RETAIN_CAP);
-        }
-        self.lex_vm.direct_toks.0.clear();
-        if self.lex_vm.direct_toks.0.capacity() > LEX_DIRECT_TOKS_RETAIN_CAP {
-            self.lex_vm
-                .direct_toks
-                .0
-                .shrink_to(LEX_DIRECT_TOKS_RETAIN_CAP);
-        }
-        self.lex_vm.pending.clear();
-        if self.lex_vm.pending.capacity() > LEX_PENDING_RETAIN_CAP {
-            self.lex_vm.pending.shrink_to(LEX_PENDING_RETAIN_CAP);
-        }
-        self.lex_vm.pending_cursor = LexStackMark(0);
-        self.lex_vm.exec_state = LexExecState::Idle;
-        self.lex_vm.fact_or_idx = LexStackMark(0);
-        self.lex_vm.stage = LexStage::FlatTokens;
-        self.lex_vm.flat_idx = LexStackMark(0);
-        self.lex_vm.tok_idx = LexStackMark(0);
-        self.lex_vm.ent_idx = LexStackMark(0);
-        self.lex_vm.file_idx = LexStackMark(0);
-        self.lex_vm.line_idx = LexStackMark(0);
-        self.lex_vm.has_lines = Flag::Lowered;
         self.clear_lexical_hits(
             Count(LEX_HIT_HEADERS_RETAIN_CAP),
             Count(LEX_HIT_BINDINGS_RETAIN_CAP),

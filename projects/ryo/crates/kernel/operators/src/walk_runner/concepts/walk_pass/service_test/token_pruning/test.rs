@@ -54,7 +54,6 @@ struct TokenPruneTree {
     visited: RefCell<Vec<usize>>,
     root_active_interest: RefCell<NodeInterest>,
     root_ignored_active: RefCell<NodeInterest>,
-    root_ignored_structural: RefCell<NodeInterest>,
     file_tokens_calls: Cell<usize>,
 }
 
@@ -81,10 +80,6 @@ impl<V: PreorderVisitorServicePort<PruneNode>> PreorderVisitorServicePort<PruneN
 {
     fn interest(&self, kind: KindBits) -> NodeInterest {
         self.inner.interest(kind)
-    }
-
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        self.inner.structural_interest(kind)
     }
 
     fn enter(&mut self, node: PruneNode, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
@@ -121,18 +116,13 @@ impl<V: PreorderVisitorServicePort<PruneNode>> PreorderWalkServicePort for Token
         };
         *tree.root_active_interest.borrow_mut() = proxy.interest(ROOT_KIND);
         *tree.root_ignored_active.borrow_mut() = proxy.interest(IGNORED_KIND);
-        *tree.root_ignored_structural.borrow_mut() = proxy.structural_interest(IGNORED_KIND);
         let nodes = &tree.nodes;
-        let mut leaves: Vec<(usize, usize, Flag)> = Vec::new();
-        let mut struct_depth = 0_usize;
+        let mut leaves: Vec<(usize, usize)> = Vec::new();
         let mut idx = 0_usize;
         while idx < nodes.len() || !leaves.is_empty() {
-            if leaves.last().is_some_and(|&(end, _, _)| end <= idx)
-                && let Some((_, node, structural)) = leaves.pop()
+            if leaves.last().is_some_and(|&(end, _)| end <= idx)
+                && let Some((_, node)) = leaves.pop()
             {
-                if structural == Flag::Raised {
-                    struct_depth = struct_depth.saturating_sub(1_usize);
-                }
                 proxy.leave(PruneNode(node));
                 continue;
             }
@@ -142,11 +132,7 @@ impl<V: PreorderVisitorServicePort<PruneNode>> PreorderWalkServicePort for Token
             let end = entry
                 .subtree_end
                 .clamp(idx.saturating_add(1_usize), nodes.len());
-            let interest = if struct_depth > 0_usize {
-                proxy.structural_interest(entry.kind)
-            } else {
-                proxy.interest(entry.kind)
-            };
+            let interest = proxy.interest(entry.kind);
             let facts = NodeFacts {
                 kind: entry.kind,
                 field: FieldCode::NO_FIELD,
@@ -175,12 +161,7 @@ impl<V: PreorderVisitorServicePort<PruneNode>> PreorderWalkServicePort for Token
                     };
                     match dec {
                         WalkDecision::Descend => {
-                            leaves.push((end, idx, Flag::Lowered));
-                            idx.saturating_add(1_usize)
-                        }
-                        WalkDecision::DescendStructuralOnly => {
-                            struct_depth = struct_depth.saturating_add(1_usize);
-                            leaves.push((end, idx, Flag::Raised));
+                            leaves.push((end, idx));
                             idx.saturating_add(1_usize)
                         }
                         WalkDecision::SkipSubtree => end,
@@ -546,7 +527,6 @@ fn build_token_prune_tree(
         visited: RefCell::new(Vec::new()),
         root_active_interest: RefCell::new(NodeInterest::Visit),
         root_ignored_active: RefCell::new(NodeInterest::SkipSubtree),
-        root_ignored_structural: RefCell::new(NodeInterest::Visit),
         file_tokens_calls: Cell::new(0_usize),
     }
 }
@@ -598,11 +578,6 @@ fn owner_scoped_token_root_preserves_skip_subtree_descend_only_and_skips_file_to
         *tree.root_ignored_active.borrow(),
         NodeInterest::SkipSubtree,
         "owner-scoped token-root plan must prune unrelated ignored_kind via SkipSubtree"
-    );
-    assert_eq!(
-        *tree.root_ignored_structural.borrow(),
-        NodeInterest::SkipSubtree,
-        "structural_interest must prune ignored_kind"
     );
     assert_eq!(
         tree.file_tokens_calls.get(),

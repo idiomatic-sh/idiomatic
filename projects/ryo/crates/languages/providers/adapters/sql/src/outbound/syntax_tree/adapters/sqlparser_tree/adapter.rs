@@ -7,7 +7,7 @@ use super::schemas;
 use super::types::{
     DecodedLookup, FrameLeave, LazySqlDirectTokens, NodeLink, ParseFailure, RecordLookup,
     ShapeBuffer, SqlBindings, SqlLexeme, SqlNode, SqlNodeRecord, SqlPoint, SqlSlice, SqlSource,
-    SqlStorage, SqlTreeInput, StructuralDepth, WalkFrame,
+    SqlStorage, SqlTreeInput, WalkFrame,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self as syntax_types, Kind, SqlFileRecognition};
@@ -248,7 +248,6 @@ where
             return Ok(());
         }
         let mut stack: Vec<WalkFrame> = Vec::with_capacity(WALK_STACK_INIT_CAP);
-        let mut structural_only_depth = StructuralDepth(0_usize);
         let mut current = NodeLink::Node(self.tree.root());
         loop {
             match current {
@@ -261,11 +260,7 @@ where
                     let leaf = schemas::node_is_leaf(rec.kind);
                     let next_sibling = rec.next_sibling;
                     let first_child = rec.first_child;
-                    let interest = if structural_only_depth.0 > 0_usize {
-                        self.visitor.structural_interest(kind)
-                    } else {
-                        self.visitor.interest(kind)
-                    };
+                    let interest = self.visitor.interest(kind);
                     current = match interest {
                         NodeInterest::SkipSubtree => next_sibling,
                         NodeInterest::DescendOnly => {
@@ -290,14 +285,13 @@ where
                             } else {
                                 self.visitor.enter_ancestor(node, kind)?
                             };
-                            match tree::sql_decision_step(decision, node, structural_only_depth) {
+                            match tree::sql_decision_step(decision, node) {
                                 SqlEnterStep::Skip => next_sibling,
-                                SqlEnterStep::Descend { leave, depth } => {
+                                SqlEnterStep::Descend { leave } => {
                                     if first_child == NodeLink::None {
                                         self.visitor.leave(node);
                                         next_sibling
                                     } else {
-                                        structural_only_depth = depth;
                                         stack.push(WalkFrame {
                                             next: next_sibling,
                                             leave,
@@ -316,11 +310,6 @@ where
                     match frame.leave {
                         FrameLeave::None => {}
                         FrameLeave::Leave(done) => self.visitor.leave(done),
-                        FrameLeave::LeaveStructural(done) => {
-                            structural_only_depth =
-                                StructuralDepth(structural_only_depth.0.saturating_sub(1_usize));
-                            self.visitor.leave(done);
-                        }
                     }
                     current = frame.next;
                 }

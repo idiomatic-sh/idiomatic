@@ -108,11 +108,6 @@ pub(super) struct StackBase(pub usize);
 #[repr(transparent)]
 pub(super) struct LexemeCursor(pub usize);
 
-/// Preorder structural-only traversal nesting depth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct StructuralDepth(pub usize);
-
 /// Owned ASCII-lowercased SQL CTE identifier key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -446,8 +441,6 @@ pub(super) enum FrameLeave {
     None,
     /// Call `visitor.leave(node)` when leaving this ancestor.
     Leave(SqlNode),
-    /// Restore `DescendStructuralOnly` depth and call `visitor.leave(node)` when leaving this ancestor.
-    LeaveStructural(SqlNode),
 }
 
 /// Explicit traversal stack frame for zero-allocation preorder walk over `SqlNodeRecord`s.

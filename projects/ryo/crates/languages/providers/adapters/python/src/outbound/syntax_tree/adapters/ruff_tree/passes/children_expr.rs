@@ -43,8 +43,6 @@ pub(super) enum WalkFrame<'ast> {
     Descend(PyNode<'ast>),
     /// Post-order notification closing an entered non-leaf node.
     Leave(PyNode<'ast>),
-    /// Post-order notification closing a `DescendStructuralOnly` non-leaf node.
-    LeaveStructural(PyNode<'ast>),
 }
 
 /// Look up the dense per-kind `NodeInterest` entry inside `table`.

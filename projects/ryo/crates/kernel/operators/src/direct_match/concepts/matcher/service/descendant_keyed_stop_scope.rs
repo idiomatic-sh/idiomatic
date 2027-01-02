@@ -7,8 +7,7 @@ use super::super::schema::{
 };
 use super::super::types::DescKeyCache;
 use super::{
-    AncAt, MatcherSessionService, PathLcaResult, descendant_keyed_euler, descendant_keyed_index,
-    local,
+    AncAt, MatcherSessionService, StepOut, descendant_keyed_euler, descendant_keyed_index, local,
 };
 use crate::direct_match::concepts::vm_ir::schema::EdgeId;
 use crate::direct_walk::schema::AncestorFrame;
@@ -23,14 +22,14 @@ fn find_path_lca<Node>(
     base_ancestors: &[AncestorFrame<Node>],
     extra_ancestors: &[AncestorFrame<Node>],
     total: Count,
-) -> PathLcaResult
+) -> StepOut<Count>
 where
     Node: Copy + PartialEq,
 {
     let cur_len = cached_path.len();
     if cur_len == 0 {
-        return PathLcaResult {
-            lca: Count(0),
+        return StepOut {
+            value: Count(0),
             steps: WorkSteps(0),
         };
     }
@@ -43,8 +42,8 @@ where
         _ => false,
     };
     if tip_match {
-        return PathLcaResult {
-            lca: Count(check_len),
+        return StepOut {
+            value: Count(check_len),
             steps: WorkSteps(1),
         };
     }
@@ -67,8 +66,8 @@ where
             hi = mid;
         }
     }
-    PathLcaResult {
-        lca: Count(lo),
+    StepOut {
+        value: Count(lo),
         steps: WorkSteps(steps),
     }
 }
@@ -197,9 +196,9 @@ where
                 .stop_caches
                 .get_mut(cache_idx.0)
                 .ok_or(WalkError::Library)?;
-            descendant_keyed_index::rewind_scratch_vec(&mut cache.path, lca_res.lca);
+            descendant_keyed_index::rewind_scratch_vec(&mut cache.path, lca_res.value);
             while let Some(entry) = cache.stops.last() {
-                if entry.depth >= lca_res.lca {
+                if entry.depth >= lca_res.value {
                     if cache.stops.pop().is_some() {
                         // Unwound stop beyond LCA.
                     }
@@ -208,7 +207,7 @@ where
                 }
             }
         }
-        for depth in lca_res.lca.0..total.0 {
+        for depth in lca_res.value.0..total.0 {
             self.state.desc_index.stop_resolve_steps =
                 WorkSteps(self.state.desc_index.stop_resolve_steps.0.saturating_add(1));
             let AncAt::Frame(anc) =

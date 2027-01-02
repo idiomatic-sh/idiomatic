@@ -2,13 +2,16 @@
 
 use super::interface::{WalkPassServicePort, WalkPassSessionServicePort};
 use super::types::{
-    EnterStep, LazyBytes, PassInput, PassNodeSession, PassScratch, PassSessionBind, WalkPassState,
+    EnterStep, LazyBytes, LexicalWalkBind, PassInput, PassNodeSession, PassScratch,
+    PassSessionBind, WalkPassState,
 };
 use crate::direct_match::concepts::decision_dag::interface::{
     DagInput, DagOutput, DecisionDagSessionServicePort, ScopedGuardMask,
 };
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
-use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
+use crate::direct_match::concepts::matcher::interface::{
+    MatcherLexicalSessionServicePort, MatcherSessionServicePort,
+};
 use crate::direct_match::concepts::matcher::types::{
     NodeStep, RootTokenCache, TokenRootAnchor, VmMatchTarget,
 };
@@ -37,13 +40,10 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeFacts, NodeInterest, WalkDecision};
 use ryo_language::walk::concepts::tree_consumer::interface::TreeWalkServicePort;
 use ryo_language::{Count, Flag, KindBits};
-use std::mem;
 
 mod execute_pass;
 mod guards;
-mod lexical_checks;
 mod lexical_run;
-mod lexical_vm;
 mod lines;
 mod local_helpers;
 mod post_walk;
@@ -96,9 +96,10 @@ impl<Sc: ScreenerServicePort, Tr: TokenRootsServicePort, I: Instruments> WalkPas
         'a,
         'p,
         L: LexicalFileServicePort + 'p,
+        MS: MatcherLexicalSessionServicePort + 'p,
         F: FnMut(&mut MatchedHits<LexicalNoNode>) -> Result<(), WalkError> + 'p,
     >
-        = WalkPassLexicalService<'a, 'p, Self, L, F>
+        = WalkPassLexicalService<'a, 'p, Self, L, MS, F>
     where
         Self: 'p,
         'a: 'p;
@@ -218,16 +219,6 @@ impl<'a, 'p, Owner: WalkPassServicePort, T: SyntaxTreeServicePort, MS, TDS, F>
             state: guards::empty_walk_pass_state(),
         }
     }
-
-    /// Capture monotonic timestamp only when profiling is active on `self.input`.
-    #[inline]
-    fn prof_now(&self) -> Nanos {
-        if self.input.is_profiled() == Flag::Raised {
-            Nanos(self.instruments.now_ns())
-        } else {
-            Nanos(0)
-        }
-    }
 }
 
 impl<'a, 'p, Owner: WalkPassServicePort, T: SyntaxTreeServicePort, MS, TDS, F>
@@ -258,12 +249,7 @@ impl<
         {
             return NodeInterest::Visit;
         }
-        self.structural_interest(kind)
-    }
-
-    #[inline]
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        self.compute_structural_interest(kind)
+        self.compute_interest(kind)
     }
 
     #[inline]
@@ -368,7 +354,7 @@ impl<
                         active_guards: ScopedGuardMask(self.state.active_guards.0),
                     },
                     DagOutput {
-                        candidates: &mut self.scratch.candidates,
+                        candidates: &mut self.scratch.candidates.0,
                         resumes: &mut self.state.dag_resumes,
                         hits: &mut hits,
                     },
@@ -440,8 +426,8 @@ impl<
                         .0;
                 }
                 self.state.clear_dag_resumes();
-                for idx in 0..self.scratch.candidates.len() {
-                    let Some(&cid) = self.scratch.candidates.get(idx) else {
+                for idx in 0..self.scratch.candidates.0.len() {
+                    let Some(&cid) = self.scratch.candidates.0.get(idx) else {
                         continue;
                     };
                     let Some(clause) = program.body.clauses.get(cid.0) else {
@@ -598,29 +584,11 @@ impl<
         {
             return Ok(());
         }
-        let program = self.input.program;
-        self.phase = phase;
-        self.scratch.reset_for_pass();
-        let mut active_lines = mem::take(&mut self.scratch.active_lines);
-        let (setup, live_guards) = {
-            let active = self.owner.screener.active_view(&self.scratch.screener);
-            let flags = self.owner.screener.file_flags(&self.scratch.screener);
-            let setup = post_walk::prepare_pass_setup(
-                active,
-                flags,
-                program,
-                phase,
-                token_plan,
-                &mut active_lines,
-            );
-            (setup, post_walk::compute_pass_guards(active, program))
-        };
-        self.scratch.active_lines = active_lines;
-        self.state.reset_for_pass(token_plan, live_guards, setup);
+        let need_preorder = self.setup_pass_state(phase, token_plan);
         let t_walk = self.prof_now();
         self.state.swap_pass_hits(hits);
         let tree = self.tree;
-        let walk_res = if setup.need_preorder == Flag::Raised {
+        let walk_res = if need_preorder == Flag::Raised {
             T::Preorder::from((tree, &mut *self)).run()
         } else {
             Ok(())
@@ -634,8 +602,8 @@ impl<
     }
 }
 
-/// Rejected-file lexical walk session streaming syntax-independent clauses without an AST walk.
-pub(super) struct WalkPassLexicalService<'a, 'p, Owner: WalkPassServicePort, L, F> {
+/// Rejected-file lexical walk session streaming syntax-independent clauses through `MatcherSession`.
+pub(super) struct WalkPassLexicalService<'a, 'p, Owner: WalkPassServicePort, L, MS, F> {
     /// Immutable borrow of the stateless walk-pass service.
     owner: &'p Owner,
     /// Borrowed performance instrumentation recorder.
@@ -644,60 +612,40 @@ pub(super) struct WalkPassLexicalService<'a, 'p, Owner: WalkPassServicePort, L, 
     scratch: &'p mut PassScratch,
     /// Borrow of the rejected file's `LexicalFileServicePort`.
     lexical: &'p L,
+    /// Active canonical structural matcher session bound to `lexical`.
+    matcher: &'p mut MS,
     /// Per-pass program, source, and observer inputs.
     input: PassInput<'a, 'p>,
     /// Streaming chunk callback invoked on bounded lexical hit chunks and final remainder.
     on_chunk: F,
 }
 
-impl<'a, 'p, Owner: WalkPassServicePort, L, F> WalkPassLexicalService<'a, 'p, Owner, L, F> {
-    /// Bind a rejected-file lexical walk session.
+impl<'a, 'p, Owner: WalkPassServicePort, L, MS, F> WalkPassLexicalService<'a, 'p, Owner, L, MS, F> {
+    /// Bind a rejected-file lexical walk session from `instruments` and `LexicalWalkBind`.
     pub(super) fn new<Kit: Instruments>(
         instruments: &'p Kit,
-        owner: &'p Owner,
-        scratch: &'p mut PassScratch,
-        lexical: &'p L,
-        input: PassInput<'a, 'p>,
-        on_chunk: F,
+        bind: LexicalWalkBind<'a, 'p, Owner, L, MS, F>,
     ) -> Self
     where
         Owner: WalkPassServicePort<Kit = Kit>,
     {
         Self {
-            owner,
+            owner: bind.owner,
             instruments,
-            scratch,
-            lexical,
-            input,
-            on_chunk,
-        }
-    }
-
-    /// Capture monotonic timestamp only when profiling is active on `self.input`.
-    #[inline]
-    fn lex_prof_now(&self) -> Nanos {
-        if self.input.is_profiled() == Flag::Raised {
-            Nanos(self.instruments.now_ns())
-        } else {
-            Nanos(0)
+            scratch: bind.scratch,
+            lexical: bind.lexical,
+            matcher: bind.matcher,
+            input: bind.input,
+            on_chunk: bind.on_chunk,
         }
     }
 }
 
-impl<'a, 'p, Owner: WalkPassServicePort, L, F>
-    From<(&'p Owner, &'p mut PassScratch, &'p L, PassInput<'a, 'p>, F)>
-    for WalkPassLexicalService<'a, 'p, Owner, L, F>
+impl<'a, 'p, Owner: WalkPassServicePort, L, MS, F> From<LexicalWalkBind<'a, 'p, Owner, L, MS, F>>
+    for WalkPassLexicalService<'a, 'p, Owner, L, MS, F>
 {
-    fn from(
-        (owner, scratch, lexical, input, on_chunk): (
-            &'p Owner,
-            &'p mut PassScratch,
-            &'p L,
-            PassInput<'a, 'p>,
-            F,
-        ),
-    ) -> Self {
-        Self::new(owner.pass_kit(), owner, scratch, lexical, input, on_chunk)
+    fn from(bind: LexicalWalkBind<'a, 'p, Owner, L, MS, F>) -> Self {
+        Self::new(bind.owner.pass_kit(), bind)
     }
 }
 
@@ -706,8 +654,9 @@ impl<
     Tr: TokenRootsServicePort,
     I: Instruments,
     L: LexicalFileServicePort,
+    MS: MatcherLexicalSessionServicePort,
     F: FnMut(&mut MatchedHits<LexicalNoNode>) -> Result<(), WalkError>,
-> TreeWalkServicePort for WalkPassLexicalService<'_, '_, WalkPassService<Sc, Tr, I>, L, F>
+> TreeWalkServicePort for WalkPassLexicalService<'_, '_, WalkPassService<Sc, Tr, I>, L, MS, F>
 {
     fn run(&mut self) -> Result<(), WalkError> {
         let start = self.instruments.enter(PointName::from(module_path!()));
@@ -735,25 +684,101 @@ impl<
             }
             let t_walk = self.lex_prof_now();
             if lex_plan.has_flat_tokens == Flag::Raised {
-                let active = self.owner.screener.active_view(&self.scratch.screener);
-                let mut tr_lex = Tr::LexicalSession::from((
-                    &self.owner.token_roots,
-                    &mut self.scratch.token_roots,
-                    self.lexical,
-                ));
-                TokenRootsLexicalSessionServicePort::eval_flat(
-                    &mut tr_lex,
-                    active,
-                    FlatTokenInput {
-                        program,
+                {
+                    let active = self.owner.screener.active_view(&self.scratch.screener);
+                    let mut tr_lex = Tr::LexicalSession::from((
+                        &self.owner.token_roots,
+                        &mut self.scratch.token_roots,
+                        self.lexical,
+                    ));
+                    TokenRootsLexicalSessionServicePort::eval_flat(
+                        &mut tr_lex,
+                        active,
+                        FlatTokenInput {
+                            program,
+                            source,
+                            line_starts: &mut self.scratch.line_starts,
+                            selection: lex_plan.flat_selection,
+                        },
+                        &mut self.scratch.token_hits,
+                    )?;
+                }
+                for idx in 0..self.scratch.token_hits.0.len() {
+                    let Some(&hit) = self.scratch.token_hits.0.get(idx) else {
+                        continue;
+                    };
+                    let Some(clause) = program.body.clauses.get(hit.cid.0) else {
+                        continue;
+                    };
+                    if local_helpers::is_rule_syntax_independent(program, clause.rule)
+                        == Flag::Lowered
+                    {
+                        continue;
+                    }
+                    self.scratch.clear_lexical_extra_anc();
+                    let mut hits = self.scratch.take_lexical_hits();
+                    let mut step = NodeStep {
                         source,
                         line_starts: &mut self.scratch.line_starts,
-                        selection: lex_plan.flat_selection,
-                    },
-                    &mut self.scratch.token_hits,
-                )?;
+                        base_ancestors: &[],
+                        base_anc_counts: &[],
+                        extra_ancestors: &mut self.scratch.lexical_extra_anc,
+                        line_tokens: &[],
+                    };
+                    let res = self.matcher.match_lexical_token_root(
+                        &mut VmMatchTarget {
+                            step: &mut step,
+                            hits: &mut hits,
+                        },
+                        hit.cid,
+                        TokenRootAnchor {
+                            owner: post_walk::LEXICAL_OWNER,
+                            token: hit.token,
+                            field_index: hit.field_index,
+                        },
+                        clause,
+                    );
+                    self.scratch.put_lexical_hits(hits);
+                    res?;
+                    self.maybe_flush_hits()?;
+                }
             }
-            self.run_lexical_tail(lex_plan, t_walk)
+            self.run_lexical_direct_tokens(lex_plan)?;
+            if !program.body.file_clauses.is_empty() {
+                let root_facts = post_walk::lexical_root_facts(source)?;
+                for &cid in &program.body.file_clauses {
+                    let active = self.owner.screener.active_view(&self.scratch.screener);
+                    if post_walk::clause_bit_set(active.admitted_bits, cid) == Flag::Raised
+                        && let Some(clause) = program.body.clauses.get(cid.0)
+                        && local_helpers::is_rule_syntax_independent(program, clause.rule)
+                            == Flag::Raised
+                    {
+                        self.scratch.clear_lexical_extra_anc();
+                        let mut hits = self.scratch.take_lexical_hits();
+                        let mut step = NodeStep {
+                            source,
+                            line_starts: &mut self.scratch.line_starts,
+                            base_ancestors: &[],
+                            base_anc_counts: &[],
+                            extra_ancestors: &mut self.scratch.lexical_extra_anc,
+                            line_tokens: &[],
+                        };
+                        let res = self.matcher.match_lexical_root(
+                            &mut VmMatchTarget {
+                                step: &mut step,
+                                hits: &mut hits,
+                            },
+                            cid,
+                            root_facts,
+                            clause,
+                        );
+                        self.scratch.put_lexical_hits(hits);
+                        res?;
+                        self.maybe_flush_hits()?;
+                    }
+                }
+            }
+            self.run_lexical_lines_and_flush(t_walk)
         })();
         self.instruments.leave(start, &[]);
         outcome

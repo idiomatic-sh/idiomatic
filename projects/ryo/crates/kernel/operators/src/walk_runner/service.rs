@@ -1,7 +1,7 @@
 //! Stateless `WalkRunnerServicePort` orchestrating AST, binding-root, lexical, and evaluation passes.
 
 use super::concepts::walk_pass::interface::{WalkPassServicePort, WalkPassSessionServicePort as _};
-use super::concepts::walk_pass::types::{PassInput, PassSessionBind};
+use super::concepts::walk_pass::types::{LexicalWalkBind, PassInput, PassSessionBind};
 use super::constants::{
     HIT_ANC_RETAIN_CAP, HIT_BINDINGS_RETAIN_CAP, HIT_HEADERS_RETAIN_CAP, POINT_LEXICAL_READER,
     POINT_SCREEN_FILE, POINT_SYNTAX_DIAGNOSTIC, POINT_TREE_READER, POINT_WALK_READER,
@@ -524,21 +524,29 @@ where
                 &mut *self.input.on_hits,
             ));
             {
+                let mut matcher = M::LexicalSession::from((
+                    &self.owner.matcher,
+                    &mut self.scratch.matcher,
+                    self.lexical,
+                ));
                 let mut obs = match &mut *self.input.observer {
                     WalkObserver::Quiet => WalkObserver::Quiet,
                     WalkObserver::Profiled(profile) => WalkObserver::Profiled(&mut **profile),
                 };
-                let mut lex_walk = P::LexicalWalk::from((
-                    &self.owner.pass,
-                    &mut self.scratch.pass,
-                    self.lexical,
-                    PassInput {
+                let mut lex_walk = P::LexicalWalk::from(LexicalWalkBind {
+                    owner: &self.owner.pass,
+                    scratch: &mut self.scratch.pass,
+                    lexical: self.lexical,
+                    matcher: &mut matcher,
+                    input: PassInput {
                         program: prog,
                         source,
                         observer: &mut obs,
                     },
-                    |chunk: &mut MatchedHits<LexicalNoNode>| eval_stream.push_lexical_chunk(chunk),
-                ));
+                    on_chunk: |chunk: &mut MatchedHits<LexicalNoNode>| {
+                        eval_stream.push_lexical_chunk(chunk)
+                    },
+                });
                 lex_walk.run()?;
             }
             let mut empty_slab = MatchedHits::<LexicalNoNode>::from(Count(0));

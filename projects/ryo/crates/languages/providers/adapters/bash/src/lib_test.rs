@@ -72,11 +72,6 @@ where
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        let KindBits(_) = kind;
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         let NodeFacts { .. } = facts;
         self.visited += 1_usize;

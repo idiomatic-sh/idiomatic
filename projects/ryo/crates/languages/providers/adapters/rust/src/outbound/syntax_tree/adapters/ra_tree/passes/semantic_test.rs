@@ -364,10 +364,6 @@ impl<Node: Copy + Eq> PreorderVisitorServicePort<Node> for AncVisitor<'_, Node> 
         }
     }
 
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        <Self as PreorderVisitorServicePort<Node>>::interest(self, kind)
-    }
-
     fn enter(&mut self, node: Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.open.push(node);
         self.events.push(AncEvent::Enter(facts.kind));

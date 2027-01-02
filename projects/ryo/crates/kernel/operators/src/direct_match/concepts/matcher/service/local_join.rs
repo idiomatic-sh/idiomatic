@@ -19,7 +19,7 @@ use ryo_language::{ByteSpan, Count, Flag, NameText, SyntaxProperty};
 use ryo_plan::pattern_plan::types::MatchProperty;
 
 /// Convert a materialized `SyntaxValue` into a comparable `JoinValFound`.
-fn from_join_fact(val: SyntaxValue) -> JoinValFound<'static> {
+pub(super) fn from_join_fact(val: SyntaxValue) -> JoinValFound<'static> {
     match val {
         SyntaxValue::Number(num) => JoinValFound::Found(JoinVal::Num(KeyNum(i64::from(num)))),
         SyntaxValue::Text(text) => JoinValFound::Found(JoinVal::Compact(text)),
@@ -53,7 +53,7 @@ const fn join_val_rank(val: &JoinVal<'_>) -> Count {
 }
 
 /// Compare two resolved `JoinVal`s applying numeric/affix transforms from `join_test`.
-fn compare_join_vals(
+pub(super) fn compare_join_vals(
     lhs: &JoinVal<'_>,
     rhs: &JoinVal<'_>,
     join_test: &CompiledJoinTest,
@@ -156,7 +156,11 @@ fn compare_join_vals(
 
 impl<Node> NodeStep<'_, Node> {
     /// Compute 1-based line, end-line, or column scalar join values for `span`.
-    fn span_line_col(&mut self, span: ByteSpan, prop: MatchProperty) -> JoinValFound<'static> {
+    pub(super) fn span_line_col(
+        &mut self,
+        span: ByteSpan,
+        prop: MatchProperty,
+    ) -> JoinValFound<'static> {
         let pos = if prop == MatchProperty::EndLine {
             span.end.0.saturating_sub(1).max(span.start.0)
         } else {

@@ -628,8 +628,6 @@ pub(super) enum WalkFrame<'ast> {
     Descend(OxcNode<'ast>),
     /// Post-order notification closing an entered non-leaf `OxcNode`.
     Leave(OxcNode<'ast>),
-    /// Post-order notification closing a `DescendStructuralOnly` non-leaf `OxcNode`.
-    LeaveStructural(OxcNode<'ast>),
 }
 
 /// Concrete zero-trait destination for child enumeration.

@@ -263,25 +263,16 @@ where
 {
     fn run(self) -> Result<(), WalkError> {
         let mut active_interests = [NodeInterest::Visit; Node::COUNT];
-        let mut structural_interests = [NodeInterest::Visit; Node::COUNT];
         for node_kind in Node::iter() {
             let bits = syntax_types::kind_bits(Kind::Node(node_kind));
             let idx = usize::from(u16::from(bits));
             if let Some(slot) = active_interests.get_mut(idx) {
                 *slot = self.visitor.interest(bits);
             }
-            if let Some(slot) = structural_interests.get_mut(idx) {
-                *slot = self.visitor.structural_interest(bits);
-            }
         }
         let active_table = InterestTable(active_interests);
-        let structural_table = InterestTable(structural_interests);
-        let mut traversal = OxcPreorderTraversal::new(
-            self.tree.root(),
-            self.tree.source_len,
-            &active_table,
-            &structural_table,
-        );
+        let mut traversal =
+            OxcPreorderTraversal::new(self.tree.root(), self.tree.source_len, &active_table);
         loop {
             match traversal.next_step() {
                 OxcWalkStep::Done => break,

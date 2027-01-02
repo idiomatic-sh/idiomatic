@@ -2,13 +2,10 @@
 
 use super::super::constants::{
     HIT_SLAB_FLUSH_ANC_CAP, HIT_SLAB_FLUSH_BINDINGS_CAP, HIT_SLAB_FLUSH_HEADERS_CAP,
-    HIT_SLAB_FLUSH_THRESHOLD, LEX_PENDING_RETAIN_CAP,
+    HIT_SLAB_FLUSH_THRESHOLD, PENDING_LINES_RETAIN_CAP,
 };
 use super::super::interface::WalkPassServicePort;
-use super::super::types::{
-    LazyNodeFacts, LexCand, LexPendingItem, LexStackMark, LineBucketSlot, PassNodeSession,
-    WalkLineIndex,
-};
+use super::super::types::{LazyNodeFacts, PassNodeSession, SliceMark, WalkLineIndex};
 use super::{WalkPassSessionService, guards, lines, local_helpers, post_walk};
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
@@ -20,15 +17,14 @@ use crate::direct_match::concepts::program_ir::schema::ClauseSpatialRef;
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort as _;
 use crate::direct_match::concepts::screener::types::TokenRootPlan;
 use crate::direct_match::concepts::token_roots::interface::{
-    FlatTokenInput, TokenRootsServicePort, TokenRootsSessionServicePort,
+    FlatTokenInput, LineBucketQuery, LineBucketSlot, LineQueryNumber, RootScanHit,
+    TokenRootsServicePort, TokenRootsSessionServicePort,
 };
-use crate::direct_match::concepts::vm_fused::schema::{
-    FusedBucket, LineNumberQuery, LiveChunkList,
-};
-use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
+use crate::direct_match::concepts::vm_ir::schema::{Nanos, SourceBytes};
 use crate::direct_match::schema::DirectProgram;
 use crate::direct_walk::schema::AncestorFrame;
 use crate::walk_runner::types::WalkPhase;
+use instrumentation::Instruments as _;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::{Count, Flag};
@@ -42,14 +38,48 @@ impl<
     F: FnMut(&mut MatchedHits<T::Node>) -> Result<(), WalkError>,
 > WalkPassSessionService<'_, '_, Owner, T, MS, TDS, F>
 {
-    /// Collect surviving AST line-root candidates for one bucket into `lex_vm.pending`.
+    /// Capture monotonic timestamp only when profiling is active on `self.input`.
+    #[inline]
+    pub(super) fn prof_now(&self) -> Nanos {
+        if self.input.is_profiled() == Flag::Raised {
+            Nanos(self.instruments.now_ns())
+        } else {
+            Nanos(0)
+        }
+    }
+
+    /// Reset per-pass state and return whether a preorder AST walk is required.
+    pub(super) fn setup_pass_state(&mut self, phase: WalkPhase, token_plan: TokenRootPlan) -> Flag {
+        let program = self.input.program;
+        self.phase = phase;
+        self.scratch.reset_for_pass();
+        let mut active_lines = mem::take(&mut self.scratch.active_lines);
+        let (setup, live_guards) = {
+            let active = self.owner.screener().active_view(&self.scratch.screener);
+            let flags = self.owner.screener().file_flags(&self.scratch.screener);
+            let setup = post_walk::prepare_pass_setup(
+                active,
+                flags,
+                program,
+                phase,
+                token_plan,
+                &mut active_lines,
+            );
+            (setup, post_walk::compute_pass_guards(active, program))
+        };
+        self.scratch.active_lines = active_lines;
+        let need_preorder = setup.need_preorder;
+        self.state.reset_for_pass(token_plan, live_guards, setup);
+        need_preorder
+    }
+
+    /// Collect surviving AST line-root candidates for one bucket into `pending_lines`.
     fn filter_ast_line_bucket(
         &mut self,
         program: &DirectProgram,
         source: SourceBytes<'_>,
-        bucket: &FusedBucket,
         probe: SourceBytes<'_>,
-        one_based: LineNumberQuery,
+        one_based: LineQueryNumber,
         tidx: WalkLineIndex,
         slot: LineBucketSlot,
     ) -> Result<(), WalkError> {
@@ -57,94 +87,99 @@ impl<
             return Ok(());
         };
         let tbytes = lines::slice_span(source, ttok.span)?;
-        let mut raw_cids = mem::take(&mut self.scratch.candidates);
-        raw_cids.clear();
+        self.scratch.clear_candidates();
         let live_slice = match slot {
             LineBucketSlot::Current => &self.scratch.line_live.cur,
             LineBucketSlot::Prev => &self.scratch.line_live.prev,
             LineBucketSlot::Next => &self.scratch.line_live.next,
         };
-        local_helpers::collect_fused_bucket_clauses(
-            bucket,
-            LiveChunkList(live_slice),
-            probe,
-            one_based,
-            &mut raw_cids,
+        let collect_res = self.owner.token_roots().collect_line_bucket(
+            LineBucketQuery {
+                program,
+                slot,
+                live_chunks: live_slice,
+                bytes: probe,
+                line_number: one_based,
+            },
+            &mut self.scratch.candidates,
         );
-        let outcome = (|| -> Result<(), WalkError> {
-            for &cid in &raw_cids {
-                let active = self.owner.screener().active_view(&self.scratch.screener);
-                if post_walk::clause_bit_set(active.admitted_bits, cid) == Flag::Lowered
-                    || lines::line_passes_fast_gate(program, cid, ttok.span, tbytes)
-                        == Flag::Lowered
-                {
-                    continue;
-                }
-                let Some(clause) = program.body.clauses.get(cid.0) else {
-                    continue;
-                };
-                let spatial_ok = match clause.spatial_ref {
-                    ClauseSpatialRef::None => Flag::Raised,
-                    ClauseSpatialRef::Outside(set_id) => {
-                        let Some(kinds) = program.body.spatial_sets.get(usize::from(set_id.0))
-                        else {
-                            return Err(WalkError::Library);
-                        };
-                        self.scratch
-                            .spatial_cache
-                            .line_outside(ttok.span, set_id, kinds)
+        let outcome = if let Err(err) = collect_res {
+            Err(err)
+        } else {
+            (|| -> Result<(), WalkError> {
+                let len = self.scratch.candidates.0.len();
+                for idx in 0..len {
+                    let Some(&cid) = self.scratch.candidates.0.get(idx) else {
+                        continue;
+                    };
+                    let active = self.owner.screener().active_view(&self.scratch.screener);
+                    if post_walk::clause_bit_set(active.admitted_bits, cid) == Flag::Lowered
+                        || lines::line_passes_fast_gate(program, cid, ttok.span, tbytes)
+                            == Flag::Lowered
+                    {
+                        continue;
                     }
-                    ClauseSpatialRef::Inside(set_id) => {
-                        let Some(kinds) = program.body.spatial_sets.get(usize::from(set_id.0))
-                        else {
-                            return Err(WalkError::Library);
-                        };
-                        self.scratch
-                            .spatial_cache
-                            .line_inside(ttok.span, set_id, kinds)
-                    }
-                };
-                if spatial_ok == Flag::Raised {
-                    self.scratch.lex_vm.pending.push(LexPendingItem {
-                        cid,
-                        cand: LexCand::Token {
+                    let Some(clause) = program.body.clauses.get(cid.0) else {
+                        continue;
+                    };
+                    let spatial_ok = match clause.spatial_ref {
+                        ClauseSpatialRef::None => Flag::Raised,
+                        ClauseSpatialRef::Outside(set_id) => {
+                            let Some(kinds) = program.body.spatial_sets.get(usize::from(set_id.0))
+                            else {
+                                return Err(WalkError::Library);
+                            };
+                            self.scratch
+                                .spatial_cache
+                                .line_outside(ttok.span, set_id, kinds)
+                        }
+                        ClauseSpatialRef::Inside(set_id) => {
+                            let Some(kinds) = program.body.spatial_sets.get(usize::from(set_id.0))
+                            else {
+                                return Err(WalkError::Library);
+                            };
+                            self.scratch
+                                .spatial_cache
+                                .line_inside(ttok.span, set_id, kinds)
+                        }
+                    };
+                    if spatial_ok == Flag::Raised {
+                        self.scratch.pending_lines.push(RootScanHit {
+                            cid,
                             token: ttok,
-                            fi: Count(tidx.0),
-                        },
-                    });
+                            field_index: Count(tidx.0),
+                        });
+                    }
                 }
-            }
-            Ok(())
-        })();
-        self.scratch.candidates = raw_cids;
+                Ok(())
+            })()
+        };
         self.scratch.clear_candidates();
         outcome
     }
 
-    /// Collect all surviving AST line-root candidate entries for one line into `lex_vm.pending`.
+    /// Collect all surviving AST line-root candidate entries for one line into `pending_lines`.
     fn collect_ast_line_candidates(
         &mut self,
         program: &DirectProgram,
         source: SourceBytes<'_>,
         line_idx: WalkLineIndex,
     ) -> Result<(), WalkError> {
-        self.scratch.lex_vm.pending.clear();
-        if self.scratch.lex_vm.pending.capacity() > LEX_PENDING_RETAIN_CAP {
+        self.scratch.pending_lines.clear();
+        if self.scratch.pending_lines.capacity() > PENDING_LINES_RETAIN_CAP {
             self.scratch
-                .lex_vm
-                .pending
-                .shrink_to(LEX_PENDING_RETAIN_CAP);
+                .pending_lines
+                .shrink_to(PENDING_LINES_RETAIN_CAP);
         }
-        self.scratch.lex_vm.pending_cursor = LexStackMark(0);
+        self.scratch.pending_cursor = SliceMark(0);
         let Some(&tok) = self.scratch.line_tokens.get(line_idx.0) else {
             return Ok(());
         };
         let probe = lines::slice_span(source, tok.span)?;
-        let one_based = LineNumberQuery::OneBased(line_idx.0 + 1);
+        let one_based = LineQueryNumber::OneBased(Count(line_idx.0 + 1));
         self.filter_ast_line_bucket(
             program,
             source,
-            &program.body.line_dispatch,
             probe,
             one_based,
             line_idx,
@@ -154,7 +189,6 @@ impl<
             self.filter_ast_line_bucket(
                 program,
                 source,
-                &program.body.line_prev_dispatch,
                 probe,
                 one_based,
                 WalkLineIndex(line_idx.0 + 1),
@@ -167,7 +201,6 @@ impl<
             self.filter_ast_line_bucket(
                 program,
                 source,
-                &program.body.line_next_dispatch,
                 probe,
                 one_based,
                 WalkLineIndex(prev_idx),
@@ -196,12 +229,12 @@ impl<
                     group,
                 ) == Flag::Raised
             {
-                let node_start = LexStackMark(self.state.binding_nodes.0.len());
+                let node_start = SliceMark(self.state.binding_nodes.0.len());
                 self.tree
                     .binding_nodes(first_br.filter, &mut self.state.binding_nodes);
                 self.state.record_binding_group(
-                    LexStackMark(offset),
-                    LexStackMark(next_offset),
+                    SliceMark(offset),
+                    SliceMark(next_offset),
                     node_start,
                 );
             }
@@ -477,18 +510,15 @@ impl<
             self.scratch.line_live.fill(active.admitted_bits, program);
             let (mut line_i, line_total) = (0_usize, self.scratch.line_tokens.len());
             while line_i < line_total
-                || self.scratch.lex_vm.pending_cursor.0 < self.scratch.lex_vm.pending.len()
+                || self.scratch.pending_cursor.0 < self.scratch.pending_lines.len()
             {
                 if let Some(&item) = self
                     .scratch
-                    .lex_vm
-                    .pending
-                    .get(self.scratch.lex_vm.pending_cursor.0)
+                    .pending_lines
+                    .get(self.scratch.pending_cursor.0)
                 {
-                    self.scratch.lex_vm.pending_cursor.0 += 1;
-                    if let (LexCand::Token { token, fi }, Some(clause)) =
-                        (item.cand, program.body.clauses.get(item.cid.0))
-                    {
+                    self.scratch.pending_cursor.0 += 1;
+                    if let Some(clause) = program.body.clauses.get(item.cid.0) {
                         let line_tokens = mem::take(&mut self.scratch.line_tokens);
                         let mut h = self.state.take_pass_hits();
                         let mut step = NodeStep {
@@ -507,8 +537,8 @@ impl<
                             item.cid,
                             TokenRootAnchor {
                                 owner: root_owner,
-                                token,
-                                field_index: fi,
+                                token: item.token,
+                                field_index: item.field_index,
                             },
                             clause,
                         );

@@ -237,11 +237,6 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for FullVisit
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        visitors::assert_valid_kind(kind);
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.inspect_node(node, facts)?;
         self.open_spans.push(facts.span);
@@ -488,11 +483,6 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node>
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        visitors::assert_valid_kind(kind);
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.last_node = NodeLookup::Found(node);
         self.verify_node(node, facts)?;
@@ -639,10 +629,6 @@ struct DeepNestingVisitorService<'a, Node> {
 
 impl<Node: Copy + Eq> PreorderVisitorServicePort<Node> for DeepNestingVisitorService<'_, Node> {
     fn interest(&self, kind: KindBits) -> NodeInterest {
-        visitors::assert_valid_kind(kind);
-        NodeInterest::Visit
-    }
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
         visitors::assert_valid_kind(kind);
         NodeInterest::Visit
     }
