@@ -237,7 +237,7 @@ or lock. Apply fixes in the working tree.
 
 A revision selects targets changed from the merge base to HEAD, including both names of a rename, plus any tool in the
 selected groups whose lock records changed between the merge base and the working tree, and includes untargeted tools in
-the selected groups. A full check runs every declared tool even on a clean tree. See the [five workflows](working-tree-checks.md) for examples. Tools skipped by
+the selected groups. A full check runs every declared tool even on a clean tree. Tools skipped by
 group or target retain their accepted records.
 
 `check --diff <rev>` judges the selected runs against the working-tree lock (carried through git renames), so for tools

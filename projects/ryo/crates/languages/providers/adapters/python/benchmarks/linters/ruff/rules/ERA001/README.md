@@ -1,1 +1,0 @@
-ERA001 supplies the commented-code findings used by RUF100. Its query checks own-line comments, excludes closed PEP 723 script blocks, and recognizes a subset of statement and expression forms. The native tool also parses candidate bodies. Corpus comparisons still find differences on Django, pandas and Dagster.

@@ -134,7 +134,7 @@ A scenario names the files it starts from and the findings expected; a scenario 
 
 A rule's `query` is written in RyoQL. Ryo reads your code into relations: tables of facts such as `defines` (every name a file declares), `static-import`, `function`, `comment` and `filesystem.file`. A relation has the same name and columns in every language. `tm list relations` lists them, and `tm explain relation/<name>` shows its columns and which languages read it.
 
-A query is a few lines: `param` takes a value from the entry in `tastemaker.toml`, each `let` builds a step from a relation or an earlier step (a `select`, or an operator such as `join`, `antijoin`, `capture` or `group-count`), and exactly one `emit` turns each row of a step into a finding. `tm explain ryoql` walks through writing one, and the [RyoQL reference](https://github.com/idiomatic-sh/idiomatic/blob/main/projects/ryo/docs/ryoql.md) tables every relation, statement, filter, text function and operator, with worked examples.
+A query is a few lines: `param` takes a value from the entry in `tastemaker.toml`, each `let` builds a step from a relation or an earlier step (a `select`, or an operator such as `join`, `antijoin`, `capture` or `group-count`), and exactly one `emit` turns each row of a step into a finding. `tm explain ryoql` walks through writing one, and the [Ryo README](https://github.com/idiomatic-sh/idiomatic/blob/main/projects/ryo/README.md) documents the underlying query SDK and language providers.
 
 For example, every route in `routes.py` must be `async def`. The Python reader records each function's `refinement`, `function` or `async-function`:
 

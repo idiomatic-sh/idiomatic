@@ -102,7 +102,9 @@ members = ["projects/*"]
 ```sh
 asymptote check                       # run every tool against the lock
 asymptote check --groups lint,check   # run only these groups
-asymptote check --diff origin/main   # run checks for changes since origin/main against the lock
+asymptote check --tool ruff           # run only the named tool(s) (repeatable; also works on up/down)
+asymptote check --plan                # preview RUN/SKIP tool selection without running tools
+asymptote check --diff origin/main    # run checks for changes since origin/main against the lock
 asymptote check --fix                 # run each tool's fix command first
 asymptote up --reason "<why>"         # accept unresolved violations
 asymptote down                        # clear resolved violations
@@ -111,8 +113,8 @@ asymptote down                        # clear resolved violations
 A tool may declare one manifest-relative Git glob, such as `target = "crates/values/**"`.
 `check --diff origin/main` selects it for committed changes since the merge base.
 Use `check src/lib.rs` or a quoted Git glob for saved files, `check --diff working-tree` for on-disk changes since HEAD,
-and `check --diff staged` for the index. The pre-commit hook uses the same staged snapshot. These modes select tools in
-the chosen groups whose target or lock records changed. Revision comparisons and full checks also run untargeted checks. See [the five commands](docs/working-tree-checks.md).
+and `check --diff staged` (or `check --hook pre-commit`, read-only for the ratchet and rejecting `--fix`) for the staged index snapshot. These modes select tools in
+the chosen groups whose target or lock records changed. Revision comparisons and full checks also run untargeted checks. See the [design guide](docs/README.md) for full details.
 
 The lock is committed with the code. `up` and `down` each write a new file in `.asymptote/operations/`.
 
@@ -124,7 +126,7 @@ The lock is committed with the code. `up` and `down` each write a new file in `.
 | `run` | The command, as a list. Asymptote runs CLIs on your `PATH`; it installs nothing. Required. |
 | `groups` | One or more labels selected by `--groups` or `[hooks]`. |
 | `target` | Optional manifest-relative Git glob used by `--diff` and the pre-commit hook. |
-| `output` | `sarif` or `bmf`. Without it, the tool passes or fails on its exit code. |
+| `output` | `sarif`, `bmf`, or `junit`. Without it, the tool passes or fails on its exit code. |
 | `fix` | The command `check --fix` runs first. |
 | `timeout-seconds` | How long the tool may run. Default 600. |
 | `tolerance-percent` | For a `bmf` tool: a table of measure name to how many whole percent from its best that measure may move before the run fails. Default 0 for every measure. |

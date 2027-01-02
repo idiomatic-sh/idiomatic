@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-toml
 
-Ryo's canonical TOML language provider backed by `toml_parser`, exposing pure TOML syntax trees, lexical tokens, comments, decoded strings, numeric facts, and canonical dotted paths via `SyntaxTreeProviderServicePort` and `PolicyServicePort`.
+Ryo's canonical TOML language provider backed by `toml_parser`, exposing pure TOML syntax trees, lexical tokens, comments, decoded strings, numeric facts, and canonical dotted paths via `SyntaxTreeProviderServicePort`.
 
 ## Usage example
 

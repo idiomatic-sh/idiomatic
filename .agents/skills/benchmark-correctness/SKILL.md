@@ -33,7 +33,7 @@ description: >-
   1. **Check the linter's live `main` branch and open issues** right away.
   2. **If already fixed on `main`:** Record the upstream fix reference in the
      fixture comment (confirming our semantics match upstream's own fix).
-  3. **If still live on `main`:** Log the minimal repro and file path in our
-     upstream bug tracker (`upstream_linter_bugs.md`), and **submit a clean
-     upstream PR (fix + regression test)** to the respective linter repository
-     rather than only complaining or filing an issue.
+  3. **If still live on `main`:** Record the minimal repro in the fixture comment,
+     and **submit a clean upstream PR (fix + regression test)** to the
+     respective linter repository rather than only complaining or filing an
+     issue.

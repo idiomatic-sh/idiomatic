@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-html
 
-Ryo's canonical zero-copy HTML5 language provider over SWC's `swc_html_parser` lends live DOM syntax trees through `SyntaxTreeProviderServicePort` and `PolicyServicePort`, exposing pure WHATWG HTML5 elements, attributes, namespaces, decoded/raw/escaped string facts, numeric attribute facts, lexical tokens, comments, and document-scoped `id`/IDREF bindings lazily on demand.
+Ryo's canonical zero-copy HTML5 language provider over `html5gum` lends live DOM syntax trees through `SyntaxTreeProviderServicePort`, exposing pure WHATWG HTML5 elements, attributes, namespaces, decoded/raw/escaped string facts, numeric attribute facts, lexical tokens, comments, and document-scoped `id`/IDREF bindings lazily on demand.
 
 ## Usage example
 

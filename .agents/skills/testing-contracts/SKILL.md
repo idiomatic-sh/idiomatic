@@ -29,8 +29,8 @@ Write the test strategy in the owning Tastemaker spec when defining a role. Give
 **Focused replay.** From the repository root, run both checks on the same selector. Omit `--case` to check the package, then both filters to verify the corpus.
 
 ```sh
-cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package idiomatic-sh-ryo-operators --case worker.pack
-cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package idiomatic-sh-ryo-operators --case worker.pack
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- check --package idiomatic-sh-ryo-operators --case operators.direct_match
+cargo run --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay --bin ryo-replay -- audit --package idiomatic-sh-ryo-operators --case operators.direct_match
 ```
 
 **Enforcement.** Tastemaker discovers production roles, enforces port and collection contract test structure (rejecting ignored, `#[cfg]`-gated, dead-branch, fake-substituted, or sibling-substituted contract tests), and checks each replay manifest. Native Rust `ryo-replay` executes replays, wrong-answer audits, and operator baselines while rejecting missing comparisons before reporting timings; `uv run --project ci ci performance timings` compares replay output coverage and timings against the PR base. A name alone cannot establish that a comparison is meaningful.

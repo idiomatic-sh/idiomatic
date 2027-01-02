@@ -11,7 +11,7 @@ description: Scaffold new components and migrate existing ones with Tastemaker. 
 2. **Generate before editing.** Run `tm scaffold <entry> --at <directory>` with `--set name=value` for each capture. Explicitly scaffold any optional children the instance needs. For a migration, use a disposable copy with the same manifests, assets and lockfiles. Move the old component out of the way **in the copy only**. TM skips existing files. Diff the generated tree against the original. A dry run only lists paths.
 3. **Port behavior into the scaffold.** Fill the generated files in the copy, then transfer the completed replacement to the working tree. Preserve the generated roles. Wire the factory at the composition root. Inject dependencies through constructors. Operations take only runtime data. Carry over tests, instrumentation, replays and independently checked answers. If a required pattern is missing, [fix the assets](#writing-tastemaker-specs-templates-and-rules), [prove the scaffold](#prove-the-scaffold-lifecycle) and inventory violations before migrating.
 4. **Replace the old path.** Switch wiring inside the owning crate, remove the superseded implementation and [verify the replacement in stages](#fast-local-checks-and-full-verification). Record the scaffold command and results in the PR.
-5. When TM exposes a bug or repeated friction, update the [Tastemaker feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md) in the same PR. Reuse the entry and include a reproduction, impact and verification. Fix confirmed bugs at their source immediately. Track usability improvements separately.
+5. When TM exposes a confirmed bug, fix it at its source in `projects/tastemaker` (with a regression test) immediately instead of adding workarounds.
 
 ## Writing Tastemaker specs, templates and rules
 
@@ -82,9 +82,4 @@ Use native scenarios and a fresh scaffold in a disposable workspace.
 
 ## Tastemaker cache across worktrees
 
-`.tastemaker_cache/` holds `check.store`, `validate.store`, and `ryo/lint.store`. Cold scans over large workspaces (such as `projects/ryo`) are expensive, so treat cache warmth deliberately:
-
-- **Reuse a warm worktree:** Prefer checking inside an existing warm worktree over spinning up cold scans in fresh checkouts.
-- **Avoid concurrent cold scans across fresh worktrees:** Multiple cold `tm check` processes in separate fresh worktrees multiply CPU and wall time with zero shared work.
-- **Serialize parallel incremental checks in a shared warm worktree:** When running parallel disjoint-crate incremental `tm check` invocations against one warm worktree, wrap them with `flock` (e.g. `flock /tmp/tm-check.lock tm check ...`) so concurrent atomic store writes do not overwrite each other (last writer wins).
-- **Seed fresh worktrees via reflink copy:** With portable `check.store` (package files keyed by resolved `(package, relative_path)` and cache validity checked by content digest rather than mtime) and the **same `tm` binary** (stores are keyed by the executable hash; `validate.store` remains per-worktree for anonymous scenario packages), seed a new worktree in milliseconds with `rm -rf <new-worktree>/.tastemaker_cache && cp --reflink=auto -a <warm-worktree>/.tastemaker_cache <new-worktree>/` — the first `tm check` verifies content digests, hits `check.store` without re-linting, and refreshes file stamps for subsequent instant runs.
+`.tastemaker_cache/` holds `check.store`, `validate.store`, and `ryo/findings.bin`. Follow the single-source-of-truth worktree cache discipline in [tastemaker](../tastemaker/SKILL.md#cache-discipline-across-worktrees).

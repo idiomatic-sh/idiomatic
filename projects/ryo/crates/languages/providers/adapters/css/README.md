@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-css
 
-Ryo's canonical zero-copy CSS language provider over Servo's `cssparser` lends live syntax trees through `SyntaxTreeProviderServicePort` and `PolicyServicePort`, exposing pure CSS Syntax Level 3 structure, lexical tokens, numeric/string/name facts, and comments lazily on demand.
+Ryo's canonical zero-copy CSS language provider over Servo's `cssparser` lends live syntax trees through `SyntaxTreeProviderServicePort`, exposing pure CSS Syntax Level 3 structure, lexical tokens, numeric/string/name facts, and comments lazily on demand.
 
 ## Usage example
 

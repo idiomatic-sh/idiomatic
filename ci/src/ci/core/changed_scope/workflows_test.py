@@ -1999,9 +1999,9 @@ def test_a_linux_job_that_builds_rust_without_mold_is_refused() -> None:
 
 def test_documented_ryo_checks_are_selectable() -> None:
     """The documented focused and stacked PR commands must select declared tools and groups."""
-    plan = read(ROOT / "tools/perf/e2e-gate/PLAN.md")
-    _, heading, section = plan.partition("## Local checks for each crate\n")
-    assert heading, "Missing local Ryo check instructions in PLAN.md"
+    skill = read(ROOT / ".agents/skills/ryo/SKILL.md")
+    _, heading, section = skill.partition("## Local checks for each crate\n")
+    assert heading, "Missing local Ryo check instructions in .agents/skills/ryo/SKILL.md"
     instructions = section.split("\n## ", 1)[0]
     assert "From `projects/ryo`" in instructions
     examples = "\n".join(re.findall(r"asymptote check [^`\n]+", instructions))

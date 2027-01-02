@@ -314,7 +314,7 @@ def test_lint_only_products_never_enter_the_verified_set():
 
 
 def test_root_documents_skip_product_jobs_but_fixtures_do_not():
-    assert pull_request("README.md", "tools/perf/e2e-gate/PLAN.md").skips == DECIDED
+    assert pull_request("README.md", "tools/perf/e2e-gate/README.md").skips == DECIDED
     assert pull_request("projects/ryo/crates/engine/tests/fixtures/input.md").products == ("ryo",)
 
 
