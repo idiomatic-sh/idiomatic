@@ -27,8 +27,6 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const DEFAULT_CORPORA_DIR: &str = "/workspaces/corpora";
-const SYNTH_ALLOC_MIN_BYTES: u64 = 256 * 1024;
-const SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE: f64 = 5_000.0;
 const SCRATCH_RETAIN_CAP: usize = 4_096;
 
 /// Raw JSON summary emitted on stdout by a child `e2e-shootout --profile-stages` run.
@@ -440,13 +438,6 @@ enum SuiteFlag {
         refused_files: usize,
         refused_error: Option<String>,
     },
-    AllocThrash {
-        label: &'static str,
-        mode: &'static str,
-        ratio: f64,
-        total_alloc_bytes: u64,
-        source_bytes: u64,
-    },
     LinearityInvalid {
         shape: &'static str,
         mode: &'static str,
@@ -510,16 +501,6 @@ impl fmt::Display for SuiteFlag {
             } => write!(
                 f,
                 "REFUSED: {label} ({mode}) refused {refused_files} file(s): {refused_error:?}"
-            ),
-            Self::AllocThrash {
-                label,
-                mode,
-                ratio,
-                total_alloc_bytes,
-                source_bytes,
-            } => write!(
-                f,
-                "ALLOC_THRASH: {label} ({mode}) {ratio:.1}x alloc_bytes/source_bytes > ceiling {SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE:.1}x (alloc_bytes={total_alloc_bytes}, source_bytes={source_bytes})"
             ),
             Self::LinearityInvalid {
                 shape,
@@ -679,7 +660,7 @@ impl SingleFileRunner {
         let full = repo.join(rel);
         let Ok(meta) = fs::metadata(&full) else {
             println!(
-                "| {label} | {mode} | — | — | **MISSING** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
+                "| {label} | {mode} | — | — | **MISSING** | — | — | — | — | — | — | — | — | — | — | — | — | — | — |"
             );
             if !self.skip_real || !label.starts_with("real/") {
                 self.flags.push(SuiteFlag::MissingCorpus {
@@ -701,7 +682,7 @@ impl SingleFileRunner {
         match self.run_single(mode, repo, rel, &list_file, None)? {
             SingleFileOutcome::TimedOut => {
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | — | **TIMEOUT >{}s** | — | — | — | — | — | — | — | — | — | — | — | — | — |",
+                    "| {label} | {mode} | {sz_mb:.2} | — | **TIMEOUT >{}s** | — | — | — | — | — | — | — | — | — | — | — | — | — | — |",
                     self.timeout_secs
                 );
                 self.flags.push(SuiteFlag::Timeout {
@@ -712,7 +693,7 @@ impl SingleFileRunner {
             }
             SingleFileOutcome::ExitCode(rc) => {
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={rc}** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
+                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={rc}** | — | — | — | — | — | — | — | — | — | — | — | — | — | — |"
                 );
                 self.flags.push(SuiteFlag::ExitErr {
                     label,
@@ -722,7 +703,7 @@ impl SingleFileRunner {
             }
             SingleFileOutcome::BadMetrics(err) => {
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={err}** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
+                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={err}** | — | — | — | — | — | — | — | — | — | — | — | — | — | — |"
                 );
                 self.flags.push(SuiteFlag::ExitErr {
                     label,
@@ -732,7 +713,7 @@ impl SingleFileRunner {
             }
             SingleFileOutcome::VerifyFailed(err) => {
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={err}** | — | — | — | — | — | — | — | — | — | — | — | — | — |"
+                    "| {label} | {mode} | {sz_mb:.2} | — | **ERR rc={err}** | — | — | — | — | — | — | — | — | — | — | — | — | — | — |"
                 );
                 self.flags.push(SuiteFlag::ExitErr {
                     label,
@@ -748,11 +729,12 @@ impl SingleFileRunner {
                 } else {
                     0.0
                 };
+                let alloc_per_src = alloc_bytes_per_source_byte(meta.len(), m.total_alloc_bytes);
                 let rss = m.peak_rss_mb;
                 let rss_per_mb = rss / sz_mb.max(0.5);
                 let is_synerr = label.split_once("synerr").is_some();
                 println!(
-                    "| {label} | {mode} | {sz_mb:.2} | {} | {run_ms:.1} | {mbps:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {other_ms:.1} | {} | {:.1} | {rss:.1} | {rss_per_mb:.1}x | {} |",
+                    "| {label} | {mode} | {sz_mb:.2} | {} | {run_ms:.1} | {mbps:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {other_ms:.1} | {} | {:.1} | {alloc_per_src:.1}x | {rss:.1} | {rss_per_mb:.1}x | {} |",
                     m.tally_evaluated,
                     m.parse_ms,
                     m.projection_ms,
@@ -780,49 +762,19 @@ impl SingleFileRunner {
                         });
                     }
                 }
-                if let Some(ratio) =
-                    synth_alloc_thrash_ratio(label, meta.len(), m.total_alloc_bytes)
-                {
-                    self.flags.push(SuiteFlag::AllocThrash {
-                        label,
-                        mode,
-                        ratio,
-                        total_alloc_bytes: m.total_alloc_bytes,
-                        source_bytes: meta.len(),
-                    });
-                }
             }
         }
         Ok(())
     }
 }
 
-fn synth_alloc_thrash_ratio(label: &str, source_bytes: u64, total_alloc_bytes: u64) -> Option<f64> {
-    if !label.starts_with("synth/") || source_bytes < SYNTH_ALLOC_MIN_BYTES {
-        return None;
+/// Compute `alloc_bytes / source_bytes` for torture table reporting (ratcheting lives in Asymptote BMF).
+fn alloc_bytes_per_source_byte(source_bytes: u64, total_alloc_bytes: u64) -> f64 {
+    if source_bytes == 0 {
+        0.0
+    } else {
+        (total_alloc_bytes as f64) / (source_bytes as f64)
     }
-    let ratio = (total_alloc_bytes as f64) / (source_bytes as f64);
-    (ratio > SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE).then_some(ratio)
-}
-
-/// Fail-closed ceiling on `alloc_bytes / source_bytes` for synthetic torture shapes (`>= 256 KiB`).
-///
-/// Catches allocator thrash regressions (e.g. inner-loop `shrink_to` churn producing 29,000x-42,000x
-/// allocation ratios) while allowing normal full-pack runs (~1,500x on 300-500 KB files).
-#[cfg(test)]
-fn check_synth_alloc_thrash(
-    label: &str,
-    mode: &str,
-    source_bytes: u64,
-    total_alloc_bytes: u64,
-) -> Option<String> {
-    let ratio = synth_alloc_thrash_ratio(label, source_bytes, total_alloc_bytes)?;
-    let mut msg = String::with_capacity(160);
-    write!(
-        &mut msg,
-        "ALLOC_THRASH: {label} ({mode}) {ratio:.1}x alloc_bytes/source_bytes > ceiling {SYNTH_MAX_ALLOC_BYTES_PER_SOURCE_BYTE:.1}x (alloc_bytes={total_alloc_bytes}, source_bytes={source_bytes})"
-    ).unwrap_or(());
-    Some(msg)
 }
 
 /// Entry point for `e2e-shootout torture`.
@@ -846,10 +798,10 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
     let mut runner = SingleFileRunner::new(binary.clone(), cli.timeout_secs, cli.skip_real);
 
     println!(
-        "| Torture Case | Mode | Size (MB) | Eval | Run (ms) | MB/s | Parse | Proj | Sem | Screen | Match | Eval/Pub | Other | Allocs | Alloc (KB) | RSS (MB) | RSS/MB | Hits |"
+        "| Torture Case | Mode | Size (MB) | Eval | Run (ms) | MB/s | Parse | Proj | Sem | Screen | Match | Eval/Pub | Other | Allocs | Alloc (KB) | Alloc/Src | RSS (MB) | RSS/MB | Hits |"
     );
     println!(
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
     );
 
     let mut case_idx = 0_usize;
@@ -1022,9 +974,7 @@ pub(crate) fn run_torture_suite(args: &[String]) -> Result<(), String> {
     println!();
     println!("### Gate Summary");
     if gate_flags.is_empty() {
-        println!(
-            "- All gates OK (no ALLOC_THRASH, PARITY, WARM_CACHE_REPLAY, REFUSED, or TIMEOUT/ERR flags)."
-        );
+        println!("- All gates OK (no PARITY, WARM_CACHE_REPLAY, REFUSED, or TIMEOUT/ERR flags).");
         Ok(())
     } else {
         for flag in &gate_flags {

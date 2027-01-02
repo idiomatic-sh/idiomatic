@@ -35,9 +35,9 @@ ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../tools/pe
 tempfile.workspace = true
 tokio.workspace = true
 
-[[test]]
+[[bench]]
 name = "allocations"
-path = "tests/allocations/main.rs"
+path = "benches/allocations/main.rs"
 harness = false
 
 [[test]]

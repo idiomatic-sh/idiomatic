@@ -1645,12 +1645,15 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     ]
     assert by_id["bench"]["groups"] == ["benchmarks"]
     assert by_id["bench"]["output"] == "bmf"
+    assert by_id["bench"]["higher-is-better"] == ["wall_mb_per_s", "cpu_mb_per_s"]
     assert by_id["bench"]["tolerance-percent"] == {
         "wall_s": 25,
         "cpu_s": 25,
         "process_wall_s": 25,
         "process_cpu_s": 25,
         "peak_rss_mb": 20,
+        "wall_mb_per_s": 25,
+        "cpu_mb_per_s": 25,
     }
     assert by_id["check-e2e-gate"]["run"] == [
         "bash",
@@ -2117,7 +2120,7 @@ def test_upfront_groups_prove_each_platform_and_partition_linux_without_duplicat
             seen |= bucket
         expected = members("lint", "check", "clippy", "memory", "python-release")
         expected |= members("dylint", "coverage", "msrv", "clippy-all", "hack", "resolution", "workspace-tests")
-        assert len(expected) == (95 if product == "ryo" else 21)
+        assert len(expected) == (102 if product == "ryo" else 21)
         assert seen & members("cross-os") == {"test-bdd"}
         # Default-feature Nextest compiles all targets on each platform in one pass.
         assert seen | members("cross-os") == (expected - {"check-all-targets"}) | members(perf, "crate-clippy"), product

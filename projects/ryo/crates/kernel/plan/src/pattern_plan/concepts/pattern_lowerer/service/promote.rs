@@ -719,14 +719,16 @@ pub(super) fn promote_exists_predicates_and_demote_dead_operands(
             );
         }
     }
-    let referenced = collect_external_slot_refs(clause, pinned_slots);
-    let mut demote_stack = vec![&mut clause.root];
-    while let Some(shape) = demote_stack.pop() {
-        if let CaptureMode::Operand(slot) = shape.capture
-            && referenced.get(&slot).is_none()
-        {
-            shape.capture = CaptureMode::Local;
+    if !clause.root.edges.is_empty() || matches!(clause.root.capture, CaptureMode::Operand(_)) {
+        let referenced = collect_external_slot_refs(clause, pinned_slots);
+        let mut demote_stack = vec![&mut clause.root];
+        while let Some(shape) = demote_stack.pop() {
+            if let CaptureMode::Operand(slot) = shape.capture
+                && referenced.get(&slot).is_none()
+            {
+                shape.capture = CaptureMode::Local;
+            }
+            demote_stack.extend(shape.edges.iter_mut().rev().map(|edge| &mut edge.target));
         }
-        demote_stack.extend(shape.edges.iter_mut().rev().map(|edge| &mut edge.target));
     }
 }

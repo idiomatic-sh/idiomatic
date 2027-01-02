@@ -1,0 +1,98 @@
+description = "Cargo must discover or declare each domain contract test target and allocation benchmark target in its own package."
+why = "A module chain rooted in a test or benchmark file cannot exercise a single case if Cargo skips that file or maps its target name elsewhere."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let nested = capture(from=files, path="path", pattern="{*root}/tests/{target}.rs", captures=["root","target"]);
+let local = capture(from=files, path="path", pattern="tests/{target}.rs", captures=["target"]);
+let local-tests = extend(from=local, values={"root": "/"});
+let runners = union(left=nested, right=local-tests);
+let members = capture(from=files, path="path", pattern="{*root}/Cargo.toml", captures=["root"]);
+let base = select * from files where path = "Cargo.toml";
+let local-package = extend(from=base, values={"root": "/"});
+let manifests = union(left=members, right=local-package);
+let suites = select r.path as path, r.target as target, m.path as manifest from runners as r join manifests as m on r.root = m.root;
+let docs = select id from "syntax-tree" where kind = "toml" and text = "";
+let entries = project(from="entry", columns=["file","owner","occurrence","key","text","decoded"]);
+let headings = select e.file as file, e.occurrence as occurrence, e.key as key from entries as e join docs as d on e.owner = d.id;
+let packages-by-file = select h.file as file, m.id as id from headings as h join "mapping" as m on h.occurrence = m.owner where h.key = "package";
+let disabled = select p.file as manifest from packages-by-file as p join entries as e on p.id = e.owner where e.key = "autotests" and e.text = "false";
+let elements = select s.occurrence as element from headings as h join "sequence-element" as s on h.occurrence = s.owner where h.key = "test";
+let tests = select m.id as id from elements as s join "mapping" as m on s.element = m.owner where m.kind = "sequence-member";
+let named = select e.file as manifest, e.owner as id, e.decoded as target from entries as e join tests as t on e.owner = t.id where e.key = "name";
+let paths = select owner as id, decoded from entries where key = "path";
+let normalized = replace(from=paths, text="decoded", pattern="^[.]/", replacement="", output="relative");
+let implicit = antijoin(left=named, right=paths, left-on=["id"], right-on=["id"]);
+let explicit = select n.manifest as manifest, n.id as id, n.target as target from named as n join normalized as p on n.id = p.id where p.relative = concat("tests/", n.target, ".rs");
+let correct = union(left=implicit, right=explicit);
+let automatic = antijoin(left=suites, right=disabled, left-on=["manifest"], right-on=["manifest"]);
+let mappings = select n.manifest as manifest, p.relative as relative from named as n join normalized as p on n.id = p.id;
+let claimed = select m.manifest as manifest, r.target as target from mappings as m join suites as r on m.manifest = r.manifest where m.relative = concat("tests/", r.target, ".rs");
+let unclaimed = antijoin(left=automatic, right=claimed, left-on=["manifest","target"], right-on=["manifest","target"]);
+let discovered = antijoin(left=unclaimed, right=named, left-on=["manifest","target"], right-on=["manifest","target"]);
+let required = antijoin(left=suites, right=discovered, left-on=["path"], right-on=["path"]);
+let missing-tests = antijoin(left=required, right=correct, left-on=["manifest","target"], right-on=["manifest","target"]);
+
+let nested-alloc = capture(from=files, path="path", pattern="{*root}/benches/allocations/main.rs", captures=["root"]);
+let local-alloc-raw = select * from files where path = "benches/allocations/main.rs";
+let local-alloc = extend(from=local-alloc-raw, values={"root": "/"});
+let alloc-files = union(left=nested-alloc, right=local-alloc);
+let alloc-suites = select a.path as path, m.path as manifest from alloc-files as a join manifests as m on a.root = m.root;
+let alloc-suites-tagged = extend(from=alloc-suites, values={"target": "allocations"});
+let bench-elems = select s.occurrence as element from headings as h join "sequence-element" as s on h.occurrence = s.owner where h.key = "bench";
+let benches = select m.id as id from bench-elems as s join "mapping" as m on s.element = m.owner where m.kind = "sequence-member";
+let bench-alloc = select e.file as manifest, e.owner as id from entries as e join benches as b on e.owner = b.id where e.key = "name" and e.decoded = "allocations";
+let bench-alloc-path = select b.manifest as manifest, b.id as id from bench-alloc as b join normalized as p on b.id = p.id where p.relative = "benches/allocations/main.rs";
+let bench-alloc-ok = select b.manifest as manifest from bench-alloc-path as b join entries as e on b.id = e.owner where e.key = "harness" and e.text = "false";
+let missing-allocs = antijoin(left=alloc-suites-tagged, right=bench-alloc-ok, left-on=["manifest"], right-on=["manifest"]);
+
+let missing = union(left=missing-tests, right=missing-allocs);
+emit missing subject "path" key("target");
+'''
+[diagnostic]
+primary = "path"
+message = "Cargo does not select {path} as the {target} target"
+help = 'In {manifest}, declare [[test]] name = "contracts" (for tests/contracts.rs) or [[bench]] name = "allocations", path = "benches/allocations/main.rs", harness = false (for benches/allocations/main.rs).'
+
+[given]
+include = ["**/Cargo.toml", "**/tests/*.rs", "**/benches/allocations/main.rs"]
+
+[[scenarios]]
+id = "discovery"
+scenario = "Cargo auto-discovers an ordinary integration test and explicit allocation bench passes."
+given.files.'box/Cargo.toml' = '''
+[package]
+[[bench]]
+name = "allocations"
+path = "benches/allocations/main.rs"
+harness = false
+'''
+given.files.'box/tests/contracts.rs' = 'mod suites;'
+given.files.'box/benches/allocations/main.rs' = 'mod suites;'
+
+[[scenarios]]
+id = "missing-local"
+scenario = "A neighboring package cannot register the disabled package's target."
+given.files.'left/Cargo.toml' = '''
+[package]
+autotests = false
+'''
+given.files.'right/Cargo.toml' = '''
+[[test]]
+name = "contracts"
+'''
+given.files.'left/tests/contracts.rs' = 'mod suites;'
+then.findings = [{ path = "left/tests/contracts.rs" }]
+
+[[scenarios]]
+id = "missing-alloc-bench"
+scenario = "An allocation benchmark without [[bench]] harness = false is flagged."
+given.files.'Cargo.toml' = '''
+[package]
+autobenches = false
+[[bench]]
+name = "allocations"
+path = "benches/other.rs"
+harness = false
+'''
+given.files.'benches/allocations/main.rs' = 'mod suites;'
+then.findings = [{ path = "benches/allocations/main.rs" }]

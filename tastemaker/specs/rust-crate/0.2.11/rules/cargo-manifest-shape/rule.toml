@@ -1,0 +1,511 @@
+description = "A crate's `Cargo.toml` inherits workspace metadata (`version`, `edition`, `rust-version`, `license`, `repository`) and sets `autobenches = false`, inherits `[lints] workspace = true` or declares a full workspace-mirror override (`[lints.rust]` with `unsafe_code = \"forbid\"`, `[lints.clippy]`, and `[lints.rustdoc]` denying all required workspace lints), declares `[[bench]]` `name = \"performance\"`, `path = \"benches/performance.rs\"`, `harness = false` when `benches/performance.rs` exists and `[[test]] name = \"bdd\"` `harness = false` when `tests/bdd.rs` exists, and its `README.md` first-line H1 heading matches `[package] name`."
+why = "Verifies package metadata, full workspace inheritance, bench/bdd target registration, and README first-line H1 title consistency directly from each crate's own `Cargo.toml` without mirroring `package`, `library`, `binary`, or `distribution` parameters in `tastemaker.toml`."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let manifests = select path as file from files where glob_any(path, "{Cargo.toml,**/Cargo.toml}");
+let docs = select id, file from "syntax-tree" where kind = "toml" and text = "";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "text"]);
+
+let pkg-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "package";
+let pkg-tables = select l.file as file, r.id as table from pkg-keys as l join "mapping" as r on l.occurrence = r.owner;
+let pkg-names = select l.file as file, r.decoded as name from pkg-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded != "";
+let missing-name = antijoin(left=manifests, right=pkg-names, left-on=["file"], right-on=["file"]);
+let missing-name-f = extend(from=missing-name, values={"problem": "is missing `[package] name`"});
+
+let pkg-sub-keys = select l.file as file, r.occurrence as occurrence, r.key as key from pkg-tables as l join entries as r on l.table = r.owner where glob_any(r.key, "{version,edition,rust-version,license,repository}");
+let pkg-sub-maps = select l.file as file, l.key as key, r.id as map_id from pkg-sub-keys as l join "mapping" as r on l.occurrence = r.owner;
+let pkg-ws-true = select l.file as file, l.key as key from pkg-sub-maps as l join entries as r on l.map_id = r.owner where r.key = "workspace" and r.text = "true";
+
+let has-ver-ws = select file from pkg-ws-true where key = "version";
+let missing-ver-ws = antijoin(left=manifests, right=has-ver-ws, left-on=["file"], right-on=["file"]);
+let missing-ver-f = extend(from=missing-ver-ws, values={"problem": "must inherit `version.workspace = true` under `[package]`"});
+
+let has-ed-ws = select file from pkg-ws-true where key = "edition";
+let missing-ed-ws = antijoin(left=manifests, right=has-ed-ws, left-on=["file"], right-on=["file"]);
+let missing-ed-f = extend(from=missing-ed-ws, values={"problem": "must inherit `edition.workspace = true` under `[package]`"});
+
+let has-rv-ws = select file from pkg-ws-true where key = "rust-version";
+let missing-rv-ws = antijoin(left=manifests, right=has-rv-ws, left-on=["file"], right-on=["file"]);
+let missing-rv-f = extend(from=missing-rv-ws, values={"problem": "must inherit `rust-version.workspace = true` under `[package]`"});
+
+let has-lic-ws = select file from pkg-ws-true where key = "license";
+let missing-lic-ws = antijoin(left=manifests, right=has-lic-ws, left-on=["file"], right-on=["file"]);
+let missing-lic-f = extend(from=missing-lic-ws, values={"problem": "must inherit `license.workspace = true` under `[package]`"});
+
+let has-repo-ws = select file from pkg-ws-true where key = "repository";
+let missing-repo-ws = antijoin(left=manifests, right=has-repo-ws, left-on=["file"], right-on=["file"]);
+let missing-repo-f = extend(from=missing-repo-ws, values={"problem": "must inherit `repository.workspace = true` under `[package]`"});
+
+let pkg-autobenches = select l.file as file from pkg-tables as l join entries as r on l.table = r.owner where r.key = "autobenches" and r.text = "false";
+let missing-autobenches = antijoin(left=manifests, right=pkg-autobenches, left-on=["file"], right-on=["file"]);
+let missing-autobenches-f = extend(from=missing-autobenches, values={"problem": "must set `autobenches = false` under `[package]`"});
+
+let lints-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "lints";
+let lints-tables = select l.file as file, r.id as table from lints-keys as l join "mapping" as r on l.occurrence = r.owner;
+let lints-ws = select l.file as file from lints-tables as l join entries as r on l.table = r.owner where r.key = "workspace" and r.text = "true";
+let lints-sub-keys = select l.file as file, r.key as group, r.occurrence as occurrence from lints-tables as l join entries as r on l.table = r.owner where glob_any(r.key, "{rust,clippy,rustdoc}");
+let lints-sub-tables = select l.file as file, l.group as group, r.id as table from lints-sub-keys as l join "mapping" as r on l.occurrence = r.owner;
+let lints-sub-entries = select l.file as file, l.group as group, r.key as lint, r.decoded as val, r.occurrence as occurrence from lints-sub-tables as l join entries as r on l.table = r.owner;
+let lint-inline-maps = select l.file as file, l.group as group, l.lint as lint, r.id as map_id from lints-sub-entries as l join "mapping" as r on l.occurrence = r.owner;
+let lint-inline-levels = select l.file as file, l.group as group, l.lint as lint, r.decoded as val from lint-inline-maps as l join entries as r on l.map_id = r.owner where r.key = "level";
+let lint-direct-levels = select file, group, lint, val from lints-sub-entries where val != "";
+let lint-levels = union(left=lint-direct-levels, right=lint-inline-levels);
+let lint-denied = select file, group, lint from lint-levels where val = "deny";
+let has-rust-unsafe = select file from lint-levels where group = "rust" and lint = "unsafe_code" and val = "forbid";
+let rust-deny-hits = select file, lint from lint-denied where group = "rust" and glob_any(lint, "{unknown_lints,dead_code,private_interfaces,unnameable_types,unused_must_use,unfulfilled_lint_expectations}");
+let rust-deny-counts = group-count(from=rust-deny-hits, keys=["file"], distinct="lint", count="n");
+let has-all-rust-deny = select file from rust-deny-counts where n = 6;
+let clippy-deny-hits = select file, lint from lint-denied where group = "clippy" and glob_any(lint, "{wildcard_enum_match_arm,as_conversions,unwrap_used,expect_used,mod_module_files,correctness,large_enum_variant,large_stack_arrays,needless_collect,unnecessary_to_owned,inefficient_to_string,cloned_instead_of_copied,missing_errors_doc,missing_panics_doc,ignore_without_reason}");
+let clippy-deny-counts = group-count(from=clippy-deny-hits, keys=["file"], distinct="lint", count="n");
+let has-all-clippy-deny = select file from clippy-deny-counts where n = 15;
+let rustdoc-deny-hits = select file, lint from lint-denied where group = "rustdoc" and glob_any(lint, "{missing_crate_level_docs,broken_intra_doc_links,private_intra_doc_links,bare_urls,invalid_codeblock_attributes,invalid_rust_codeblocks,invalid_html_tags,redundant_explicit_links,unescaped_backticks}");
+let rustdoc-deny-counts = group-count(from=rustdoc-deny-hits, keys=["file"], distinct="lint", count="n");
+let has-all-rustdoc-deny = select file from rustdoc-deny-counts where n = 9;
+let lm1 = select l.file as file from has-rust-unsafe as l join has-all-rust-deny as r on l.file = r.file;
+let lm2 = select l.file as file from lm1 as l join has-all-clippy-deny as r on l.file = r.file;
+let lints-mirror = select l.file as file from lm2 as l join has-all-rustdoc-deny as r on l.file = r.file;
+let lints-ok = union(left=lints-ws, right=lints-mirror);
+let missing-lints = antijoin(left=manifests, right=lints-ok, left-on=["file"], right-on=["file"]);
+let missing-lints-f = extend(from=missing-lints, values={"problem": "must inherit `[lints] workspace = true` or declare a full workspace-mirror `[lints.rust]`/`[lints.clippy]`/`[lints.rustdoc]` override (with `unsafe_code = forbid` and all required deny lints)"});
+
+let manifest-nested = capture(from=manifests, path="file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let manifest-root-raw = select file from manifests where file = "Cargo.toml";
+let manifest-root = extend(from=manifest-root-raw, values={"dir": "."});
+let manifest-dirs = union(left=manifest-nested, right=manifest-root);
+
+let bench-files-nested = capture(from=files, path="path", pattern="{*dir}/benches/performance.rs", captures=["dir"]);
+let bench-files-root-raw = select path from files where path = "benches/performance.rs";
+let bench-files-root = extend(from=bench-files-root-raw, values={"dir": "."});
+let bench-dirs = union(left=bench-files-nested, right=bench-files-root);
+let needs-bench = select l.file as file from manifest-dirs as l join bench-dirs as r on l.dir = r.dir;
+
+let bench-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "bench";
+let bench-elems = select l.file as file, r.occurrence as elem from bench-keys as l join "sequence-element" as r on l.occurrence = r.owner;
+let bench-tables = select l.file as file, r.id as table from bench-elems as l join "mapping" as r on l.elem = r.owner;
+let bench-perf = select l.file as file, l.table as table from bench-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded = "performance";
+let bench-path = select l.file as file, l.table as table from bench-perf as l join entries as r on l.table = r.owner where r.key = "path" and r.decoded = "benches/performance.rs";
+let bench-noharness = select l.file as file from bench-path as l join entries as r on l.table = r.owner where r.key = "harness" and r.text = "false";
+let missing-bench = antijoin(left=needs-bench, right=bench-noharness, left-on=["file"], right-on=["file"]);
+let missing-bench-f = extend(from=missing-bench, values={"problem": "has `benches/performance.rs` without `[[bench]]` `name = performance`, `path = benches/performance.rs`, and `harness = false`"});
+
+let alloc-files-nested = capture(from=files, path="path", pattern="{*dir}/benches/allocations/main.rs", captures=["dir"]);
+let alloc-files-root-raw = select path from files where path = "benches/allocations/main.rs";
+let alloc-files-root = extend(from=alloc-files-root-raw, values={"dir": "."});
+let alloc-dirs = union(left=alloc-files-nested, right=alloc-files-root);
+let needs-alloc-bench = select l.file as file from manifest-dirs as l join alloc-dirs as r on l.dir = r.dir;
+
+let bench-alloc = select l.file as file, l.table as table from bench-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded = "allocations";
+let bench-alloc-path = select l.file as file, l.table as table from bench-alloc as l join entries as r on l.table = r.owner where r.key = "path" and r.decoded = "benches/allocations/main.rs";
+let bench-alloc-noharness = select l.file as file from bench-alloc-path as l join entries as r on l.table = r.owner where r.key = "harness" and r.text = "false";
+let missing-alloc-bench = antijoin(left=needs-alloc-bench, right=bench-alloc-noharness, left-on=["file"], right-on=["file"]);
+let missing-alloc-bench-f = extend(from=missing-alloc-bench, values={"problem": "has `benches/allocations/main.rs` without `[[bench]]` `name = allocations`, `path = benches/allocations/main.rs`, and `harness = false`"});
+
+let bdd-files-nested = capture(from=files, path="path", pattern="{*dir}/tests/bdd.rs", captures=["dir"]);
+let bdd-files-root-raw = select path from files where path = "tests/bdd.rs";
+let bdd-files-root = extend(from=bdd-files-root-raw, values={"dir": "."});
+let bdd-dirs = union(left=bdd-files-nested, right=bdd-files-root);
+let needs-bdd = select l.file as file from manifest-dirs as l join bdd-dirs as r on l.dir = r.dir;
+
+let test-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "test";
+let test-elems = select l.file as file, r.occurrence as elem from test-keys as l join "sequence-element" as r on l.occurrence = r.owner;
+let test-tables = select l.file as file, r.id as table from test-elems as l join "mapping" as r on l.elem = r.owner;
+let test-bdd = select l.file as file, l.table as table from test-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded = "bdd";
+let test-noharness = select l.file as file from test-bdd as l join entries as r on l.table = r.owner where r.key = "harness" and r.text = "false";
+let missing-bdd = antijoin(left=needs-bdd, right=test-noharness, left-on=["file"], right-on=["file"]);
+let missing-bdd-f = extend(from=missing-bdd, values={"problem": "has `tests/bdd.rs` without `[[test]]` `name = bdd` and `harness = false`"});
+
+let readme-files = select path as file from files where glob_any(path, "{README.md,**/README.md}");
+let readme-nested = capture(from=readme-files, path="file", pattern="{*dir}/README.md", captures=["dir"]);
+let readme-root-raw = select file from readme-files where file = "README.md";
+let readme-root = extend(from=readme-root-raw, values={"dir": "."});
+let readme-dirs = union(left=readme-nested, right=readme-root);
+let pkg-named-dirs = select l.dir as dir, r.name as name from manifest-dirs as l join pkg-names as r on l.file = r.file;
+let readme-expected = select l.file as file, r.name as heading from readme-dirs as l join pkg-named-dirs as r on l.dir = r.dir;
+let md-headings = select file, name, span from "defines" where glob_any(file, "{README.md,**/README.md}") and kind = "section" and refinement = "heading";
+let md-heading-bounds = span-bounds(from=md-headings, span="span", start-output="start", end-output="end");
+let first-line-headings = select file, name, span from md-heading-bounds where start = 0;
+let h1-headings = source-matches(from=first-line-headings, span="span", pattern="\A#\s+[^#]", output="matched");
+let readme-ok = select l.file as file from readme-expected as l join h1-headings as r on l.file = r.file and l.heading = r.name;
+let readme-bad = antijoin(left=readme-expected, right=readme-ok, left-on=["file"], right-on=["file"]);
+let readme-bad-rows = project(from=readme-bad, columns=["file"]);
+let readme-bad-f = extend(from=readme-bad-rows, values={"problem": "first line must be `# <package name>` matching `Cargo.toml`"});
+
+let f1 = union(left=missing-name-f, right=missing-ver-f);
+let f2 = union(left=f1, right=missing-ed-f);
+let f3 = union(left=f2, right=missing-rv-f);
+let f4 = union(left=f3, right=missing-lic-f);
+let f5 = union(left=f4, right=missing-repo-f);
+let f6 = union(left=f5, right=missing-autobenches-f);
+let f7 = union(left=f6, right=missing-lints-f);
+let f8 = union(left=f7, right=missing-bench-f);
+let f8b = union(left=f8, right=missing-alloc-bench-f);
+let f9 = union(left=f8b, right=missing-bdd-f);
+let findings = union(left=f9, right=readme-bad-f);
+emit findings subject "file" key("file", "problem");
+'''
+
+[diagnostic]
+primary = "file"
+message = "`{file}` {problem}"
+help = "Inherit `version`, `edition`, `rust-version`, `license`, and `repository` from `[workspace.package]`, set `autobenches = false`, inherit `[lints] workspace = true` (or declare a full workspace-mirror `[lints.rust]`/`[lints.clippy]`/`[lints.rustdoc]` override), register `[[bench]]` (`path = \"benches/performance.rs\"`) and `[[test]]` (`name = \"bdd\"`), and start `README.md` on line 1 with `# <package name>`."
+
+[given]
+include = ['Cargo.toml', '**/Cargo.toml', 'README.md', '**/README.md', 'benches/performance.rs', '**/benches/performance.rs', 'benches/allocations/main.rs', '**/benches/allocations/main.rs', 'tests/bdd.rs', '**/tests/bdd.rs']
+
+[[scenarios]]
+id = 'consistent-manifest-and-readme-pass'
+scenario = 'A crate with full workspace inheritance, autobenches = false, matching bench/bdd targets, and line-1 H1 README heading passes.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[[test]]
+name = "bdd"
+harness = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true
+'''
+given.files.'README.md' = '''
+# demo-app
+
+Demo app.
+'''
+given.files.'benches/performance.rs' = 'fn main() {}'
+given.files.'tests/bdd.rs' = 'fn main() {}'
+
+[[scenarios]]
+id = 'missing-ws-inheritance-bench-path-and-non-h1-line1-readme-fail'
+scenario = 'Missing workspace inheritance, missing [[bench]] path, and a README whose matching heading is H2 or buried on a later line are all reported.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+autobenches = false
+
+[[bench]]
+name = "performance"
+harness = false
+
+[lints]
+workspace = true
+'''
+given.files.'README.md' = '''
+## demo-app
+
+Intro before buried heading.
+
+# demo-app
+'''
+given.files.'benches/performance.rs' = 'fn main() {}'
+then.findings = [
+  { path = 'Cargo.toml' },
+  { path = 'Cargo.toml' },
+  { path = 'Cargo.toml' },
+  { path = 'README.md' },
+]
+
+[[scenarios]]
+id = 'explicit-workspace-mirror-lints-override-passes'
+scenario = 'A crate declaring explicit [lints.rust], [lints.clippy], and [lints.rustdoc] tables with unsafe_code = "forbid" and every required workspace deny lint passes.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lints.rust]
+unsafe_code = "forbid"
+unknown_lints = "deny"
+dead_code = "deny"
+private_interfaces = "deny"
+unnameable_types = "deny"
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+as_conversions = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+mod_module_files = "deny"
+correctness = { level = "deny", priority = -1 }
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+needless_collect = "deny"
+unnecessary_to_owned = "deny"
+inefficient_to_string = "deny"
+cloned_instead_of_copied = "deny"
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+ignore_without_reason = "deny"
+
+[lints.rustdoc]
+missing_crate_level_docs = "deny"
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+redundant_explicit_links = "deny"
+unescaped_backticks = "deny"
+'''
+given.files.'README.md' = '''
+# demo-app
+
+Demo app.
+'''
+
+[[scenarios]]
+id = 'incomplete-lints-override-missing-unsafe-code-or-deny-lint-fails'
+scenario = 'An explicit [lints] override that omits unsafe_code or drops any required workspace deny lint fails loudly.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lints.rust]
+unknown_lints = "deny"
+dead_code = "deny"
+private_interfaces = "deny"
+unnameable_types = "deny"
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+as_conversions = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+mod_module_files = "deny"
+correctness = { level = "deny", priority = -1 }
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+needless_collect = "deny"
+unnecessary_to_owned = "deny"
+inefficient_to_string = "deny"
+cloned_instead_of_copied = "deny"
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+ignore_without_reason = "deny"
+
+[lints.rustdoc]
+missing_crate_level_docs = "deny"
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+redundant_explicit_links = "deny"
+unescaped_backticks = "deny"
+'''
+given.files.'README.md' = '''
+# demo-app
+
+Demo app.
+'''
+then.findings = [
+  { path = 'Cargo.toml' },
+]
+
+[[scenarios]]
+id = 'explicit-lints-override-with-unsafe-code-allow-or-deny-fails'
+scenario = 'Any crate (including an adapter crate with [dependencies]) that weakens unsafe_code to "allow" or "deny" fails loudly.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[dependencies]
+foreign = "1.0"
+
+[lints.rust]
+unsafe_code = "deny"
+unknown_lints = "deny"
+dead_code = "deny"
+private_interfaces = "deny"
+unnameable_types = "deny"
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+as_conversions = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+mod_module_files = "deny"
+correctness = { level = "deny", priority = -1 }
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+needless_collect = "deny"
+unnecessary_to_owned = "deny"
+inefficient_to_string = "deny"
+cloned_instead_of_copied = "deny"
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+ignore_without_reason = "deny"
+
+[lints.rustdoc]
+missing_crate_level_docs = "deny"
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+redundant_explicit_links = "deny"
+unescaped_backticks = "deny"
+'''
+given.files.'README.md' = '''
+# demo-app
+
+Demo app.
+'''
+given.files.'crates/ext/adapters/demo/binding/Cargo.toml' = '''
+[package]
+name = "demo-binding"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[dependencies]
+foreign = "1.0"
+
+[lints.rust]
+unsafe_code = "allow"
+unknown_lints = "deny"
+dead_code = "deny"
+private_interfaces = "deny"
+unnameable_types = "deny"
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+as_conversions = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+mod_module_files = "deny"
+correctness = { level = "deny", priority = -1 }
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+needless_collect = "deny"
+unnecessary_to_owned = "deny"
+inefficient_to_string = "deny"
+cloned_instead_of_copied = "deny"
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+ignore_without_reason = "deny"
+
+[lints.rustdoc]
+missing_crate_level_docs = "deny"
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+redundant_explicit_links = "deny"
+unescaped_backticks = "deny"
+'''
+given.files.'crates/ext/adapters/demo/binding/README.md' = '''
+# demo-binding
+
+Demo adapter binding.
+'''
+then.findings = [
+  { path = 'Cargo.toml' },
+  { path = 'crates/ext/adapters/demo/binding/Cargo.toml' },
+]
+
+[[scenarios]]
+id = 'incomplete-lints-override-missing-rustdoc-deny-lint-fails'
+scenario = 'An explicit [lints] override that declares unsafe_code but drops a required deny lint (e.g. broken_intra_doc_links) fails loudly.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lints.rust]
+unsafe_code = "forbid"
+unknown_lints = "deny"
+dead_code = "deny"
+private_interfaces = "deny"
+unnameable_types = "deny"
+unused_must_use = "deny"
+unfulfilled_lint_expectations = "deny"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
+as_conversions = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+mod_module_files = "deny"
+correctness = { level = "deny", priority = -1 }
+large_enum_variant = "deny"
+large_stack_arrays = "deny"
+needless_collect = "deny"
+unnecessary_to_owned = "deny"
+inefficient_to_string = "deny"
+cloned_instead_of_copied = "deny"
+missing_errors_doc = "deny"
+missing_panics_doc = "deny"
+ignore_without_reason = "deny"
+
+[lints.rustdoc]
+missing_crate_level_docs = "deny"
+private_intra_doc_links = "deny"
+bare_urls = "deny"
+invalid_codeblock_attributes = "deny"
+invalid_rust_codeblocks = "deny"
+invalid_html_tags = "deny"
+redundant_explicit_links = "deny"
+unescaped_backticks = "deny"
+'''
+given.files.'README.md' = '''
+# demo-app
+
+Demo app.
+'''
+then.findings = [
+  { path = 'Cargo.toml' },
+]

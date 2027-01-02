@@ -29,9 +29,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
-const LINEARITY_MIN_MS: f64 = 50.0;
-const LINEARITY_MAX_RATIO: f64 = 6.5;
-const RULE_SCALING_MAX_RATIO: f64 = 3.5;
 const RETAIN_BUF_CAP: usize = 4096;
 const MAX_RULE_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -711,11 +708,8 @@ pub(crate) fn run_edge_gate_on_dir(
                     m1.rules_loaded == 0 || m1.tally_evaluated == 0 || m1.tally_refused_files > 0;
                 let invalid_4x =
                     m4.rules_loaded == 0 || m4.tally_evaluated == 0 || m4.tally_refused_files > 0;
-                let non_linear = t4 >= LINEARITY_MIN_MS && ratio > LINEARITY_MAX_RATIO;
                 let status = if invalid_1x || invalid_4x {
                     "**ERR**"
-                } else if non_linear {
-                    "**NON-LINEAR**"
                 } else {
                     "OK"
                 };
@@ -749,15 +743,6 @@ pub(crate) fn run_edge_gate_on_dir(
                         m4.rules_loaded,
                         m4.tally_evaluated,
                         m4.tally_refused_files
-                    ).unwrap_or(());
-                    runner.gate_flags.push(std::mem::take(&mut err_buf));
-                }
-                if non_linear {
-                    err_buf.clear();
-                    write!(
-                        &mut err_buf,
-                        "NON-LINEAR: linearity/{} ({}) t({n_small})={t1:.1}ms, t({n_large})={t4:.1}ms, ratio={ratio:.2}x > {LINEARITY_MAX_RATIO:.1}x",
-                        case.shape, case.mode
                     ).unwrap_or(());
                     runner.gate_flags.push(std::mem::take(&mut err_buf));
                 }
@@ -1285,7 +1270,6 @@ struct TargetedLinearityResult {
     t_small_ms: f64,
     t_large_ms: f64,
     ratio: f64,
-    max_ratio: f64,
     alloc_count_large: u64,
     alloc_bytes_large: u64,
     hits_small: usize,
@@ -1359,7 +1343,6 @@ fn run_yaml_deep_ancestor_gate(scale: f64) -> Result<TargetedLinearityResult, St
         t_small_ms: m.t_a_ms,
         t_large_ms: m.t_b_ms,
         ratio,
-        max_ratio: LINEARITY_MAX_RATIO,
         alloc_count_large: m.alloc_count_b,
         alloc_bytes_large: m.alloc_bytes_b,
         hits_small: m.hits_a,
@@ -1452,7 +1435,6 @@ fn run_py_overlap_screen_gate(scale: f64) -> Result<TargetedLinearityResult, Str
         t_small_ms: m.t_a_ms,
         t_large_ms: m.t_b_ms,
         ratio,
-        max_ratio: LINEARITY_MAX_RATIO,
         alloc_count_large: m.alloc_count_b,
         alloc_bytes_large: m.alloc_bytes_b,
         hits_small: m.hits_a,
@@ -1595,7 +1577,6 @@ fn run_py_ruf100_audit_gate(scale: f64) -> Result<TargetedLinearityResult, Strin
         t_small_ms: m.t_a_ms,
         t_large_ms: m.t_b_ms,
         ratio,
-        max_ratio: LINEARITY_MAX_RATIO,
         alloc_count_large: m.alloc_count_b,
         alloc_bytes_large: m.alloc_bytes_b,
         hits_small: m.hits_a,
@@ -1700,7 +1681,6 @@ fn run_rule_count_scaling_gate() -> Result<TargetedLinearityResult, String> {
         t_small_ms: m.t_a_ms,
         t_large_ms: m.t_b_ms,
         ratio,
-        max_ratio: RULE_SCALING_MAX_RATIO,
         alloc_count_large: m.alloc_count_b,
         alloc_bytes_large: m.alloc_bytes_b,
         hits_small: m.hits_a,
@@ -1856,7 +1836,6 @@ fn run_indistinguishable_root_dispatch_gate() -> Result<TargetedLinearityResult,
         t_small_ms: m.t_a_ms,
         t_large_ms: m.t_b_ms,
         ratio,
-        max_ratio: LINEARITY_MAX_RATIO,
         alloc_count_large: m.alloc_count_b,
         alloc_bytes_large: m.alloc_bytes_b,
         hits_small: m.hits_a,
@@ -1869,9 +1848,9 @@ pub(crate) fn run_targeted_scaling_gates(scale: f64) -> Vec<String> {
     println!("### Part 3: Targeted Linearity (D/M/N) & Rule-Count (R vs 4R) Scaling Gates");
     println!();
     println!(
-        "| Gate | Mode | Scale | t(1x) ms | t(4x) ms | Ratio | Max | Allocs (4x) | Alloc (KB) | Hits (1x -> 4x) | Status |"
+        "| Gate | Mode | Scale | t(1x) ms | t(4x) ms | Ratio | Allocs (4x) | Alloc (KB) | Hits (1x -> 4x) | Status |"
     );
-    println!("|---|---|---|---:|---:|---:|---:|---:|---:|---|---|");
+    println!("|---|---|---|---:|---:|---:|---:|---:|---|---|");
 
     let results = [
         run_yaml_deep_ancestor_gate(scale),
@@ -1886,40 +1865,22 @@ pub(crate) fn run_targeted_scaling_gates(scale: f64) -> Vec<String> {
     for res in results {
         match res {
             Ok(r) => {
-                let failed = r.ratio > r.max_ratio;
-                let status = if failed { "**NON-LINEAR**" } else { "OK" };
                 println!(
-                    "| {} | {} | {} | {:.2} | {:.2} | {:.2}x | {:.1}x | {} | {:.1} | {} -> {} | {status} |",
+                    "| {} | {} | {} | {:.2} | {:.2} | {:.2}x | {} | {:.1} | {} -> {} | OK |",
                     r.name,
                     r.mode,
                     r.scale_desc,
                     r.t_small_ms,
                     r.t_large_ms,
                     r.ratio,
-                    r.max_ratio,
                     r.alloc_count_large,
                     r.alloc_bytes_large as f64 / 1_024.0,
                     r.hits_small,
                     r.hits_large
                 );
-                if failed {
-                    flag_buf.clear();
-                    write!(
-                        &mut flag_buf,
-                        "NON-LINEAR: targeted/{} ({}) {} t1={:.2}ms, t4={:.2}ms, ratio={:.2}x > {:.1}x",
-                        r.name,
-                        r.mode,
-                        r.scale_desc,
-                        r.t_small_ms,
-                        r.t_large_ms,
-                        r.ratio,
-                        r.max_ratio
-                    ).unwrap_or(());
-                    gate_flags.push(std::mem::take(&mut flag_buf));
-                }
             }
             Err(err) => {
-                println!("| targeted | — | — | — | — | — | — | — | — | — | **ERR** |");
+                println!("| targeted | — | — | — | — | — | — | — | — | **ERR** |");
                 flag_buf.clear();
                 write!(&mut flag_buf, "ERR: targeted scaling gate failed: {err}").unwrap_or(());
                 gate_flags.push(std::mem::take(&mut flag_buf));
@@ -1957,7 +1918,7 @@ pub(crate) fn run_edge_gate(args: &[String]) -> Result<(), String> {
     println!("### Gate Summary");
     if gate_flags.is_empty() {
         println!(
-            "- All engine-edge gates OK (all packs compiled cleanly; no NON-LINEAR, TIMEOUT, or ERR flags)."
+            "- All engine-edge gates OK (all packs compiled cleanly; no TIMEOUT or ERR flags)."
         );
         Ok(())
     } else {

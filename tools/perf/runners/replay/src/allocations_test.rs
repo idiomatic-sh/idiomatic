@@ -1,5 +1,6 @@
 //! Discovery and execution must agree, and failure must reach the process boundary.
-use crate::allocations::{dispatch, run_child};
+use crate::allocations::{dispatch, parse_bmf_samples, run_child, write_bmf_json};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn select_cases(
@@ -211,6 +212,39 @@ fn the_child_protocol_rejects_unknown_names_and_mismatched_selections() {
                 std::io::sink()
             )
             .is_err()
+        );
+    }
+}
+
+#[test]
+fn bmf_parser_and_formatter_emit_valid_sorted_json_and_reject_incomplete_records() {
+    let mut samples = BTreeMap::new();
+    let count = parse_bmf_samples(
+        "noise\nRYO_DHAT_BMF\tbeta/case\tmax-bytes=128\ttotal-blocks=4\ttotal-bytes=512\nRYO_DHAT_BMF\talpha/case\tmax-bytes=0\ttotal-blocks=0\ttotal-bytes=0\ntest x ... ok\n",
+        "case",
+        &mut samples,
+    )
+    .expect("valid BMF lines");
+    assert_eq!(count, 2);
+    let mut out = Vec::new();
+    write_bmf_json(&samples, &mut out).expect("write BMF JSON");
+    let text = String::from_utf8(out).expect("utf8");
+    assert!(text.contains("\"alpha/case\""));
+    assert!(text.contains("\"max-bytes\": { \"value\": 128 }"));
+    assert!(text.contains("\"total-blocks\": { \"value\": 4 }"));
+    assert!(text.contains("\"total-bytes\": { \"value\": 512 }"));
+    assert!(text.find("\"alpha/case\"") < text.find("\"beta/case\""));
+
+    for bad in [
+        "RYO_DHAT_BMF\tbad/missing\tmax-bytes=1\ttotal-blocks=2\n",
+        "RYO_DHAT_BMF\tbad/dup\tmax-bytes=1\ttotal-blocks=2\ttotal-bytes=3\tmax-bytes=4\n",
+        "RYO_DHAT_BMF\tbad/unknown\tmax-bytes=1\ttotal-blocks=2\ttotal-bytes=3\textra=4\n",
+        "RYO_DHAT_BMF\tbad name\tmax-bytes=1\ttotal-blocks=2\ttotal-bytes=3\n",
+        "RYO_DHAT_BMF\talpha/case\tmax-bytes=0\ttotal-blocks=0\ttotal-bytes=0\n",
+    ] {
+        assert!(
+            parse_bmf_samples(bad, "case", &mut samples).is_err(),
+            "expected error for {bad:?}"
         );
     }
 }

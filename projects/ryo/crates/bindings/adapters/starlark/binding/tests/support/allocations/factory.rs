@@ -1,7 +1,7 @@
 //! Allocation support builders constructing isolated Starlark refusal and `StepSlot::drop` workloads.
 
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use dhat::HeapStats;
+use dhat::{HeapStats, Profiler};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo::query::RuleId;
 use ryo_bindings::binding::errors::BindingError;
@@ -257,8 +257,8 @@ pub(crate) fn warmup_loader(loader: &impl BindingServicePort) {
     m = not_([["a"]])
     return query([select.contents(), keyed(g, g), s.span(s.line_start, s.next_line).has(f, s.text.is_(m)).no(child("comment")), s.count(1, by = "text"), s.cycles(from_ = "text", to = "text"), c])
 QUERY = _build()"#,
-    )
-    .expect("warmup load must succeed");
+    );
+    assert!(matches!(ok, Ok(_)), "warmup load must succeed: {ok:?}");
     drop(ok);
     let err = run_source_load(
         loader,
@@ -266,7 +266,7 @@ QUERY = _build()"#,
         "rules/warmup_err.star",
         "def _w():\n    return query(1)\nQUERY = _w()",
     );
-    assert!(err.is_err(), "warmup err load must fail");
+    assert!(matches!(err, Err(_)), "warmup err load must fail");
     drop(err);
 }
 
@@ -286,6 +286,141 @@ pub(crate) fn run_source_load(
         }],
         libraries: BTreeMap::new(),
     })
+}
+
+/// Measured `dhat` allocation snapshot for one isolated Starlark load workload.
+pub(crate) struct LoadAllocReport {
+    /// Total heap blocks allocated during the measured Starlark load.
+    pub(crate) total_blocks: u64,
+    /// Total heap bytes allocated during the measured Starlark load.
+    pub(crate) total_allocated: u64,
+    /// Peak live heap bytes observed during the measured load.
+    pub(crate) peak_live: usize,
+    /// Live heap bytes before the measured load.
+    pub(crate) before_curr: usize,
+    /// Live heap bytes after dropping the load outcome.
+    pub(crate) after_drop_curr: usize,
+}
+
+/// Aggregate peak counters and leak count across a batch of early-rejection bombs.
+pub(crate) struct BombBatchSummary {
+    /// Worst peak live heap bytes observed across the batch.
+    pub(crate) worst_peak: usize,
+    /// Worst total blocks allocated across the batch.
+    pub(crate) worst_blocks: u64,
+    /// Worst total bytes allocated across the batch.
+    pub(crate) worst_bytes: u64,
+    /// Number of cases that retained live heap bytes after drop.
+    pub(crate) leaks: usize,
+}
+
+/// Measure one successful Starlark load on an already-warmed `loader` under an active `dhat` profiler.
+pub(crate) fn measure_loaded_success(
+    loader: &impl BindingServicePort,
+    label: &str,
+    source: &str,
+) -> Result<LoadAllocReport, String> {
+    let before = HeapStats::get();
+    let rules = run_source_load(loader, label, "rules/measured.star", source)
+        .map_err(|error| format!("{label}: measured load failed: {error:?}"))?;
+    let after = HeapStats::get();
+    drop(rules);
+    let post_drop = HeapStats::get();
+    Ok(LoadAllocReport {
+        total_blocks: after.total_blocks.saturating_sub(before.total_blocks),
+        total_allocated: after.total_bytes.saturating_sub(before.total_bytes),
+        peak_live: after.max_bytes,
+        before_curr: before.curr_bytes,
+        after_drop_curr: post_drop.curr_bytes,
+    })
+}
+
+/// Measure one early-rejection bomb on an already-warmed `loader` under an active `dhat` profiler.
+pub(crate) fn measure_early_rejection(
+    loader: &impl BindingServicePort,
+    label: &str,
+    source: &str,
+    expected_err: &str,
+) -> LoadAllocReport {
+    let before = HeapStats::get();
+    let result = run_source_load(
+        loader,
+        "alloc/early-reject",
+        "rules/early_reject.star",
+        source,
+    );
+    let after = HeapStats::get();
+    assert!(
+        matches!(&result, Err(BindingError::Evaluation(detail)) if detail.0.contains(expected_err)),
+        "{label}: expected `{expected_err}` rejection, got {result:?}"
+    );
+    drop(result);
+    let post_drop = HeapStats::get();
+    LoadAllocReport {
+        total_blocks: after.total_blocks.saturating_sub(before.total_blocks),
+        total_allocated: after.total_bytes.saturating_sub(before.total_bytes),
+        peak_live: after.max_bytes,
+        before_curr: before.curr_bytes,
+        after_drop_curr: post_drop.curr_bytes,
+    }
+}
+
+/// Run one successful Starlark workload under its own isolated `dhat::Profiler` started after warmup.
+pub(crate) fn run_isolated_success(label: &str, source: &str) -> Result<LoadAllocReport, String> {
+    let loader = new_loader();
+    warmup_loader(&loader);
+    let profiler = Profiler::builder().testing().build();
+    let report = measure_loaded_success(&loader, label, source);
+    drop(profiler);
+    drop(loader);
+    report
+}
+
+/// Run one early-rejection bomb under its own isolated `dhat::Profiler` started after warmup.
+pub(crate) fn run_isolated_early_rejection(
+    label: &str,
+    source: &str,
+    expected_err: &str,
+) -> LoadAllocReport {
+    let loader = new_loader();
+    warmup_loader(&loader);
+    let profiler = Profiler::builder().testing().build();
+    let report = measure_early_rejection(&loader, label, source, expected_err);
+    drop(profiler);
+    drop(loader);
+    report
+}
+
+/// Fold a single measured `LoadAllocReport` into an existing [`BombBatchSummary`].
+pub(crate) fn merge_bomb_report(
+    first: LoadAllocReport,
+    mut rest: BombBatchSummary,
+) -> BombBatchSummary {
+    rest.worst_peak = rest.worst_peak.max(first.peak_live);
+    rest.worst_blocks = rest.worst_blocks.max(first.total_blocks);
+    rest.worst_bytes = rest.worst_bytes.max(first.total_allocated);
+    if first.after_drop_curr > first.before_curr {
+        rest.leaks = rest.leaks.saturating_add(1_usize);
+    }
+    rest
+}
+
+/// Run each early-rejection bomb in `cases` under its own isolated `dhat::Profiler` and return aggregate peaks.
+pub(crate) fn run_isolated_bomb_batch(
+    cases: &[(&str, &str)],
+    expected_err: &str,
+) -> BombBatchSummary {
+    let mut summary = BombBatchSummary {
+        worst_peak: 0_usize,
+        worst_blocks: 0_u64,
+        worst_bytes: 0_u64,
+        leaks: 0_usize,
+    };
+    for &(label, src) in cases {
+        let rep = run_isolated_early_rejection(label, src, expected_err);
+        summary = merge_bomb_report(rep, summary);
+    }
+    summary
 }
 
 /// Starlark source with 1 arm owning 3,000 inline-test wrappers (passing control).
