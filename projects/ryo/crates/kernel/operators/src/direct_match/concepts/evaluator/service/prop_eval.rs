@@ -1,17 +1,15 @@
-//! Leaf property reading, span slicing, and ancestor-count lookup helpers for scalar evaluation.
+//! Leaf property reading, condition metadata queries, and shared `MatchValue` traversal helpers.
 
-use super::super::schema::{
-    BindingsView, BoundLookup, EvalBytes, EvalFloatKey, EvalInt, EvalReject, Scalar,
-};
-use super::super::types::{EvalCtx, FactView};
+use super::super::schema::{BindingsView, BoundLookup, EvalBytes, EvalInt, EvalReject, Scalar};
+use super::super::types::EvalCtx;
 use super::{extent, policy, scalars};
 use crate::direct_match::concepts::program_ir::schema::FactBytes;
 use crate::direct_match::concepts::vm_ir::schema::{CompiledRegex, SourceBytes};
 use crate::direct_match::schema::BoundSlot;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use ryo_language::walk::concepts::syntax_stream::schema::SyntaxValue;
 use ryo_language::{Count, Flag, KindBits, Offset, SyntaxProperty};
-use ryo_plan::pattern_plan::types::MatchProperty;
-use std::borrow::Cow;
+use ryo_plan::pattern_plan::types::{MatchProperty, MatchValue};
 
 /// Convert a `Count` into a signed 64-bit `EvalInt` or reject as `Undefined`.
 #[inline]
@@ -41,7 +39,7 @@ fn slice_bytes(
         .ok_or(EvalReject::Undefined)
 }
 
-/// Look up `slot` in `bindings` using direct O(1) indexing when dense, checking remaining slots otherwise.
+/// Look up `slot` in `bindings` using dense O(1) indexing with linear fallback.
 #[inline]
 fn lookup_slot<N>(bindings: BindingsView<'_, N>, slot: Count) -> Result<BoundSlot<N>, EvalReject>
 where
@@ -53,10 +51,85 @@ where
     }
 }
 
+/// Return whether `prop` produces a collection of syntax items that expands candidate rows.
+#[inline]
+pub(super) const fn is_collection_prop(prop: SyntaxProperty) -> Flag {
+    if matches!(
+        prop,
+        SyntaxProperty::PatternCharacter
+            | SyntaxProperty::PatternClass
+            | SyntaxProperty::PatternReference
+            | SyntaxProperty::PatternSequence
+            | SyntaxProperty::PatternIssue
+            | SyntaxProperty::DecorationItem
+            | SyntaxProperty::BindingTarget
+            | SyntaxProperty::BindingDeclaration
+    ) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
+    }
+}
+
+/// Return whether evaluating `expr` requires the physical line-start offset index (zero-alloc on leaves).
+pub(super) fn needs_line_index(expr: &MatchValue) -> Flag {
+    let is_line = |val: &MatchValue| {
+        matches!(
+            val,
+            MatchValue::Read(
+                _,
+                MatchProperty::Line
+                    | MatchProperty::EndLine
+                    | MatchProperty::Column
+                    | MatchProperty::FileLines
+            )
+        )
+    };
+    if is_line(expr) {
+        return Flag::Raised;
+    }
+    if scalars::is_non_window_leaf(expr) == Flag::Raised {
+        return Flag::Lowered;
+    }
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        if is_line(cur) {
+            return Flag::Raised;
+        }
+        scalars::push_all_value_children(cur, &mut stack);
+    }
+    Flag::Lowered
+}
+
+/// Collect unique capture slots whose `MatchProperty::Op` token span is read by `expr` (zero-alloc on leaves).
+pub(super) fn collect_op_slots(expr: &MatchValue, out: &mut Vec<Count>) {
+    if let MatchValue::Read(slot, MatchProperty::Op) = expr {
+        if !out.contains(slot) {
+            out.push(*slot);
+        }
+        return;
+    }
+    if scalars::is_non_window_leaf(expr) == Flag::Raised {
+        return;
+    }
+    let mut seen: FxHashSet<Count> = FxHashSet::with_hasher(FxBuildHasher);
+    seen.extend(out.iter().copied());
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        if let MatchValue::Read(slot, MatchProperty::Op) = cur {
+            if seen.insert(*slot) {
+                out.push(*slot);
+            }
+        } else {
+            scalars::push_all_value_children(cur, &mut stack);
+        }
+    }
+}
+
 /// Count non-overlapping matches of `regex` in `haystack`.
 #[inline]
 pub(super) fn regex_count_matches(regex: &CompiledRegex, haystack: SourceBytes<'_>) -> Count {
-    let total = match regex {
+    Count(match regex {
         CompiledRegex::Full(data) => data.regex.0.find_iter(haystack.0).count(),
         CompiledRegex::StartsWith(_)
         | CompiledRegex::EndsWith(_)
@@ -67,8 +140,7 @@ pub(super) fn regex_count_matches(regex: &CompiledRegex, haystack: SourceBytes<'
         | CompiledRegex::StartsWithOneOf(_) => {
             usize::from(scalars::regex_is_match(regex, haystack) == Flag::Raised)
         }
-    };
-    Count(total)
+    })
 }
 
 impl<'a, N> EvalCtx<'a, N>
@@ -82,24 +154,23 @@ where
         left_slot: Count,
         right_slot: Count,
     ) -> Result<Scalar<'a>, EvalReject> {
-        let left_bound = lookup_slot(self.bindings, left_slot)?;
-        let right_bound = lookup_slot(self.bindings, right_slot)?;
-        let sliced = slice_bytes(self.source, left_bound.end, right_bound.start)?;
-        Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(sliced.0))))
+        let left = lookup_slot(self.bindings, left_slot)?;
+        let right = lookup_slot(self.bindings, right_slot)?;
+        Ok(Scalar::Bytes(EvalBytes(
+            slice_bytes(self.source, left.end, right.start)?.0,
+        )))
     }
 
     /// Evaluate a `MatchValue::LeadingGap` whitespace slice preceding `slot`.
     #[inline]
     pub(super) fn eval_leading_gap(&self, slot: Count) -> Result<Scalar<'a>, EvalReject> {
-        let bound = lookup_slot(self.bindings, slot)?;
-        scalars::leading_gap_scalar(self.source, bound.start)
+        scalars::leading_gap_scalar(self.source, lookup_slot(self.bindings, slot)?.start)
     }
 
     /// Evaluate a `MatchValue::TrailingGap` whitespace slice following `slot`.
     #[inline]
     pub(super) fn eval_trailing_gap(&self, slot: Count) -> Result<Scalar<'a>, EvalReject> {
-        let bound = lookup_slot(self.bindings, slot)?;
-        scalars::trailing_gap_scalar(self.source, bound.end)
+        scalars::trailing_gap_scalar(self.source, lookup_slot(self.bindings, slot)?.end)
     }
 
     /// Evaluate a precomputed `MatchValue::AncestorCount` lookup.
@@ -109,22 +180,16 @@ where
         slot: Count,
         kinds: &[KindBits],
     ) -> Result<Scalar<'static>, EvalReject> {
-        let mut query_idx = usize::MAX;
-        for (idx, query) in self.anc_count_queries.iter().enumerate() {
-            if query.slot == slot && query.kinds.as_ref() == kinds {
-                query_idx = idx;
-                break;
-            }
-        }
-        if query_idx == usize::MAX {
-            return Err(EvalReject::LibraryFault);
-        }
-        for entry in self.anc_counts {
-            if entry.slot == slot && usize::from(entry.query_idx) == query_idx {
-                return Ok(Scalar::Number(EvalInt(i64::from(entry.count))));
-            }
-        }
-        Err(EvalReject::LibraryFault)
+        let query_idx = self
+            .anc_count_queries
+            .iter()
+            .position(|query| query.slot == slot && query.kinds.as_ref() == kinds)
+            .ok_or(EvalReject::LibraryFault)?;
+        self.anc_counts
+            .iter()
+            .find(|entry| entry.slot == slot && usize::from(entry.query_idx) == query_idx)
+            .map(|entry| Scalar::Number(EvalInt(i64::from(entry.count))))
+            .ok_or(EvalReject::LibraryFault)
     }
 
     /// Evaluate a materialized semantic `MatchProperty::Fact` lookup for `slot`.
@@ -133,41 +198,11 @@ where
         slot: Count,
         fact_prop: SyntaxProperty,
     ) -> Result<Scalar<'a>, EvalReject> {
-        let mut found = None;
-        match self.facts {
-            FactView::Direct(direct) => {
-                for fact in direct {
-                    if fact.direct_slot == slot && fact.direct_prop == fact_prop {
-                        found = Some(&fact.direct_val);
-                        break;
-                    }
-                }
-            }
-            FactView::Shared(shared) => {
-                for fact in shared {
-                    if fact.slot == slot && fact.prop == fact_prop {
-                        found = Some(fact.val.as_ref());
-                        break;
-                    }
-                }
-            }
-            FactView::Appended { prefix, tail } => {
-                for fact in prefix {
-                    if fact.slot == slot && fact.prop == fact_prop {
-                        found = Some(fact.val.as_ref());
-                        break;
-                    }
-                }
-                if found.is_none() && tail.slot == slot && tail.prop == fact_prop {
-                    found = Some(tail.val.as_ref());
-                }
-            }
-        }
-        let val = found.ok_or(EvalReject::Undefined)?;
+        let val = self.facts.lookup(slot, fact_prop)?;
         match val {
             SyntaxValue::Number(num) => Ok(Scalar::Number(EvalInt(i64::from(*num)))),
             SyntaxValue::FloatOrder { key, precision } => {
-                Ok(Scalar::Float(EvalFloatKey(key.as_bytes()), precision))
+                Ok(Scalar::Float(EvalBytes(key.as_bytes()), precision))
             }
             SyntaxValue::Expression(expr_key) => Ok(Scalar::Expression(expr_key)),
             SyntaxValue::Absent
@@ -176,7 +211,7 @@ where
             | SyntaxValue::BindingState(_)
             | SyntaxValue::BindingAccess(_)
             | SyntaxValue::Items(_) => match FactBytes::from(val) {
-                FactBytes::Bytes(bytes) => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(bytes)))),
+                FactBytes::Bytes(bytes) => Ok(Scalar::Bytes(EvalBytes(bytes))),
                 FactBytes::Absent => Err(EvalReject::Undefined),
             },
         }
@@ -189,52 +224,46 @@ where
         prop: MatchProperty,
     ) -> Result<Scalar<'a>, EvalReject> {
         match prop {
-            MatchProperty::File => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-                self.file.path.0.as_bytes(),
-            )))),
+            MatchProperty::File => Ok(Scalar::Bytes(EvalBytes(self.file.path.0.as_bytes()))),
+            MatchProperty::FileModule => {
+                Ok(Scalar::Bytes(EvalBytes(self.file.module.0.as_bytes())))
+            }
             MatchProperty::FileExecutable => Ok(Scalar::Number(EvalInt(i64::from(
                 self.file.executable == Flag::Raised,
-            )))),
-            MatchProperty::FileModule => Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(
-                self.file.module.0.as_bytes(),
             )))),
             MatchProperty::FileReadable => Ok(Scalar::Number(EvalInt(i64::from(
                 self.file.readable == Flag::Raised,
             )))),
-            MatchProperty::FileLines => {
-                let count = extent::logical_line_count_from_starts(self.source, self.line_starts);
-                Ok(Scalar::Number(count_to_eval_int(Count(count.0))?))
-            }
+            MatchProperty::FileLines => Ok(Scalar::Number(count_to_eval_int(
+                extent::logical_line_count_from_starts(self.source, self.line_starts),
+            )?)),
             MatchProperty::Text => {
                 let bound = lookup_slot(self.bindings, slot)?;
-                let sliced = slice_bytes(self.source, bound.start, bound.end)?;
-                Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(sliced.0))))
+                Ok(Scalar::Bytes(EvalBytes(
+                    slice_bytes(self.source, bound.start, bound.end)?.0,
+                )))
             }
             MatchProperty::Op => {
                 let bound = lookup_slot(self.bindings, slot)?;
-                let mut found = None;
-                for entry in self.ops {
-                    if entry.slot == bound.slot {
-                        found = Some(entry.span);
-                        break;
-                    }
-                }
-                let span = found.ok_or(EvalReject::Undefined)?;
-                let sliced = slice_bytes(self.source, span.start, span.end)?;
-                Ok(Scalar::Bytes(EvalBytes(Cow::Borrowed(sliced.0))))
+                let span = self
+                    .ops
+                    .iter()
+                    .find(|entry| entry.slot == bound.slot)
+                    .ok_or(EvalReject::Undefined)?
+                    .span;
+                Ok(Scalar::Bytes(EvalBytes(
+                    slice_bytes(self.source, span.start, span.end)?.0,
+                )))
             }
-            MatchProperty::FieldIndex => {
-                let bound = lookup_slot(self.bindings, slot)?;
-                Ok(Scalar::Number(count_to_eval_int(bound.field_index)?))
-            }
-            MatchProperty::Start => {
-                let bound = lookup_slot(self.bindings, slot)?;
-                Ok(Scalar::Number(EvalInt(i64::from(bound.start.0))))
-            }
-            MatchProperty::End => {
-                let bound = lookup_slot(self.bindings, slot)?;
-                Ok(Scalar::Number(EvalInt(i64::from(bound.end.0))))
-            }
+            MatchProperty::FieldIndex => Ok(Scalar::Number(count_to_eval_int(
+                lookup_slot(self.bindings, slot)?.field_index,
+            )?)),
+            MatchProperty::Start => Ok(Scalar::Number(EvalInt(i64::from(
+                lookup_slot(self.bindings, slot)?.start.0,
+            )))),
+            MatchProperty::End => Ok(Scalar::Number(EvalInt(i64::from(
+                lookup_slot(self.bindings, slot)?.end.0,
+            )))),
             MatchProperty::Line | MatchProperty::EndLine | MatchProperty::Column => {
                 let bound = lookup_slot(self.bindings, slot)?;
                 let pos = if prop == MatchProperty::EndLine {
@@ -262,8 +291,7 @@ where
                 Ok(Scalar::Number(count_to_eval_int(Count(value))?))
             }
             MatchProperty::Fact(fact_prop) => {
-                let bound = lookup_slot(self.bindings, slot)?;
-                self.eval_fact_val(bound.slot, fact_prop)
+                self.eval_fact_val(lookup_slot(self.bindings, slot)?.slot, fact_prop)
             }
         }
     }

@@ -3,12 +3,11 @@
 use super::constants::INLINE_VALUES_CAP;
 use super::schema::{
     AuditRequest, AuditSpanHit, BindingsView, CompiledStreamBranch, CompiledStreamCond,
-    ContainEntry, DirCodeKey, DirectFactEntry, DirectiveCommentCursor, DirectiveMarks, EvalFrame,
-    EvalInt, EvalReject, EvalSpanKey, ExcludedKey, GovernedHit, GroupSeq, GroupWinTask,
-    HitBufferLen, HitKey, InlineStackLen, LineCursor, MarkedRange, MinSegment, OpEntry,
-    PendingStreamSlot, PublishedHit, RuleDirectiveTarget, Scalar, SegmentIndex, SharedBytes,
-    SliceRange, StartMinEntry, TaggedContainEntry, TaggedInterval, TargetLineKey, TargetOrdinal,
-    WinKey, WindowValue,
+    ContainEntry, DirCodeKey, DirectFactEntry, DirectiveMarks, EvalFrame, EvalInt, EvalReject,
+    EvalSpanKey, ExcludedKey, FactHead, GovernedHit, GroupWinTask, HitBufferLen, HitKey, IdxRange,
+    MarkedRange, MinSegment, OpEntry, PendingStreamSlot, PublishedHit, RuleDirectiveTarget,
+    SharedBytes, StackVal, StartMinEntry, StreamSlotExpr, TaggedContainEntry, TaggedInterval,
+    TargetLineKey, WinKey,
 };
 use crate::compare::schema::{CompiledExtractSpec, EvalCell};
 use crate::direct_match::concepts::program_ir::schema::{
@@ -16,7 +15,7 @@ use crate::direct_match::concepts::program_ir::schema::{
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, CompiledRegex, SourceBytes};
 use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
-use crate::direct_match::schema::{BoundSlot, CompiledCondition, DirectHit, FileContext};
+use crate::direct_match::schema::{BoundSlot, DirectHit, FileContext};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_stream::schema::{RawComment, SyntaxValue};
 use ryo_language::walk::concepts::syntax_tree::schema::{NodeList, ScopedDirectiveList};
@@ -24,7 +23,6 @@ use ryo_language::{ByteSpan, Flag, KindBits, Offset, SyntaxProperty};
 use ryo_plan::pattern_plan::types::{BoundPathQuery, MatchValue};
 use ryo_relations::table::types::Count;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 /// Typed reusable owned byte scratch buffer for scalar transforms.
 #[repr(transparent)]
@@ -36,14 +34,8 @@ pub(super) struct EvalByteBuf(pub(super) Vec<u8>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct EvalAsciiMaskPair(pub(super) [u64; 2]);
 
-/// Accumulated evaluation output for one file.
-pub(super) struct OutState<N> {
-    /// Unconditionally published findings awaiting deduplication.
-    pub(super) published: Vec<PublishedHit<N>>,
-    /// Comment-governed findings awaiting directive filtering.
-    pub(super) governed: Vec<GovernedHit<N>>,
-    /// Unused-directive audit requests recorded for this file.
-    pub(super) audits: Vec<AuditRequest>,
+/// Shared per-file exclusion, earliest-span, and scoped-attribute-directive state.
+pub(super) struct ExtentTrack {
     /// Excluded `(HitKey, EvalSpanKey)` entries.
     pub(super) excluded: FxHashSet<ExcludedKey>,
     /// Earliest observed span per `HitKey` for `MatchExtent::First`.
@@ -52,6 +44,18 @@ pub(super) struct OutState<N> {
     pub(super) scoped_directives: ScopedDirectiveList,
     /// Raised once `scoped_directives` has been loaded from `tree.scoped_directives`.
     pub(super) scoped_directives_loaded: Flag,
+}
+
+/// Accumulated evaluation output for one file.
+pub(super) struct OutState<N> {
+    /// Unconditionally published findings awaiting deduplication.
+    pub(super) published: Vec<PublishedHit<N>>,
+    /// Comment-governed findings awaiting directive filtering.
+    pub(super) governed: Vec<GovernedHit<N>>,
+    /// Unused-directive audit requests recorded for this file.
+    pub(super) audits: Vec<AuditRequest>,
+    /// Shared exclusion, earliest-span, and scoped-directive tracking.
+    pub(super) track: ExtentTrack,
 }
 
 /// Shared owned scalar value for precomputed group-window and file-stream slots.
@@ -63,53 +67,37 @@ pub(super) enum WinScalar {
     Bytes(SharedBytes),
 }
 
-/// Borrowed view over inline simple-clause facts, owned facts, or an `Rc`-shared prefix plus inline tail.
+/// Linked entry inside the per-file flat fact arena (zero `Rc`, zero per-row `Vec`).
+pub(super) struct FactPoolEntry {
+    /// Previous entry index in this row's fact chain, or `FACT_HEAD_EMPTY_RAW`.
+    pub(super) prev: FactHead,
+    /// Inline materialized fact payload.
+    pub(super) entry: DirectFactEntry,
+}
+
+/// Borrowed view over either contiguous lexical facts or a linked chain inside `fact_pool`.
 #[derive(Clone, Copy)]
 pub(super) enum FactView<'a> {
-    /// Inline per-hit facts owned by `RowWorkBufs::direct_facts` (zero heap allocation per fact).
+    /// Contiguous inline facts slice (used by `lexical.rs` and empty guard contexts).
     Direct(&'a [DirectFactEntry]),
-    /// Contiguous shared facts slice owned by `RowFacts::Owned`.
-    Shared(&'a [FactEntry]),
-    /// Shared prefix facts plus one inline appended fact entry (zero heap alloc per witness).
-    Appended {
-        /// Shared prefix facts slice.
-        prefix: &'a [FactEntry],
-        /// Single inline appended fact entry.
-        tail: &'a FactEntry,
+    /// Linked chain inside `RowWorkBufs::fact_pool` starting at `head`.
+    Pool {
+        /// Per-file flat fact arena slice.
+        pool: &'a [FactPoolEntry],
+        /// Head entry index in `pool`, or `FACT_HEAD_EMPTY_RAW` when empty.
+        head: FactHead,
     },
 }
 
-/// Owned or `Rc`-shared fact storage eliminating per-witness `Vec` copies during 1-to-K row expansion.
-pub(super) enum RowFacts {
-    /// Unshared owned facts vector.
-    Owned(Vec<FactEntry>),
-    /// Shared prefix facts (`Rc<[FactEntry]>`) plus one inline appended `FactEntry`.
-    Appended {
-        /// Shared prefix facts slice across sibling expanded rows.
-        prefix: Rc<[FactEntry]>,
-        /// Single inline appended fact entry.
-        tail: FactEntry,
-    },
-}
-
-/// Materialized semantic fact for one `(slot, property)` pair.
-pub(super) struct FactEntry {
-    /// Capture slot index.
-    pub(super) slot: Count,
-    /// Materialized syntax property.
-    pub(super) prop: SyntaxProperty,
-    /// Shared materialized property value (O(1) refcount share across expanded rows).
-    pub(super) val: Rc<SyntaxValue>,
-}
-
-/// One surviving structural hit together with its materialized facts.
+/// Zero-`Rc` `Copy` surviving structural hit referencing per-file flat pools.
+#[derive(Clone, Copy)]
 pub(super) struct FactRow<N> {
-    /// Captured slot bindings for the hit.
+    /// Captured slot bindings handle referencing `RowWorkBufs::binding_pool`.
     pub(super) bindings: RowBindings<N>,
-    /// Lazy syntax facts materialized for this row.
-    pub(super) facts: RowFacts,
-    /// Shared precomputed `ancestor_count` results per slot (O(1) per query and row expansion).
-    pub(super) anc_counts: Rc<[SlotAncCount]>,
+    /// Head of lazy syntax facts linked inside `RowWorkBufs::fact_pool`.
+    pub(super) facts: FactHead,
+    /// Precomputed `ancestor_count` slice inside `RowWorkBufs::anc_pool`.
+    pub(super) anc_counts: IdxRange,
 }
 
 /// Borrowed context for evaluating a scalar `where` condition.
@@ -188,28 +176,30 @@ pub(super) struct RepeatedFacts<N> {
 pub(super) struct CondEvalScratch<'a> {
     /// Reusable post-order frame stack for arbitrary-depth compound expressions.
     pub(super) frames: Vec<EvalFrame<'a>>,
-    /// Reusable byte buffer for LHS transforms (`Lower`, `NaturalKey`, `Concat`, `Tuple`).
+    /// Reusable byte buffer for LHS transforms.
     pub(super) lhs_bytes: EvalByteBuf,
-    /// Reusable byte buffer for RHS transforms (`Lower`, `NaturalKey`, `Concat`, `Tuple`).
+    /// Reusable byte buffer for RHS transforms.
     pub(super) rhs_bytes: EvalByteBuf,
 }
 
 /// Inline stack-backed scalar value stack (zero heap alloc for `<= 8` live operands, zero `unsafe`).
 pub(super) struct InlineValueStack<'a> {
     /// Fixed inline operand slots initialized with cheap numeric sentinels.
-    pub(super) inline: [Scalar<'a>; INLINE_VALUES_CAP],
+    pub(super) inline: [StackVal<'a>; INLINE_VALUES_CAP],
     /// Number of live elements in `inline` (`<= INLINE_VALUES_CAP`).
-    pub(super) inline_len: InlineStackLen,
+    pub(super) inline_len: Count,
     /// Overflow operand storage used only when depth exceeds `INLINE_VALUES_CAP`.
-    pub(super) overflow: Vec<Scalar<'a>>,
+    pub(super) overflow: Vec<StackVal<'a>>,
 }
 
-/// Post-order scalar value stack for reducing compound `MatchValue` frames.
-pub(super) struct EvalValueStack<'a> {
+/// Post-order scalar value stack for reducing compound `MatchValue` frames into `out_buf`.
+pub(super) struct EvalValueStack<'a, 'b> {
     /// Compiled inline regexes referenced by `CountMatches`/`DistinctMatches`.
     pub(super) expr_regexes: &'a [CompiledRegex],
     /// Evaluated operand stack (inline for depth <= 8).
     pub(super) values: InlineValueStack<'a>,
+    /// Reusable byte buffer backing `StackVal::Scratch` slices.
+    pub(super) out_buf: &'b mut EvalByteBuf,
 }
 
 /// Stateful scalar expression evaluator owning cursor offsets over regexes, windows, and child counts.
@@ -235,7 +225,7 @@ pub(super) struct GroupEntry<N> {
     /// Grouping key `(clause, anchor_id, anchor_span)`.
     pub(super) key: WinKey,
     /// Monotonic insertion sequence preserving original order within a group.
-    pub(super) seq: GroupSeq,
+    pub(super) seq: Count,
     /// Surviving row payload.
     pub(super) row: FactRow<N>,
 }
@@ -275,8 +265,8 @@ pub(super) enum EarliestDir {
 pub(super) struct PointMinTable {
     /// Concatenated disjoint segments across all targets.
     pub(super) segments: Vec<MinSegment>,
-    /// Per-target `[start, end)` slice bounds into `segments` (empty when no intervals exist).
-    pub(super) ranges: Vec<SliceRange>,
+    /// Per-target `[start, end)` slice bounds into `segments`.
+    pub(super) ranges: Vec<IdxRange>,
 }
 
 /// Flat CSR storage of bottom-up min segment trees over `Overlap` range start offsets.
@@ -285,8 +275,8 @@ pub(super) struct StartMinTable {
     pub(super) starts: Vec<Offset>,
     /// Concatenated iterative segment trees (`len == 2 * starts.len()`).
     pub(super) tree: Vec<Count>,
-    /// Per-target `[start, end)` bounds into `starts` (tree slice is `[2*start .. 2*end)`).
-    pub(super) ranges: Vec<SliceRange>,
+    /// Per-target `[start, end)` bounds into `starts`.
+    pub(super) ranges: Vec<IdxRange>,
 }
 
 /// Flat CSR storage of dominance-pruned `Contain` intervals per target.
@@ -294,13 +284,13 @@ pub(super) struct ContainTable {
     /// Concatenated non-dominated `Contain` intervals across all targets.
     pub(super) entries: Vec<ContainEntry>,
     /// Per-target `[start, end)` bounds into `entries`.
-    pub(super) ranges: Vec<SliceRange>,
+    pub(super) ranges: Vec<IdxRange>,
 }
 
 /// Flat accumulator collecting all directive targets and scopes in one pass before CSR finalization.
 pub(super) struct DirectiveIndexBuilder<'a> {
     /// Mapping from target bytes to dense target ordinal.
-    pub(super) target_ids: FxHashMap<RuleDirectiveTarget<'a>, TargetOrdinal>,
+    pub(super) target_ids: FxHashMap<RuleDirectiveTarget<'a>, Count>,
     /// Earliest file-scoped directive index per target ordinal.
     pub(super) first_file: Vec<EarliestDir>,
     /// Earliest inline line-scoped directive per `(target_id, line)`.
@@ -320,7 +310,7 @@ pub(super) struct DirectiveIndexBuilder<'a> {
 /// Per-file indexed directive lookup table preserving exact source-order priority.
 pub(super) struct AuditDirectiveIndex<'a> {
     /// Dense ordinal per target (`RuleDirectiveTarget(&[])` for blanket, rule name bytes for named).
-    pub(super) target_ids: FxHashMap<RuleDirectiveTarget<'a>, TargetOrdinal>,
+    pub(super) target_ids: FxHashMap<RuleDirectiveTarget<'a>, Count>,
     /// Earliest file-scoped directive per target ordinal.
     pub(super) first_file: Vec<EarliestDir>,
     /// Earliest inline line-scoped directive per `(target_id, line)`.
@@ -354,7 +344,7 @@ pub(super) struct DirectiveParser<'src, 'ctx> {
     /// Exclusive end byte offset of the file.
     pub(super) end_off: Offset,
     /// Monotonic physical line cursor.
-    pub(super) line: LineCursor,
+    pub(super) line: Count,
     /// Open block-disable directives awaiting enable or dedent close.
     pub(super) open_stack: Vec<OpenDisable<'src>>,
     /// Emitted structured directives for the file.
@@ -375,35 +365,13 @@ pub(super) struct DirectiveMarkTable<'a> {
     pub(super) end_off: Offset,
 }
 
-/// Monotonic bracket-depth scanner tracking comment cursor and open delimiter depth.
-pub(super) struct BracketScanner<'a> {
-    /// Raw file source bytes.
-    pub(super) src: SourceBytes<'a>,
-    /// Sorted comments for the file.
-    pub(super) comments: &'a [RawComment],
-    /// Monotonic index into `comments`.
-    pub(super) comment_idx: DirectiveCommentCursor,
-    /// Current unclosed `(` / `[` nesting depth.
-    pub(super) depth: Count,
-}
-
-/// Borrowed projection context pairing bound slots with the precomputed physical line index.
-pub(super) struct ExtentProjector<'a, N> {
-    /// Bound capture slots for the candidate row.
-    pub(super) bindings: BindingsView<'a, N>,
-    /// Raw file source bytes.
-    pub(super) src: SourceBytes<'a>,
-    /// Precomputed physical line-start byte offsets (populated when `extent_needs_lines` is raised).
-    pub(super) line_starts: &'a [Count],
-}
-
 /// Candidate surviving extraction row coupled with its projected hit metadata.
 pub(super) struct AcceptedExtractRow<N> {
     /// Clause ordinal that produced this row.
     pub(super) clause: ClauseId,
     /// Projected finding span/identity for exclusion and earliest-span filtering.
     pub(super) published: PublishedHit<N>,
-    /// Fully evaluated `FactRow` carrying bindings, materialized facts, and ancestor kinds.
+    /// Fully evaluated `FactRow` carrying bindings, materialized facts, and ancestor counts.
     pub(super) row: FactRow<N>,
 }
 
@@ -417,22 +385,16 @@ pub(super) struct ExtractOutState<N> {
     pub(super) governed_rows: Vec<FactRow<N>>,
     /// Comment-directive audit clauses awaiting unused/duplicate directive evaluation.
     pub(super) audits: Vec<AcceptedExtractRow<N>>,
-    /// Excluded `(HitKey, EvalSpanKey)` entries recorded by `Exclude`/`ExcludeSpan` clauses.
-    pub(super) excluded: FxHashSet<ExcludedKey>,
-    /// Earliest observed span per `HitKey` for `MatchExtent::First`.
-    pub(super) earliest: FxHashMap<HitKey, EvalSpanKey>,
-    /// Lazily populated per-file scoped attribute directives.
-    pub(super) scoped_directives: ScopedDirectiveList,
-    /// Raised once `scoped_directives` has been loaded from `tree.scoped_directives`.
-    pub(super) scoped_directives_loaded: Flag,
+    /// Shared exclusion, earliest-span, and scoped-directive tracking.
+    pub(super) track: ExtentTrack,
 }
 
-/// Decision returned after checking extent, exclusion, and earliest-span tracking for an extraction row.
+/// Decision returned after checking extent, exclusion, and earliest-span tracking for a hit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExtractExtentOutcome {
-    /// Row was consumed by an exclusion clause and must not be published.
+    /// Hit was consumed by an exclusion clause and must not be published.
     Excluded,
-    /// Row survived extent/exclusion checks and may proceed to policy recording.
+    /// Hit survived extent/exclusion checks and may proceed to policy recording.
     Continue,
 }
 
@@ -450,8 +412,8 @@ pub(super) enum RowStep<'c, N> {
         property: SyntaxProperty,
         /// Syntax node anchoring the flow region.
         entry_node: N,
-        /// Shared materialized entry fact value.
-        val: Rc<SyntaxValue>,
+        /// Materialized entry fact value stored inline (pushed once into `fact_pool`).
+        val: SyntaxValue,
         /// Owner byte span of the bound slot.
         span: ByteSpan,
         /// Path reachability query to evaluate.
@@ -461,7 +423,7 @@ pub(super) enum RowStep<'c, N> {
     Done,
 }
 
-/// Reusable per-file evaluation state bundling row scratch buffers, line index, and expression scratch.
+/// Reusable per-file evaluation state bundling row scratch buffers, flat pools, line index, and expression scratch.
 pub(super) struct RowWorkBufs<'a, N> {
     /// File path and attribute metadata.
     pub(super) file: FileContext<'a>,
@@ -475,65 +437,39 @@ pub(super) struct RowWorkBufs<'a, N> {
     pub(super) next: Vec<FactRow<N>>,
     /// Stack of rows expanded by collection properties during one condition step.
     pub(super) work: Vec<FactRow<N>>,
-    /// Reusable per-row materialized facts buffer for expanded `or`-group evaluation.
-    pub(super) facts: RowFacts,
-    /// Reusable zero-`Rc` inline facts buffer for simple clauses (zero heap `Rc` allocations per hit).
-    pub(super) direct_facts: Vec<DirectFactEntry>,
-    /// Shared empty `anc_counts` slice eliminating per-hit `Rc::from(vec![])` allocations.
-    pub(super) empty_anc_counts: Rc<[SlotAncCount]>,
+    /// Per-file flat arena of linked materialized facts (zero `Rc`, rewound after non-deferred hits).
+    pub(super) fact_pool: Vec<FactPoolEntry>,
+    /// Per-file flat arena of expanded/deferred bound slots (zero `Rc`, rewound after non-deferred hits).
+    pub(super) binding_pool: Vec<BoundSlot<N>>,
+    /// Per-file flat arena of expanded/deferred `SlotAncCount` slices (zero `Rc`, rewound after non-deferred hits).
+    pub(super) anc_pool: Vec<SlotAncCount>,
     /// Reusable operator-span and child-count evaluation scratch buffers.
     pub(super) eval: StreamEvalScratch<'a, N>,
 }
 
-/// Precomputed group-window values for one condition in a window group.
-pub(super) enum GroupWinResult<'a> {
-    /// Classic single integer window aggregate.
-    Int(WindowValue<'a>),
-    /// General sequence of evaluated scalar window aggregates.
-    Scalars {
-        /// Condition owning these precomputed window values.
-        cond: &'a CompiledCondition,
-        /// Evaluated window values in traversal order.
-        values: Box<[Result<WinScalar, EvalReject>]>,
-    },
+/// Flat precomputed group-window aggregates for all windowed conditions of one clause group.
+pub(super) struct GroupWinPlan<'a> {
+    /// Windowed conditions paired with their value slice ranges inside `values`.
+    pub(super) conds: Vec<CompiledStreamCond<'a>>,
+    /// Flat array of evaluated window aggregate values in traversal order.
+    pub(super) values: Vec<Result<WinScalar, EvalReject>>,
 }
 
 /// Per-slot state maintained while streaming file-ordered rows through a file-stream operator.
 pub(super) enum StreamSlotState<'a> {
-    /// Value of the inner expression evaluated on the first row in file order.
-    First {
-        /// Cached first-row scalar result.
-        value: Result<WinScalar, EvalReject>,
-    },
+    /// Cached first-row scalar result for `FirstInFile`.
+    First(Result<WinScalar, EvalReject>),
     /// Rolling previous-row value for `PrevInFile`.
     Prev {
-        /// Inner expression evaluated per row.
-        inner: &'a MatchValue,
-        /// Inline regex table for `inner`.
-        expr_regexes: &'a [CompiledRegex],
-        /// Starting regex cursor offset for `inner`.
-        rx_offset: Count,
+        /// Inner expression and regex cursor evaluated per row.
+        expr: StreamSlotExpr<'a>,
         /// Value observed on the previous row.
         prev: Result<WinScalar, EvalReject>,
     },
     /// Running count of prior occurrences per key for `PriorCountInFile`.
-    PriorCount {
-        /// Inner expression evaluated per row.
-        inner: &'a MatchValue,
-        /// Inline regex table for `inner`.
-        expr_regexes: &'a [CompiledRegex],
-        /// Starting regex cursor offset for `inner`.
-        rx_offset: Count,
-    },
+    PriorCount(StreamSlotExpr<'a>),
     /// Precomputed total occurrences per key across the file for `CountInFile`.
-    TotalCount {
-        /// Inner expression evaluated per row.
-        inner: &'a MatchValue,
-        /// Inline regex table for `inner`.
-        expr_regexes: &'a [CompiledRegex],
-        /// Starting regex cursor offset for `inner`.
-        rx_offset: Count,
-    },
+    TotalCount(StreamSlotExpr<'a>),
 }
 
 /// Flat reusable value stack for iterative post-order `Series` evaluation with zero per-step allocations.
@@ -558,8 +494,6 @@ pub(super) struct StreamEvalScratch<'a, N> {
     pub(super) kind_set: FxHashSet<KindBits>,
     /// Reusable set for `DistinctCount(Series::Value(..))` aggregation.
     pub(super) distinct_keys: FxHashSet<WinScalar>,
-    /// Reusable staging buffer for one condition's evaluated scalar window aggregates.
-    pub(super) win_values: Vec<Result<WinScalar, EvalReject>>,
     /// Reusable scalar condition-evaluation frame and byte scratch buffers.
     pub(super) cond_scratch: CondEvalScratch<'a>,
 }
@@ -594,7 +528,7 @@ pub(super) struct CompiledStreamSlots<'a> {
     /// Flat list of all stream conditions (top-level followed by `or`-group branch conditions).
     pub(super) conds: Vec<CompiledStreamCond<'a>>,
     /// Exclusive end index of top-level stream conditions inside `conds`.
-    pub(super) top_cond_end: SegmentIndex,
+    pub(super) top_cond_end: Count,
     /// Flat list of `or`-group branches in ascending `group_id` order.
     pub(super) branches: Vec<CompiledStreamBranch>,
     /// Number of active stream `or` groups.
@@ -651,8 +585,10 @@ pub(super) struct EvalStreamState<'s, N> {
     pub(super) streamed_counts: Vec<Count>,
     /// Deferred file-stream and group-window rows accumulated across all pushed chunks.
     pub(super) deferred: DeferredQueue<N>,
-    /// Lazy per-file comment directive filter for non-audit streaming chunks.
-    pub(super) directive_filter: LazyDirectiveFilter<'s>,
+    /// Lazy per-file comment directive state for non-audit streaming chunks.
+    pub(super) directive_state: LazyDirectiveState<'s>,
+    /// Incrementally extended physical-to-logical line table for streaming directive checks.
+    pub(super) line_map: LazyLineMap,
     /// Watermark length on `out.published` for periodic in-place deduplication.
     pub(super) next_compact_at: HitBufferLen,
 }
@@ -661,8 +597,6 @@ pub(super) struct EvalStreamState<'s, N> {
 pub(super) struct ExtractStreamState<'s, N> {
     /// Per-clause column extraction specs.
     pub(super) specs: &'s [CompiledExtractSpec],
-    /// File metadata context.
-    pub(super) file: FileContext<'s>,
     /// Raised once any non-empty structural hit chunk has been processed.
     pub(super) saw_any_hits: Flag,
     /// Accumulated Stage-1 extraction rows and policy/directive state.
@@ -743,41 +677,38 @@ pub(super) enum DirectiveAction {
     Skip,
 }
 
+/// Incrementally populated physical-line to logical-end-line cache for comment directives.
+pub(super) struct LazyLineMap {
+    /// Logical end line indexed by zero-based physical line number.
+    pub(super) ends: Vec<Count>,
+    /// Next physical line index not yet computed in `ends`.
+    pub(super) next_line: Count,
+}
+
 /// Lazily initialized per-file comment directive index shared across streaming chunks.
 pub(super) enum LazyDirectiveState<'s> {
     /// Comments have not been inspected yet.
     Uninit,
     /// No active comment directives apply to this file.
     Inactive,
-    /// Parsed directive marks with incrementally extended logical-line map.
+    /// Parsed directive marks ready for per-chunk lookup.
     Ready {
         /// Indexed line and span suppression marks keyed by rule target.
         marks: FxHashMap<RuleDirectiveTarget<'s>, DirectiveMarks>,
         /// Raised when any entry in `marks` contains line-scoped suppressions.
         has_line_marks: Flag,
-        /// Monotonically populated physical-line to logical-end-line table.
-        line_map: Vec<Count>,
-        /// Next physical line index not yet computed in `line_map`.
-        line_map_next_line: LineCursor,
     },
 }
 
-/// Per-file streaming comment-directive suppressor filtering governed hits per chunk.
-pub(super) struct LazyDirectiveFilter<'s> {
-    /// Current lazy initialization state.
-    pub(super) state: LazyDirectiveState<'s>,
-}
-
-/// Owned or `Rc`-shared bindings storage eliminating per-witness `Vec` copies during 1-to-K row expansion.
+/// Zero-`Rc` `Copy` bindings handle referencing `RowWorkBufs::binding_pool` with optional inline override.
+#[derive(Clone, Copy)]
 pub(super) enum RowBindings<N> {
-    /// Unshared owned bindings vector.
-    Owned(Vec<BoundSlot<N>>),
-    /// Unmodified `Rc`-shared base bindings slice across sibling expanded rows.
-    Shared(Rc<[BoundSlot<N>]>),
-    /// Shared base bindings (`Rc<[BoundSlot<N>]>`) with a single inline overridden slot.
+    /// Contiguous slice inside `binding_pool`.
+    Pool(IdxRange),
+    /// Shared base slice inside `binding_pool` with a single inline overridden slot.
     Overlay {
-        /// Shared base bindings slice across sibling expanded rows.
-        base: Rc<[BoundSlot<N>]>,
+        /// Base bindings range inside `binding_pool`.
+        base: IdxRange,
         /// Overridden index inside `base`.
         patch_idx: Count,
         /// Replacement binding at `patch_idx`.
@@ -785,10 +716,21 @@ pub(super) enum RowBindings<N> {
     },
 }
 
-/// Running maximum scalar during group-window evaluation over arbitrary expressions.
-pub(super) enum BestWinScalar {
-    /// No row has produced a scalar yet.
-    Absent,
-    /// Greatest scalar observed across processed rows so far.
-    Found(WinScalar),
+/// Borrowed or flat-pool-backed capture bindings and ancestor counts for unified row evaluation.
+#[derive(Clone, Copy)]
+pub(super) enum BindingSource<'a, N> {
+    /// Direct slices borrowed from `MatchedHits` (zero pool copies for `RowStrategy::Scalar`).
+    Direct {
+        /// Bound capture slots slice.
+        bindings: &'a [BoundSlot<N>],
+        /// Precomputed ancestor counts slice.
+        anc_counts: &'a [SlotAncCount],
+    },
+    /// Pooled handles referencing `RowWorkBufs::{binding_pool, anc_pool}`.
+    Pooled {
+        /// Pooled or overlaid binding handle.
+        bindings: RowBindings<N>,
+        /// Ancestor counts range inside `anc_pool`.
+        anc_counts: IdxRange,
+    },
 }

@@ -1,12 +1,13 @@
-//! Incremental streaming Phase-1 chunk evaluator (`EvaluatorStream<EvalStreamState>`)
-//! and lazy directive filter bounding `MatchedHits` and `OutState::governed` memory across mega-hit files.
+//! Incremental streaming Phase-1 and Phase-2 evaluator (`EvaluatorStreamService`).
 
 use super::super::interface::{EvalFinishOutcome, EvaluatorServicePort};
 use super::super::schema::{
-    AttributeDecision, BindingsView, BoundLookup, HitBufferLen, LineCursor, PublishedHit,
-    RecordAction, SimpleCapEstimate,
+    AttributeDecision, BindingsView, BoundLookup, EvalSpanKey, ExcludedKey, HitBufferLen, HitKey,
+    PublishedHit, RecordAction, SimpleClauseOutcome,
 };
-use super::super::types::{DeferredOutput, DeferredQueue, LazyDirectiveState};
+use super::super::types::{
+    BindingSource, DeferredOutput, DeferredQueue, LazyDirectiveState, LazyLineMap,
+};
 use super::{EvaluatorStreamService, directives, directives_parse, extent, policy, window};
 use crate::direct_match::concepts::matched_hits::schema::{HitHeader, MatchedHits};
 use crate::direct_match::concepts::program_ir::schema::{
@@ -16,6 +17,7 @@ use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use crate::direct_match::schema::{
     BoundSlot, CompiledClause, DirectHit, NodeIdentity, RuleOrdinal,
 };
+use rustc_hash::FxHashSet;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxFactBytesView;
@@ -52,9 +54,8 @@ fn streamable_strictly_monotonic_per_rule<N>(published: &[PublishedHit<N>]) -> F
         let Some(slot) = last_start.get_mut(rule_idx) else {
             return Flag::Lowered;
         };
-        let word_idx = rule_idx >> WORD_SHIFT;
         let bit = 1_u64 << (rule_idx & WORD_MASK);
-        let Some(word) = seen_rule.get_mut(word_idx) else {
+        let Some(word) = seen_rule.get_mut(rule_idx >> WORD_SHIFT) else {
             return Flag::Lowered;
         };
         let start = pub_hit.hit.start.0;
@@ -70,32 +71,22 @@ fn streamable_strictly_monotonic_per_rule<N>(published: &[PublishedHit<N>]) -> F
     Flag::Raised
 }
 
-/// Estimate upfront `published` and `governed` capacities for condition-free simple hits.
-fn estimate_simple_caps(clauses: &[CompiledClause], headers: &[HitHeader]) -> SimpleCapEstimate {
-    if headers.len() <= SIMPLE_CAP_MIN_HEADERS {
-        return SimpleCapEstimate {
-            published: Count(0),
-            governed: Count(0),
-        };
-    }
-    let mut pub_n = 0_usize;
-    let mut gov_n = 0_usize;
-    for &header in headers {
-        if let Some(clause) = clauses.get(header.clause.0)
-            && clause.conditions.is_empty()
-            && clause.or_groups.is_empty()
-            && clause.rows == RowStrategy::Scalar
-        {
-            match clause.policy {
-                CompiledPolicy::Unconditional => pub_n += 1,
-                CompiledPolicy::Comments(_) => gov_n += 1,
-                CompiledPolicy::AuditComments(_) | CompiledPolicy::SuppressAttributes { .. } => {}
-            }
-        }
-    }
-    SimpleCapEstimate {
-        published: Count(pub_n),
-        governed: Count(gov_n),
+/// Test whether `hit` is present in `excluded`.
+#[inline]
+fn hit_is_excluded(excluded: &FxHashSet<ExcludedKey>, hit: DirectHit) -> Flag {
+    if excluded.contains(&ExcludedKey {
+        hit: HitKey {
+            rule: hit.rule,
+            id: hit.id,
+        },
+        span: EvalSpanKey {
+            start: hit.start,
+            end: hit.end,
+        },
+    }) {
+        Flag::Raised
+    } else {
+        Flag::Lowered
     }
 }
 
@@ -105,18 +96,19 @@ where
     T: SyntaxTreeServicePort,
     F: FnMut(&[DirectHit]) -> Result<(), WalkError>,
 {
-    /// Project `bindings` and publish the candidate finding if scoped attribute suppression allows it.
+    /// Project `source` bindings and publish the candidate finding if scoped attribute suppression allows it.
     fn record_eval_with_policy(
         &mut self,
         clause: &'s CompiledClause,
         clause_id: ClauseId,
-        bindings: BindingsView<'_, T::Node>,
+        source: BindingSource<'_, T::Node>,
     ) -> Result<(), WalkError> {
+        let bindings = source.bindings_view(&self.bufs.binding_pool);
         let action = self.eval.out.record_projected(
             clause,
             clause_id,
             bindings,
-            self.source,
+            self.bufs.source,
             &self.bufs.line_starts,
         );
         if let RecordAction::CheckSuppress {
@@ -126,13 +118,16 @@ where
         } = action
         {
             let span = policy::resolve_attribute_span(owner, bindings, cand.hit)?;
-            if self.eval.out.scoped_directives_loaded == Flag::Lowered {
+            if self.eval.out.track.scoped_directives_loaded == Flag::Lowered {
                 self.tree
-                    .scoped_directives(&mut self.eval.out.scoped_directives);
-                self.eval.out.scoped_directives_loaded = Flag::Raised;
+                    .scoped_directives(&mut self.eval.out.track.scoped_directives);
+                self.eval.out.track.scoped_directives_loaded = Flag::Raised;
             }
-            if policy::decide_scoped_directives(&self.eval.out.scoped_directives.0, policy, span)
-                == AttributeDecision::Publish
+            if policy::decide_scoped_directives(
+                &self.eval.out.track.scoped_directives.0,
+                policy,
+                span,
+            ) == AttributeDecision::Publish
             {
                 self.eval.out.published.push(cand);
             }
@@ -142,29 +137,29 @@ where
 
     /// Initialize lazy comment directive marks once on first governed hit when comment grammar is active.
     fn ensure_lazy_directive_init(&mut self) -> Result<(), WalkError> {
-        if !matches!(self.eval.directive_filter.state, LazyDirectiveState::Uninit) {
+        if !matches!(self.eval.directive_state, LazyDirectiveState::Uninit) {
             return Ok(());
         }
         let CommentDirectiveGrammar::Active(grammar) = &self.program.body.comment_grammar else {
-            self.eval.directive_filter.state = LazyDirectiveState::Inactive;
+            self.eval.directive_state = LazyDirectiveState::Inactive;
             return Ok(());
         };
         let comments = self.tree.comments();
         if comments.is_empty() {
-            self.eval.directive_filter.state = LazyDirectiveState::Inactive;
+            self.eval.directive_state = LazyDirectiveState::Inactive;
             return Ok(());
         }
-        let starts = extent::ensure_lines(self.source, &mut self.bufs.line_starts);
+        let starts = extent::ensure_lines(self.bufs.source, &mut self.bufs.line_starts);
         let marks = directives_parse::index_directives(
             &grammar.directive,
             &grammar.entry,
             grammar.groups,
-            self.source,
+            self.bufs.source,
             starts,
             comments,
         )?;
         if marks.is_empty() {
-            self.eval.directive_filter.state = LazyDirectiveState::Inactive;
+            self.eval.directive_state = LazyDirectiveState::Inactive;
             return Ok(());
         }
         let has_line_marks = if marks.values().any(|mark| !mark.lines.is_empty()) {
@@ -172,64 +167,33 @@ where
         } else {
             Flag::Lowered
         };
-        self.eval.directive_filter.state = LazyDirectiveState::Ready {
+        self.eval.directive_state = LazyDirectiveState::Ready {
             marks,
             has_line_marks,
-            line_map: Vec::new(),
-            line_map_next_line: LineCursor(0),
         };
         Ok(())
     }
 
     /// Return `Flag::Raised` iff `hit` under `policy` is suppressed by this file's comment directives.
     fn is_governed_suppressed(&mut self, policy: &CompiledPolicy, hit: DirectHit) -> Flag {
-        if !matches!(
-            self.eval.directive_filter.state,
-            LazyDirectiveState::Ready { .. }
-        ) {
-            return Flag::Lowered;
-        }
-        extent::populate_lines(self.source, &mut self.bufs.line_starts);
-        let starts = self.bufs.line_starts.as_slice();
-        let hit_line = directives::line_of_offset(starts, hit.start);
-        let LazyDirectiveState::Ready {
-            marks,
-            has_line_marks,
-            line_map,
-            line_map_next_line,
-        } = &mut self.eval.directive_filter.state
-        else {
+        let LazyDirectiveState::Ready { has_line_marks, .. } = &self.eval.directive_state else {
             return Flag::Lowered;
         };
-        if *has_line_marks == Flag::Raised && hit_line.0 >= line_map.len() {
-            line_map.resize(hit_line.0 + 1, Count(0));
-            while line_map_next_line.0 <= hit_line.0 {
-                let line = line_map_next_line.0;
-                let Some(&line_start) = starts.get(line) else {
-                    break;
-                };
-                let end_off = self
-                    .tree
-                    .logical_line_end(directives::line_start_offset(line_start));
-                let end_line = directives::line_of_offset(starts, end_off).0.max(line);
-                if end_line >= line_map.len() {
-                    line_map.resize(end_line + 1, Count(0));
-                }
-                if let Some(slice) = line_map.get_mut(line..=end_line) {
-                    slice.fill(Count(end_line));
-                }
-                line_map_next_line.0 = end_line + 1;
-            }
-        }
-        let hit_logical = if line_map.is_empty() {
-            hit_line
+        let has_lines = *has_line_marks;
+        extent::populate_lines(self.bufs.source, &mut self.bufs.line_starts);
+        let starts = self.bufs.line_starts.as_slice();
+        let hit_line = directives::line_of_offset(starts, hit.start);
+        let hit_logical = if has_lines == Flag::Raised {
+            let mut line_map = mem::replace(&mut self.eval.line_map, LazyLineMap::empty());
+            let logical =
+                self.resolve_tree_logical_line(starts, &mut line_map, hit.start, hit_line);
+            self.eval.line_map = line_map;
+            logical
         } else {
-            let direct = directives::line_of_offset(starts, self.tree.logical_line_end(hit.start));
-            let mapped = match line_map.get(hit_line.0) {
-                Some(&line_end) => line_end,
-                None => hit_line,
-            };
-            Count(hit_line.0.max(direct.0).max(mapped.0))
+            hit_line
+        };
+        let LazyDirectiveState::Ready { marks, .. } = &self.eval.directive_state else {
+            return Flag::Lowered;
         };
         directives::marks_suppress_hit(marks, policy, hit, hit_line, hit_logical)
     }
@@ -263,8 +227,7 @@ where
             return Ok(());
         }
         self.ensure_lazy_directive_init()?;
-        let len = self.eval.out.governed.len();
-        for idx in 0..len {
+        for idx in 0..self.eval.out.governed.len() {
             let Some(&gov) = self.eval.out.governed.get(idx) else {
                 break;
             };
@@ -275,11 +238,9 @@ where
                 .get(gov.clause.0)
                 .ok_or(WalkError::Library)?
                 .policy;
-            if !matches!(policy, CompiledPolicy::Comments(_)) {
-                self.eval.out.published.push(gov.published);
-                continue;
-            }
-            if self.is_governed_suppressed(policy, gov.published.hit) == Flag::Lowered {
+            if !matches!(policy, CompiledPolicy::Comments(_))
+                || self.is_governed_suppressed(policy, gov.published.hit) == Flag::Lowered
+            {
                 self.eval.out.published.push(gov.published);
             }
         }
@@ -358,15 +319,13 @@ where
             self.eval
                 .flush_buf
                 .extend(self.eval.streamable.iter().map(|pub_hit| pub_hit.hit));
-            if !self.eval.flush_buf.is_empty() {
-                (self.sink)(&self.eval.flush_buf)?;
-                for hit in &self.eval.flush_buf {
-                    if hit.rule.0 >= self.eval.streamed_counts.len() {
-                        self.eval.streamed_counts.resize(hit.rule.0 + 1, Count(0));
-                    }
-                    if let Some(slot) = self.eval.streamed_counts.get_mut(hit.rule.0) {
-                        slot.0 += 1;
-                    }
+            (self.sink)(&self.eval.flush_buf)?;
+            for hit in &self.eval.flush_buf {
+                if hit.rule.0 >= self.eval.streamed_counts.len() {
+                    self.eval.streamed_counts.resize(hit.rule.0 + 1, Count(0));
+                }
+                if let Some(slot) = self.eval.streamed_counts.get_mut(hit.rule.0) {
+                    slot.0 += 1;
                 }
             }
             self.eval.streamable.clear();
@@ -388,18 +347,17 @@ where
         read: FactRead,
         bindings: &[BoundSlot<T::Node>],
     ) -> Result<(), WalkError> {
-        let BoundLookup::Found(bound) =
-            policy::find_bound_slot(BindingsView::Slice(bindings), read.slot)
-        else {
+        let view = BindingsView::Slice(bindings);
+        let BoundLookup::Found(bound) = policy::find_bound_slot(view, read.slot) else {
             return Ok(());
         };
-        let anchor = policy::find_bound_slot(BindingsView::Slice(bindings), Count(0));
+        let BoundLookup::Found(first) = policy::find_bound_slot(view, Count(0)) else {
+            return Ok(());
+        };
         match bound.node {
             DirectBoundNode::Node(node) => {
                 let fact = self.tree.fact_bytes(node, read.property)?;
-                if let SyntaxFactBytesView::Bytes(slice) = SyntaxFactBytesView::from(&fact)
-                    && let BoundLookup::Found(first) = anchor
-                {
+                if let SyntaxFactBytesView::Bytes(slice) = SyntaxFactBytesView::from(&fact) {
                     self.eval
                         .deferred
                         .repeat(clause_id, SourceBytes(slice.into()), first)?;
@@ -407,9 +365,7 @@ where
             }
             DirectBoundNode::Token { owner, token } => {
                 let val = self.tree.token_fact(owner, token, read.property)?;
-                if let FactBytes::Bytes(bytes) = FactBytes::from(&val)
-                    && let BoundLookup::Found(first) = anchor
-                {
+                if let FactBytes::Bytes(bytes) = FactBytes::from(&val) {
                     self.eval
                         .deferred
                         .repeat(clause_id, SourceBytes(bytes), first)?;
@@ -428,13 +384,56 @@ where
     ) -> Result<(), WalkError> {
         let mut rows = mem::take(&mut self.bufs.rows);
         let res = rows.drain(..).try_for_each(|row| {
-            self.record_eval_with_policy(clause, clause_id, row.bindings.view())
+            self.record_eval_with_policy(
+                clause,
+                clause_id,
+                BindingSource::Pooled {
+                    bindings: row.bindings,
+                    anc_counts: row.anc_counts,
+                },
+            )
         });
         if rows.capacity() > DIRECT_HIT_RETAIN_CAP {
             rows.shrink_to(DIRECT_HIT_RETAIN_CAP);
         }
         self.bufs.rows = rows;
         res
+    }
+
+    /// Reserve upfront output capacities once on the first large chunk of hits.
+    fn reserve_initial_output(&mut self, headers: &[HitHeader]) {
+        if self.eval.saw_any_hits == Flag::Raised {
+            return;
+        }
+        self.eval.saw_any_hits = Flag::Raised;
+        if headers.len() <= SIMPLE_CAP_MIN_HEADERS {
+            return;
+        }
+        let mut pub_n = 0_usize;
+        let mut gov_n = 0_usize;
+        for &header in headers {
+            if let Some(clause) = self.program.body.clauses.get(header.clause.0)
+                && clause.conditions.is_empty()
+                && clause.or_groups.is_empty()
+                && clause.rows == RowStrategy::Scalar
+            {
+                match clause.policy {
+                    CompiledPolicy::Unconditional => pub_n += 1,
+                    CompiledPolicy::Comments(_) => gov_n += 1,
+                    CompiledPolicy::AuditComments(_)
+                    | CompiledPolicy::SuppressAttributes { .. } => {}
+                }
+            }
+        }
+        if self.eval.has_audit_clauses == Flag::Lowered {
+            self.eval
+                .out
+                .published
+                .reserve(pub_n.saturating_add(gov_n).min(DIRECT_HIT_RETAIN_CAP));
+        } else {
+            self.eval.out.published.reserve(pub_n);
+            self.eval.out.governed.reserve(gov_n);
+        }
     }
 
     /// Evaluate one chunk of Phase-1 hits into `self.eval.out` and `self.eval.deferred`.
@@ -446,21 +445,7 @@ where
             return Ok(());
         }
         self.record_audit_headers(&hits.headers);
-        if self.eval.saw_any_hits == Flag::Lowered {
-            let est = estimate_simple_caps(&self.program.body.clauses, &hits.headers);
-            if self.eval.has_audit_clauses == Flag::Lowered {
-                self.eval.out.published.reserve(
-                    est.published
-                        .0
-                        .saturating_add(est.governed.0)
-                        .min(DIRECT_HIT_RETAIN_CAP),
-                );
-            } else {
-                self.eval.out.published.reserve(est.published.0);
-                self.eval.out.governed.reserve(est.governed.0);
-            }
-            self.eval.saw_any_hits = Flag::Raised;
-        }
+        self.reserve_initial_output(&hits.headers);
         for &header in &hits.headers {
             let clause_id = header.clause;
             let clause = self
@@ -476,21 +461,38 @@ where
                 continue;
             }
             if clause.rows == RowStrategy::Scalar {
-                if self.eval_simple_clause(clause, bindings, anc_counts)? == Flag::Raised {
+                let fact_mark = Count(self.bufs.fact_pool.len());
+                let outcome = self.eval_simple_clause(clause, bindings, anc_counts)?;
+                self.bufs.rewind_fact_pool(fact_mark);
+                if matches!(outcome, SimpleClauseOutcome::Accept(_)) {
                     self.bufs.populate_lines_for_extent(clause.extent);
-                    self.record_eval_with_policy(clause, clause_id, BindingsView::Slice(bindings))?;
+                    self.record_eval_with_policy(
+                        clause,
+                        clause_id,
+                        BindingSource::Direct {
+                            bindings,
+                            anc_counts,
+                        },
+                    )?;
                 }
                 continue;
             }
+            let pool_mark = self.bufs.pool_mark();
             self.expand_clause_rows(clause, bindings, anc_counts)?;
             if clause.rows == RowStrategy::Expand {
                 self.bufs.populate_lines_for_extent(clause.extent);
             }
-            self.eval
-                .deferred
-                .route_rows(clause, clause_id, &mut self.bufs.rows)?;
+            self.eval.deferred.route_rows(
+                clause,
+                clause_id,
+                &self.bufs.binding_pool,
+                &mut self.bufs.rows,
+            )?;
             if !self.bufs.rows.is_empty() {
                 self.emit_expanded_rows(clause, clause_id)?;
+            }
+            if clause.rows == RowStrategy::Expand {
+                self.bufs.rewind_pools(pool_mark);
             }
         }
         self.drain_governed_chunk()
@@ -502,14 +504,14 @@ where
         for row in self.bufs.rows.drain(..) {
             self.eval.out.record_excluded(
                 clause,
-                row.bindings.view(),
-                self.source,
+                row.bindings.view(&self.bufs.binding_pool),
+                self.bufs.source,
                 &self.bufs.line_starts,
             );
         }
     }
 
-    /// Evaluate one chunk of Phase-2 exclusion hits directly into `self.eval.out.excluded`.
+    /// Evaluate one chunk of Phase-2 exclusion hits directly into `self.eval.out.track.excluded`.
     pub(super) fn eval_exclude_chunk_inner(
         &mut self,
         hits: &MatchedHits<T::Node>,
@@ -524,19 +526,40 @@ where
             let bindings = policy::hits_bindings_of(hits, header)?;
             let anc_counts = policy::hits_anc_counts_of(hits, header)?;
             if clause.rows == RowStrategy::Scalar {
-                if self.eval_simple_clause(clause, bindings, anc_counts)? == Flag::Raised {
-                    let starts = self.bufs.ensure_lines_for_extent(clause.extent);
+                let fact_mark = Count(self.bufs.fact_pool.len());
+                let outcome = self.eval_simple_clause(clause, bindings, anc_counts)?;
+                self.bufs.rewind_fact_pool(fact_mark);
+                if matches!(outcome, SimpleClauseOutcome::Accept(_)) {
+                    self.bufs.populate_lines_for_extent(clause.extent);
                     self.eval.out.record_excluded(
                         clause,
                         BindingsView::Slice(bindings),
-                        self.source,
-                        starts,
+                        self.bufs.source,
+                        &self.bufs.line_starts,
                     );
                 }
                 continue;
             }
+            let pool_mark = self.bufs.pool_mark();
             self.expand_clause_rows(clause, bindings, anc_counts)?;
             self.record_excluded_buf_rows(clause);
+            self.bufs.rewind_pools(pool_mark);
+        }
+        Ok(())
+    }
+
+    /// Evaluate any remaining exclusion hits and filter excluded entries out of `published`.
+    pub(super) fn finish_exclude_stream(
+        mut self,
+        final_hits: &MatchedHits<T::Node>,
+        published: &mut Vec<DirectHit>,
+    ) -> Result<(), WalkError> {
+        if policy::hits_is_empty(final_hits) == Flag::Lowered {
+            self.eval_exclude_chunk_inner(final_hits)?;
+        }
+        if !self.eval.out.track.excluded.is_empty() {
+            let excluded = &self.eval.out.track.excluded;
+            published.retain(|&hit| hit_is_excluded(excluded, hit) == Flag::Lowered);
         }
         Ok(())
     }
@@ -548,16 +571,15 @@ where
         {
             return Flag::Lowered;
         }
-        if self.eval.saw_audit_hit == Flag::Raised {
-            return Flag::Raised;
-        }
-        if final_hits.headers.iter().any(|hit| {
-            self.program
-                .body
-                .clauses
-                .get(hit.clause.0)
-                .is_some_and(|clause| matches!(clause.policy, CompiledPolicy::AuditComments(_)))
-        }) {
+        if self.eval.saw_audit_hit == Flag::Raised
+            || final_hits.headers.iter().any(|hit| {
+                self.program
+                    .body
+                    .clauses
+                    .get(hit.clause.0)
+                    .is_some_and(|clause| matches!(clause.policy, CompiledPolicy::AuditComments(_)))
+            })
+        {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -596,20 +618,36 @@ where
                 .get(ready.clause.0)
                 .ok_or(WalkError::Library)?;
             self.bufs.populate_lines_for_extent(clause.extent);
-            let bindings = match &ready.output {
-                DeferredOutput::Row(full) => full.bindings.view(),
-                DeferredOutput::Anchor(anchor) => BindingsView::Slice(slice::from_ref(anchor)),
-            };
-            self.record_eval_with_policy(clause, ready.clause, bindings)?;
+            match ready.output {
+                DeferredOutput::Row(full) => {
+                    self.record_eval_with_policy(
+                        clause,
+                        ready.clause,
+                        BindingSource::Pooled {
+                            bindings: full.bindings,
+                            anc_counts: full.anc_counts,
+                        },
+                    )?;
+                }
+                DeferredOutput::Anchor(anchor) => {
+                    self.record_eval_with_policy(
+                        clause,
+                        ready.clause,
+                        BindingSource::Direct {
+                            bindings: slice::from_ref(&anchor),
+                            anc_counts: &[],
+                        },
+                    )?;
+                }
+            }
         }
         self.drain_governed_chunk()?;
         self.maybe_flush_streamable()?;
         let streamed_counts = mem::take(&mut self.eval.streamed_counts);
-        let tree = self.tree;
         let comments = if self.eval.out.governed.is_empty() && self.eval.out.audits.is_empty() {
             &[][..]
         } else {
-            tree.comments()
+            self.tree.comments()
         };
         let hits = self.finalize_tree_hits(comments)?;
         Ok(EvalFinishOutcome {

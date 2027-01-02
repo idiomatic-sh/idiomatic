@@ -1,4 +1,4 @@
-//! Instrumentation point labels for `evaluator`.
+//! Instrumentation point labels and evaluator invariants.
 
 /// Instrumentation point label for Phase-2 exclusion evaluation.
 pub(super) const POINT_EXCLUSIONS: &str =
@@ -13,3 +13,6 @@ pub(super) const INLINE_VALUES_CAP: usize = 8;
 
 /// Empty UTF-8 string slice used for inline `CompactString` initialization.
 pub(super) const EMPTY_STR: &str = "";
+
+/// Sentinel value representing an empty linked chain inside `RowWorkBufs::fact_pool`.
+pub(super) const FACT_HEAD_EMPTY_RAW: u32 = u32::MAX;
