@@ -53,6 +53,6 @@ debug = false
 
 [profile.dev-release]
 inherits = "release"
-lto = "thin"
+lto = false
 codegen-units = 16
 strip = "debuginfo"
