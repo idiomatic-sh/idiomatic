@@ -17,7 +17,7 @@ specs = [
   { spec = "idiomatic.ci/feature-cli@0.1.0", include = ["src/ci/cli/{feature}"], count = { min = 0 }, description = "Discover each feature command and its composition root." },
 ]
 rules = [
-  { rule = "idiomatic.ci/concept-vocabulary@0.1.0", include = ["src/ci/core/*/domain/**/*.py", "src/ci/core/*/application/**/*.py", "src/ci/core/*/inbound/**/*.py", "src/ci/**/interface.py", "src/ci/core/*/outbound/*/types.py", "src/ci/core/*/outbound/*/errors.py", "src/ci/cli/*/command.py"], exclude = ["**/*_test.py"], description = "Use concept names in policy, contracts and commands." },
+  { rule = "idiomatic.ci/concept-vocabulary@0.1.1", include = ["src/ci/core/*/domain/**/*.py", "src/ci/core/*/application/**/*.py", "src/ci/core/*/inbound/**/*.py", "src/ci/**/interface.py", "src/ci/core/*/outbound/*/types.py", "src/ci/core/*/outbound/*/errors.py", "src/ci/cli/*/command.py"], exclude = ["**/*_test.py"], description = "Use concept names in policy, contracts and commands." },
   { rule = "operation-names", include = ["src/ci/cli/*/command.py"], description = "Keep tool and schedule names off the command line." },
   { rule = "feature-names", include = ["src/ci/core/**/*.py", "src/ci/cli/**/*.py"], description = "Reserve schedule and dispatcher names in both feature trees." },
   { rule = "domain-io", include = ["src/ci/**/domain/**/*.py"], description = "Keep built-in I/O out of domain policy." },

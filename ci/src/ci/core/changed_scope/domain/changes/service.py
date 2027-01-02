@@ -54,6 +54,8 @@ ROOT_ONLY_CI_PREFIXES = (
 
 ROOT_ONLY_CI_FILES = frozenset({"ci/tastemaker.toml", "ci/tastemaker.lock"})
 
+ROOT_ONLY_WORKFLOW_FILES = frozenset({".github/workflows/nightly.yml", ".github/workflows/release.yml"})
+
 PRODUCT_SCOPED_PREFIXES = (
     ("tools/perf/e2e-gate/", "ryo"),
     ("tools/perf/instrumentation/", "ryo"),
@@ -107,7 +109,7 @@ def classify(path: str) -> tuple[Scope, str | None]:
         if product in PRODUCTS and "/" in rest:
             return Scope.ROOT, product
         raise Refused(f"{path} is in no product's directory: {', '.join(PRODUCTS)}")
-    if top in ROOT_ONLY_DIRS or path in ROOT_ONLY:
+    if top in ROOT_ONLY_DIRS or path in ROOT_ONLY or path in ROOT_ONLY_WORKFLOW_FILES:
         return Scope.ROOT, None
     if top == "ci" and (
         path.startswith(ROOT_ONLY_CI_PREFIXES) or path.endswith("_test.py") or path in ROOT_ONLY_CI_FILES
