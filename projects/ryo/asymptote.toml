@@ -570,7 +570,7 @@ run = ["cargo", "test", "--locked", "--all-features", "--doc", "-p", "idiomatic-
 [[tools]]
 id = "check-e2e-gate"
 groups = ["pr", "pr-perf", "pr-perf-main", "check"]
-run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --profile dev-release --features jemalloc --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
+run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml; cargo test --features jemalloc --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets --offline --target-dir \"${CARGO_TARGET_DIR:-../../target}\""]
 timeout-seconds = 1800
 [[tools]]
 id = "torture-and-edge-gate"
