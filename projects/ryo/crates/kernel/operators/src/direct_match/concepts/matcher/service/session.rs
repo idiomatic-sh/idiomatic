@@ -61,7 +61,7 @@ impl AxisSession {
 
 /// Test whether `count` strictly exceeds a `MatchLimit` cardinality bound without `as` casts.
 #[inline]
-fn count_exceeds(count: Count, limit: MatchLimit) -> Flag {
+pub(super) fn count_exceeds(count: Count, limit: MatchLimit) -> Flag {
     if usize::try_from(limit.0).is_ok_and(|bound| count.0 > bound) {
         Flag::Raised
     } else {
@@ -71,7 +71,7 @@ fn count_exceeds(count: Count, limit: MatchLimit) -> Flag {
 
 /// Test whether `count` equals a `MatchLimit` cardinality bound without `as` casts.
 #[inline]
-fn count_equals(count: Count, limit: MatchLimit) -> Flag {
+pub(super) fn count_equals(count: Count, limit: MatchLimit) -> Flag {
     if usize::try_from(limit.0).is_ok_and(|bound| count.0 == bound) {
         Flag::Raised
     } else {

@@ -1,9 +1,11 @@
 //! Stateless service port for per-pass preorder tree traversal, binding-root dispatch, and lexical walks.
 
-use super::types::{PassInput, PassScratch, PassSessionBind};
+use super::types::{LexicalWalkBind, PassScratch, PassSessionBind};
 use crate::direct_match::concepts::decision_dag::interface::DecisionDagSessionServicePort;
 use crate::direct_match::concepts::matched_hits::schema::MatchedHits;
-use crate::direct_match::concepts::matcher::interface::MatcherSessionServicePort;
+use crate::direct_match::concepts::matcher::interface::{
+    MatcherLexicalSessionServicePort, MatcherSessionServicePort,
+};
 use crate::direct_match::concepts::screener::interface::ScreenerServicePort;
 use crate::direct_match::concepts::screener::types::{ExcludePlan, TokenRootPlan};
 use crate::direct_match::concepts::token_roots::interface::TokenRootsServicePort;
@@ -81,22 +83,16 @@ pub trait WalkPassServicePort {
         'a: 'p;
 
     /// Rejected-file lexical walk session streaming bounded `MatchedHits<LexicalNoNode>` chunks
-    /// directly over `LexicalFileServicePort` with zero AST walk and zero fake AST nodes.
+    /// through the canonical `MatcherLexicalSessionServicePort` with zero AST preorder walk.
     type LexicalWalk<
         'a,
         'p,
         L: LexicalFileServicePort + 'p,
+        MS: MatcherLexicalSessionServicePort + 'p,
         F: FnMut(&mut MatchedHits<LexicalNoNode>) -> Result<(), WalkError> + 'p,
-    >: TreeWalkServicePort
-        + From<(
-            &'p Self,
-            &'p mut PassScratch,
-            &'p L,
-            PassInput<'a, 'p>,
-            F,
-        )>
+    >: TreeWalkServicePort + From<LexicalWalkBind<'a, 'p, Self, L, MS, F>>
     where
-        Self: 'p,
+        Self: 'p + Sized,
         'a: 'p;
 
     /// Borrow the injected screener collaborator.

@@ -1,17 +1,17 @@
 //! Screening, regex-optimization, needle, fast-gate, and fused-dispatch value types (zero inherent impls).
 
 use crate::direct_match::concepts::compiler_shape::types::{
-    ByteBox, CompilerByte, CompilerBytes, CompilerStr, CompilerString, CompilerText, CostBucket,
-    FirstByteMask, KindCodeKey, RarityScore, WordList, WordSlice,
+    CompilerByte, CompilerBytes, CompilerStr, CompilerString, CompilerText, CostBucket,
+    FirstByteMask, KindCodeKey, WordSlice,
 };
 use crate::direct_match::concepts::program_ir::schema::CompiledEdge;
-use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
+use crate::direct_match::concepts::screen_ir::schema::{RegexByteGuard, ScreenId};
 use crate::direct_match::concepts::vm_fused::schema::FusedBucket;
 use crate::direct_match::concepts::vm_ir::schema::{
     ClauseId, CompiledNeedle, CompiledRegex, DescendBits, RequiredNeedle,
 };
-use regex_syntax::hir::{ClassUnicode, Hir};
-use rustc_hash::{FxHashMap, FxHashSet};
+use regex_syntax::hir::Hir;
+use rustc_hash::FxHashMap;
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag, KindBits};
 use ryo_relations::description::types::ProviderCapabilities;
@@ -48,22 +48,6 @@ pub(crate) enum NeedlePairChoice {
     },
 }
 
-/// Optional borrowed Unicode character class extracted from regex HIR.
-pub(crate) enum UnicodeClass<'a> {
-    /// HIR node is not a Unicode character class.
-    Absent,
-    /// Extracted Unicode character class.
-    Found(&'a ClassUnicode),
-}
-
-/// Optional list of case-insensitive ASCII words extracted from regex HIR.
-pub(crate) enum CiAsciiWords {
-    /// Regex is not a simple case-insensitive ASCII word alternation.
-    Absent,
-    /// Lowercased ASCII words matched by the regex.
-    Words(Vec<ByteBox>),
-}
-
 /// Result of computing the first-byte mask of a regex HIR subexpression.
 pub(crate) enum FirstByteStep {
     /// Subexpression can start with arbitrary bytes (including non-ASCII).
@@ -86,19 +70,6 @@ pub(crate) enum ScreenRemap {
     Mapped(ScreenId),
 }
 
-/// Heuristic quality score used to select the best literal screening groups.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct GroupScore {
-    /// Minimum literal length across the group.
-    pub(crate) min_len: Count,
-    /// Structural bonus for single-literal or high-selectivity groups.
-    pub(crate) bonus: Count,
-    /// Minimum byte rarity score across the group.
-    pub(crate) min_rarity: RarityScore,
-    /// Inverted group cardinality favoring fewer alternatives.
-    pub(crate) inv_count: Count,
-}
-
 /// Literal bytes paired with their interned screening identifier during chunking.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ChunkItem<'a> {
@@ -119,12 +90,13 @@ pub(crate) enum ExactRegexPick {
 /// Deduplicated file-level regex screening specification.
 #[derive(PartialEq, Eq)]
 pub(crate) enum RegexScreenSpec {
-    /// Raw regex pattern evaluated against file bytes.
-    Pattern(CompilerText),
-    /// Case-insensitive ASCII alternation over literal words.
-    CiAscii(Box<[ByteBox]>),
-    /// Case-insensitive ASCII alternation that also admits escaped forms.
-    CiAsciiEscape(Box<[ByteBox]>),
+    /// Byte regex evaluated against file bytes, guarded by a fast byte-class pre-check.
+    Pattern {
+        /// Unanchored regex source pattern.
+        pattern: CompilerText,
+        /// Fast byte guard checked before invoking the regex engine.
+        guard: RegexByteGuard,
+    },
     /// Minimum line-length pre-screen threshold.
     MinLineLen(Count),
 }
@@ -157,14 +129,6 @@ pub(crate) struct PruneStats {
     pub(crate) pruned_regex_refs: Count,
 }
 
-/// Output of unscreened-pack pruning: lazy-recovered clause indices plus exact pruning counts.
-pub(crate) struct PruneOutcome {
-    /// Clause indices where lazy literal recovery was applied.
-    pub(crate) lazy_recovered: FxHashSet<Count>,
-    /// Exact screen-pruning counters recorded during pruning.
-    pub(crate) stats: PruneStats,
-}
-
 /// Canonical deduplication key for hoisted scoped ancestor guards.
 #[repr(transparent)]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -179,11 +143,6 @@ pub(crate) struct ScopedGuardBit(pub(crate) u8);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ByteMask256(pub(crate) [u64; 4]);
-
-/// 32-bit ASCII control-byte mask (`0x00..0x20`) packed for whole-file screening.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ControlMask(pub(crate) u32);
 
 /// Owned growable byte scratch buffer wrapped for domain clarity.
 #[repr(transparent)]
@@ -204,6 +163,11 @@ pub(crate) struct ByteSliceScratch<'a>(pub(crate) Vec<&'a [u8]>);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BindingRootSlice<'a>(pub(crate) &'a [Flag]);
+
+/// Borrowed slice of pre-lowering expensive-root-edge flags indexed by draft clause ordinal.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ExpensiveRootEdges<'a>(pub(crate) &'a [Flag]);
 
 /// Borrowed slice of exact-source word groups from `VmOp::CheckSource`.
 #[repr(transparent)]
@@ -252,32 +216,6 @@ pub(crate) enum AsciiClassMask {
     Mask(FirstByteMask),
 }
 
-/// Worklist frame for iterative case-insensitive ASCII word scanning.
-pub(crate) enum CiScanFrame<'a> {
-    /// Inspect an HIR node independently (with an empty current-word buffer).
-    Node(&'a Hir),
-    /// Continue scanning consecutive parts of a `Concat` into the shared current-word buffer.
-    Concat(&'a [Hir]),
-}
-
-/// Reusable iterative scanner state finding the longest required contiguous CI ASCII word.
-pub(crate) struct CiWordScanner<'a> {
-    /// Reusable DFS worklist stack.
-    pub(crate) stack: Vec<CiScanFrame<'a>>,
-    /// Active contiguous lowercased ASCII byte run.
-    pub(crate) cur: ByteVec,
-    /// Raised once at least one ASCII alphabetic byte has been appended to `cur`.
-    pub(crate) cur_has_alpha: Flag,
-    /// Raised while every byte in `cur` satisfies `is_ci_word_char`.
-    pub(crate) cur_all_word_chars: Flag,
-    /// Longest alphabetic lowercased ASCII byte run found so far.
-    pub(crate) best: ByteVec,
-    /// Raised if every byte in `best` satisfies `is_ci_word_char`.
-    pub(crate) best_all_word_chars: Flag,
-    /// Raised when the last literal append succeeded.
-    pub(crate) last_extended: Flag,
-}
-
 /// Continuation frame for iterative first-byte HIR evaluation.
 #[derive(Clone, Copy)]
 pub(crate) enum FirstByteCont<'a> {
@@ -324,61 +262,12 @@ pub(crate) struct FirstByteWalker<'a> {
     pub(crate) unbounded: Flag,
 }
 
-/// Continuation frame for iterative 256-bit first-byte collection.
-pub(crate) enum FirstBytesCont<'a> {
-    /// Short-circuit OR over remaining concatenation siblings.
-    Concat(&'a [Hir]),
-    /// Short-circuit AND over remaining alternation branches.
-    Alt(&'a [Hir]),
-}
-
-/// State transition for iterative 256-bit first-byte collection.
-pub(crate) enum FirstBytesWork<'a> {
-    /// Evaluate an HIR node and update the 256-bit first-byte mask.
-    Eval(&'a Hir),
-    /// Return a hit/miss flag to the top continuation.
-    Return(Flag),
-}
-
-/// Result of collecting the 256-bit first-byte mask of an unanchored HIR.
-#[derive(Clone, Copy)]
-pub(crate) struct FirstBytesResult {
-    /// Raised when at least one guaranteed first byte was collected.
-    pub(crate) hit: Flag,
-    /// Collected 256-bit first-byte mask.
-    pub(crate) mask: ByteMask256,
-}
-
-/// Newly interned CI words and assigned `ScreenId`s produced by `intern_ci_words`.
-pub(crate) struct CiInternResult {
-    /// Lowercased words to append onto the pack's `ci_words` table.
-    pub(crate) new_words: Vec<ByteBox>,
-    /// Assigned `ScreenId`s corresponding to the input words.
-    pub(crate) ids: Box<[ScreenId]>,
-}
-
-/// Result of attempting to lower a Unicode character class into a fast non-printable screen.
-pub(crate) enum CharClassScreen {
-    /// Lowered into a `RegexScreenEntry::CharClass`.
-    Entry(RegexScreenEntry),
-    /// Class matches common ASCII printable/whitespace bytes and requires general handling.
-    NotSpecialized,
-}
-
-/// Classification of an unanchored root HIR for whole-file pre-parse screening.
-pub(crate) enum WholeFileRegexScreen {
-    /// Pattern cannot use a fast whole-file pre-parse screen.
-    Skip,
-    /// Pattern lowers to a specialized non-NFA screen (`AsciiMask`, `CharClass`, or `NonPrintable`).
-    Specialized,
-    /// Pattern lowers to `RegexScreenEntry::General`, paired with hoisted required literal words.
-    GeneralWithLiterals(WordList),
-}
-
-/// Precomputed inverted grammar reachability index from descendant kind to ancestor root bitsets.
+/// Precomputed inverted grammar reachability index from child/descendant kind to ancestor root bitsets.
 pub(crate) struct GrammarReachIndex {
     /// Bitset of grammar root kinds present in the grammar table (for kinds `< KIND_MASK_BITS`).
     pub(crate) defined_roots: DescendBits,
+    /// Map from direct child kind code to the bitset of grammar roots that can own it directly.
+    pub(crate) can_have_child: FxHashMap<KindBits, DescendBits>,
     /// Map from descendant kind code to the bitset of grammar roots that can reach it.
     pub(crate) can_reach: FxHashMap<KindBits, DescendBits>,
     /// Whether the input grammar table was non-empty.

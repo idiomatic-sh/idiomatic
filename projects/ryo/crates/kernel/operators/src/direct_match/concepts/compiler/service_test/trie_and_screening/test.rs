@@ -2,7 +2,7 @@
 
 use crate::direct_match::concepts::compiler::factory;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
-use crate::direct_match::concepts::screen_ir::schema::RegexScreen;
+use crate::direct_match::concepts::screen_ir::schema::{RegexScreen, RegexScreenEntry};
 use crate::direct_match::concepts::vm_trie::schema::TrieNode;
 use crate::direct_match::errors::DirectCompileError;
 use instrumentation::Off;
@@ -286,8 +286,8 @@ fn positive_ancestor_edges_extract_static_and_qualified_name_screens()
         "positive ancestor StaticName = \"openapi\" must be screened under VerbatimOrBackslashEscaped"
     );
     assert!(
-        matches!(prog_verb.body.regex_screen, RegexScreen::Patterns { .. }),
-        "expected RegexScreen::Patterns for \"openapi\""
+        matches!(prog_verb.body.regex_screen, RegexScreen::Patterns(_)),
+        "expected RegexScreen::Patterns for case-folding StaticName \"openapi\""
     );
     let prog_norm = compiler.compile_with_capabilities(&[], normalized_caps(), &[anc_openapi])?;
     assert!(
@@ -475,15 +475,20 @@ fn static_name_non_verbatim_bytes_never_emit_unsound_screens_or_needles()
         !prog_dotted.body.clauses[0].regex_ids.is_empty(),
         "\"foo.openapi\" should screen on safe segment \"openapi\""
     );
-    if let RegexScreen::Patterns { ci_chunks, .. } = &prog_dotted.body.regex_screen {
-        // Soundness check: the compiled CI automaton must match "foo . openapi" (spaced dot!)
-        // because it screens for "openapi", NOT verbatim "foo.openapi".
-        let matched = ci_chunks
-            .iter()
-            .any(|chunk| chunk.ac.0.is_match(b"[foo . openapi]"));
+    if let RegexScreen::Patterns(entries) = &prog_dotted.body.regex_screen {
+        // Soundness check: the compiled regex must match both spaced dotted spelling AND uppercase
+        // because StaticName screens for case-insensitive "openapi", NOT verbatim "foo.openapi".
+        let matched_lower = entries.iter().any(|entry| match entry {
+            RegexScreenEntry::ByteRegex { regex, .. } => regex.0.is_match(b"[foo . openapi]"),
+            RegexScreenEntry::MinLineLen(_) => false,
+        });
+        let matched_upper = entries.iter().any(|entry| match entry {
+            RegexScreenEntry::ByteRegex { regex, .. } => regex.0.is_match(b"[foo . OPENAPI]"),
+            RegexScreenEntry::MinLineLen(_) => false,
+        });
         assert!(
-            matched,
-            "dotted StaticName screen must match spaced dotted spelling \"[foo . openapi]\""
+            matched_lower && matched_upper,
+            "dotted StaticName screen must match both spaced \"[foo . openapi]\" and uppercase \"[foo . OPENAPI]\""
         );
     } else {
         panic!("expected RegexScreen::Patterns for \"foo.openapi\"");

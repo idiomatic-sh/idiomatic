@@ -30,11 +30,6 @@ impl<'a> From<&'a [u8]> for SourceBytes<'a> {
     }
 }
 
-/// Zero-copy borrowed slice of admitted-clause bitmask words.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug)]
-pub struct AdmittedMask<'a>(pub(crate) &'a [u64]);
-
 /// Deduplication generation counter for trie multi-child dispatch.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

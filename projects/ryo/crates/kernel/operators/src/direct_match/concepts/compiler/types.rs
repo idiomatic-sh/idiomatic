@@ -3,25 +3,28 @@
 use crate::direct_match::concepts::binding_root::schema::BindingRootClause;
 use crate::direct_match::concepts::compiler_dag_ir::types::OwnerSlotMask;
 use crate::direct_match::concepts::compiler_screening::schema::{
-    HoistOutcome, NeedleCatalog, ScopedGuardCatalog,
+    AlwaysAdmitAcc, FileGuardTag, FlatLitSpans, FlatScreenIds, HoistOutcome, NeedleCatalog,
+    ScopedGuardCatalog, ShapeScreenBuf, TrieNodeId32,
 };
 use crate::direct_match::concepts::compiler_screening::types::{
-    CommentSpec, FusedWordBuf, NodeExtract, PruneStats, RegexScreenSpec, ScreenRemap, WordRun,
+    CommentSpec, FusedWordBuf, NodeExtract, RegexScreenSpec, WordRun,
 };
 use crate::direct_match::concepts::compiler_shape::types::{
-    ByteBox, KindCodeKey, PrimaryTier, RootFactSpanCmp, SlotBitMask, SlotCapabilityDomain,
+    ByteBox, CompilerString, KindCodeKey, PrimaryTier, RootFactSpanCmp, SlotBitMask,
+    SlotCapabilityDomain,
 };
 use crate::direct_match::concepts::compiler_trie::schema::{
     BuiltTries, FieldBindNode, LeafBindingRecord,
 };
 use crate::direct_match::concepts::program_ir::schema::{
-    AncCountQuery, CompiledEdge, CompiledShape, MaxByteOffset, RegexPatternKey,
+    AncCountQuery, CompiledEdge, CompiledShape, FlatLitClause, FlatRegexClause, MaxByteOffset,
+    RegexPatternKey, TrieWordMask,
 };
-use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
+use crate::direct_match::concepts::screen_ir::schema::{LiteralChunk, LiteralLane, ScreenId};
 use crate::direct_match::concepts::vm_fused::schema::{ExcludeGroupSlot, PrefixByte, TrieNodeIdx};
 use crate::direct_match::concepts::vm_ir::schema::{
     ClauseFastGate, ClauseId, CompiledJoinTest, CompiledNeedle, CompiledRegex, EdgeId,
-    RequiredAdjacentToken, TrieId,
+    RequiredAdjacentToken, RequiredNeedle, TrieId,
 };
 use crate::direct_match::concepts::vm_ops::schema::VmTupleCol;
 use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
@@ -35,7 +38,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Count, Flag, KindBits};
 use ryo_plan::pattern_plan::types::{MatchValue, Series};
-use ryo_relations::description::types::{EscapeIntroducers, ProviderCapabilities};
+use ryo_relations::description::types::ProviderCapabilities;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Pack-local cache deduplicating compiled byte and specialized regexes across clauses.
@@ -44,14 +48,6 @@ pub(super) struct PackRegexCache {
     pub(super) compiled: FxHashMap<RegexPatternKey, CompiledRegex>,
     /// Cached raw `CompiledByteRegex` keyed by exact pattern source (`O(1)` `Arc` clone).
     pub(super) raw: FxHashMap<RegexPatternKey, CompiledByteRegex>,
-}
-
-/// Cohesive mutable accumulator for compiling whole-file regex screens with pack cache reuse.
-pub(super) struct RegexScreenCompileBuf<'a> {
-    /// Accumulated case-insensitive ASCII words referenced by `RegexScreenEntry::CiAscii*`.
-    pub(super) ci_words: &'a mut Vec<ByteBox>,
-    /// Pack-local compiled regex deduplication cache.
-    pub(super) cache: &'a mut PackRegexCache,
 }
 
 /// Cohesive mutable inputs for pack-level regex screen compilation and unscreened-pack pruning.
@@ -205,7 +201,7 @@ pub(super) struct OwnerDepCollector<'a> {
     pub(super) mask: OwnerSlotMask,
 }
 
-/// Per-rule profile flags tracking which rule ordinals carry unscreened, token-root, unkeyed-sibling, descendant, or CFG clauses.
+/// Per-rule profile flags tracking unscreened, token-root, unkeyed-sibling, descendant, or CFG clauses.
 pub(super) struct RuleProfileTrack {
     /// Raised if at least one clause in this rule has no pre-parse or file screens.
     pub(super) unscreened: Flag,
@@ -425,42 +421,6 @@ pub(super) struct FastGatePatcher<'a> {
     pub(super) fast_gates: &'a mut [ClauseFastGate],
     /// Built dispatch tries whose `SingleLeaf` nodes are patched with final fast gates.
     pub(super) built: &'a mut BuiltTries,
-}
-
-/// Pack-wide CFG and token requirements forced by unscreened clauses.
-pub(super) struct UnscreenedPackNeeds {
-    /// Raised if any unscreened clause requires control-flow graph construction.
-    pub(super) cfg: Flag,
-    /// Raised if any unscreened clause requires token stream materialization.
-    pub(super) tokens: Flag,
-}
-
-/// Stateful pruner dropping redundant pre-parse screens for packs containing unscreened clauses.
-pub(super) struct UnscreenedPackPruner<'a> {
-    /// Syntax kinds where every clause carries a literal screen.
-    pub(super) screened_kinds: FxHashSet<KindBits>,
-    /// Pack-wide CFG and token needs forced by unscreened clauses.
-    pub(super) pack_needs: UnscreenedPackNeeds,
-    /// Raw interned literal needles.
-    pub(super) needles: &'a [ByteBox],
-    /// Provider escape introducers for unscreened-pack literal selectivity checks.
-    pub(super) introducers: EscapeIntroducers,
-    /// Whole-file regex screen entries.
-    pub(super) regex_entries: &'a [RegexScreenEntry],
-    /// Clause indices where lazy literal recovery was applied.
-    pub(super) lazy_recovered: FxHashSet<Count>,
-    /// Exact pruning counts accumulated across drafts.
-    pub(super) stats: PruneStats,
-}
-
-/// Stateful compactor remapping live case-insensitive screening word IDs into a dense table.
-pub(super) struct CiWordCompactor {
-    /// Uncompacted case-insensitive words consumed as live IDs are remapped.
-    pub(super) raw_ci_words: Vec<ByteBox>,
-    /// Remap table from raw CI word ordinal to compacted ordinal.
-    pub(super) ci_remap: Vec<ScreenRemap>,
-    /// Compacted live case-insensitive words.
-    pub(super) kept_ci_words: Vec<ByteBox>,
 }
 
 /// Transparent wrapper for a vector of raw clause indices passed into `build_clause_set`.
@@ -772,11 +732,67 @@ pub(super) struct ReqState<'a> {
     pub(super) peak_buf_bytes: Count,
 }
 
-/// Test-only extraction result pairing extracted required literals with peak word-buffer bytes.
-#[cfg(test)]
-pub(super) struct RequiredLiteralsPeak {
-    /// Extracted required literal run or absence verdict.
-    pub(super) extract: NodeExtract,
-    /// Peak live + pooled word-buffer byte capacity observed during extraction.
-    pub(super) peak_buf_bytes: Count,
+/// Stateful helper accumulating literal and regex screen groups for one shape.
+pub(super) struct ShapeLiteralScreener<'a, 'b> {
+    /// Target needle/regex catalogs and clause literal/regex buffers.
+    pub(super) buf: &'a mut ShapeScreenBuf<'b>,
+    /// Reusable HIR required-needle buffer for `StringDecoded` regex extraction.
+    pub(super) hir_needles: Vec<RequiredNeedle>,
+    /// Reusable regex pattern assembly buffer for case-folding `StaticName` screens.
+    pub(super) pat_buf: CompilerString,
+}
+
+/// Assigns chunk-lane entries for every `ScreenId` owned by compiled `LiteralChunk`s.
+pub(super) struct LiteralLaneAssigner {
+    /// Dense per-`ScreenId` lane dispatch array.
+    pub(super) lanes: Vec<LiteralLane>,
+    /// Compiled single-level SIMD Teddy chunks.
+    pub(super) chunks: Vec<LiteralChunk>,
+}
+
+/// Stateful reverse-incidence builder collecting per-clause anchor kinds.
+pub(super) struct IncidenceIndex {
+    /// Per-clause anchor kinds.
+    pub(super) clause_kinds: Vec<Vec<KindCodeKey>>,
+}
+
+/// Stateful reverse-incidence builder collecting trie node ordinals per clause.
+pub(super) struct TrieNodeIndex {
+    /// Per-clause sorted trie node ordinals.
+    pub(super) lists: Vec<Vec<TrieNodeId32>>,
+}
+
+/// Flat arena storing borrowed file-guard tags across clauses for O(N) hash deduplication.
+pub(super) struct FileGuardArena<'a> {
+    /// Contiguous serialized file-guard tag stream.
+    pub(super) tags: Vec<FileGuardTag<'a>>,
+}
+
+/// Accumulator for flattened screening descriptors and per-clause activation pools.
+pub(super) struct AdmitBuffers {
+    /// Flat pool of word-packed trie masks referenced by `ClauseActivation`.
+    pub(super) delta_trie_words: Vec<TrieWordMask>,
+    /// Flat literal screen clause descriptors.
+    pub(super) flat_lit_clauses: Vec<FlatLitClause>,
+    /// Flat `(start, len)` spans into `flat_lit_ids`.
+    pub(super) flat_lit_groups: FlatLitSpans,
+    /// Flat literal screen pattern identifiers.
+    pub(super) flat_lit_ids: FlatScreenIds,
+    /// Flat regex screen clause descriptors.
+    pub(super) flat_regex_clauses: Vec<FlatRegexClause>,
+    /// Flat regex screen pattern identifiers.
+    pub(super) flat_regex_ids: FlatScreenIds,
+    /// Pre-merged static base state across always-admitted emit clauses.
+    pub(super) always: AlwaysAdmitAcc,
+}
+
+/// Reusable byte buffer for directory-prefix extraction without per-clause allocation.
+pub(super) struct DirPrefixBuf(pub(super) Vec<u8>);
+
+/// Dual domain-separated SipHash-1-3 hasher producing a non-zero 128-bit `program_id` digest.
+pub(super) struct ProgramIdHasher {
+    /// Low 64-bit SipHash lane (domain salt 1).
+    pub(super) lo: DefaultHasher,
+    /// High 64-bit SipHash lane (domain salt 2).
+    pub(super) hi: DefaultHasher,
 }

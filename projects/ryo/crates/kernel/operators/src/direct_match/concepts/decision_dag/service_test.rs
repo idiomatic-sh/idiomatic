@@ -322,10 +322,8 @@ pub(super) fn active_view<'a>(
     trie_live: &'a [BitWord],
 ) -> ActiveScreenView<'a> {
     ActiveScreenView {
-        admitted: &[],
         admitted_bits,
         active_token_roots: &[],
-        active_flat_token_roots: &[],
         exclude_hit_spans: &[],
         has_exclude_hit_spans: Flag::Lowered,
         exclude_rule_hits: &[],

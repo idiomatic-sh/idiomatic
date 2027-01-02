@@ -7,16 +7,13 @@ use super::constants::{
 use super::interface::{
     ScreenerLexicalSessionServicePort, ScreenerServicePort, ScreenerTableSessionServicePort,
 };
-#[cfg(test)]
-use super::types::ByteProfileSnapshot;
 use super::types::{
-    ActiveScreenView, AsciiByteMask, ControlByteMask, ExcludePlan, FileByteProfile, HighByteMask,
-    LexicalRootPlan, LineLen, NonAsciiState, ProgramCacheId, RawBitMask, RuleHitSpan,
-    ScreenByteOffset, ScreenRuleCount, ScreenScratch, ScreenWorkerScratch, TablePrepareCtx,
+    ActiveScreenView, ByteGuardState, ExcludePlan, LexicalRootPlan, ProgramCacheId, RawBitMask,
+    RuleHitSpan, ScreenRuleCount, ScreenScratch, ScreenWorkerScratch, TablePhase, TablePrepareCtx,
     TokenRootPlan, WordIndex,
 };
 use crate::direct_match::concepts::evaluator::interface::EvaluatorServicePort;
-use crate::direct_match::concepts::vm_ir::schema::{DESCEND_BITS_EMPTY, SourceBytes};
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, DESCEND_BITS_EMPTY, SourceBytes};
 use crate::direct_match::schema::{DirectHit, DirectProgram, FileContext, FileScreenFlags};
 use instrumentation::{Instruments, PointName};
 use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
@@ -26,13 +23,10 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 };
 use ryo_language::{ByteSpan, Flag, KindBits};
 
-mod bytes;
-mod bytes_regex;
 mod screen;
 mod tables;
 mod tables_effective_trie;
 mod tables_screens;
-mod trie_eval;
 
 /// Maximum retained capacity for per-rule hit tracking buffers across files.
 const HIT_RULES_RETAIN_CAP: usize = 512;
@@ -70,39 +64,19 @@ impl From<ScreenPoint> for PointName {
     }
 }
 
-impl FileByteProfile {
-    /// Construct an empty unscanned byte profile.
-    #[inline]
-    pub(super) const fn empty() -> Self {
-        Self {
-            ascii_checked: AsciiByteMask(0),
-            ascii_present: AsciiByteMask(0),
-            non_ascii: NonAsciiState::Unchecked,
-            ctrl_high_scanned: Flag::Lowered,
-            rare_ctrl_mask: ControlByteMask(0),
-            present_high: HighByteMask(0),
-            line_len_cursor: ScreenByteOffset(0),
-            max_line_len: LineLen(0),
-            line_len_exhausted: Flag::Lowered,
-            scanned_up_to: ScreenByteOffset(0),
-        }
-    }
-}
-
 impl ScreenWorkerScratch {
     /// Allocate fresh empty per-worker screening scratch buffers.
     fn empty() -> Self {
         Self {
-            admitted: Vec::new(),
             admitted_bits: Vec::new(),
+            exclude_admitted_bits: Vec::new(),
             present_bits: Vec::new(),
             checked_bits: Vec::new(),
             lit_chunk_state: Vec::new(),
-            lit_sub_state: Vec::new(),
-            ci_present_bits: Vec::new(),
-            ci_chunk_scanned: Vec::new(),
             regex_cache: Vec::new(),
-            byte_profile: FileByteProfile::empty(),
+            non_ascii_state: ByteGuardState::Unchecked,
+            non_printable_state: ByteGuardState::Unchecked,
+            backslash_state: ByteGuardState::Unchecked,
             file_descend: DESCEND_BITS_EMPTY,
             descend_unknown: Flag::Lowered,
             has_token_roots: Flag::Lowered,
@@ -111,7 +85,6 @@ impl ScreenWorkerScratch {
             file_needs_ancestors: Flag::Lowered,
             file_guards_matched: Flag::Lowered,
             active_token_roots: Vec::new(),
-            active_flat_token_roots: Vec::new(),
             exclude_hit_spans: Vec::new(),
             exclude_rule_hits: Vec::new(),
             exclude_spans_exact: Flag::Lowered,
@@ -121,15 +94,33 @@ impl ScreenWorkerScratch {
             effective_kind_trie: Vec::new(),
             kind_tok_scratch: Vec::new(),
             trie_live: Vec::new(),
-            cached_tables_program: ProgramCacheId(0),
-            cached_delta_words: Vec::new(),
-            cached_extra_descend: DESCEND_BITS_EMPTY,
+            cached_program_id: ProgramCacheId([0, 0]),
+            cached_phase: TablePhase::Invalid,
+            cached_admitted_bits: Vec::new(),
+            cached_file_descend: DESCEND_BITS_EMPTY,
             cached_descend_unknown: Flag::Lowered,
+            cached_has_token_roots: Flag::Lowered,
+            cached_needs_ancestors: Flag::Lowered,
             rule_has_emit: Vec::new(),
             hit_rules: Vec::new(),
             last_semantic_summary: FileSemanticSummary::Unsupported,
             has_any_active_clauses: Flag::Lowered,
         }
+    }
+
+    /// Test whether any exclude clause in `clauses` survived pre-parse screening.
+    #[inline]
+    fn has_admitted_exclude(&self, clauses: &[ClauseId]) -> Flag {
+        for &cid in clauses {
+            if self
+                .exclude_admitted_bits
+                .get(cid.0 >> 6_u32)
+                .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63_usize))) != 0)
+            {
+                return Flag::Raised;
+            }
+        }
+        Flag::Lowered
     }
 
     /// Sort and deduplicate `exclude_hit_spans` and `exclude_rule_hits`.
@@ -163,28 +154,10 @@ impl ScreenWorkerScratch {
     }
 }
 
-/// Expose unified SWAR `FileByteProfile` scanner for unit tests.
-#[cfg(test)]
-pub(super) fn scan_byte_profile_for_test(
-    src: SourceBytes<'_>,
-    track_line_len: Flag,
-) -> ByteProfileSnapshot {
-    let mut profile = FileByteProfile::empty();
-    profile.scan_full_for_test(src, track_line_len)
-}
-
-/// Inspect how many bytes `FileByteProfile` scanned during the most recent `screen_file` call (unit tests only).
-#[cfg(test)]
-pub(super) const fn byte_profile_scanned_up_to_for_test(
-    scratch: &ScreenScratch,
-) -> ScreenByteOffset {
-    scratch.0.byte_profile.scanned_up_to
-}
-
 /// Inspect the cached `BaseAdmitState::program_id` stored in worker scratch (unit tests only).
 #[cfg(test)]
 pub(super) const fn cached_tables_program_for_test(scratch: &ScreenScratch) -> ProgramCacheId {
-    scratch.0.cached_tables_program
+    scratch.0.cached_program_id
 }
 
 /// Stateless file screener and table preparer retaining only evaluator and instrumentation ports.
@@ -263,10 +236,8 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
     #[inline]
     fn active_view<'a>(&self, scratch: &'a ScreenScratch) -> ActiveScreenView<'a> {
         ActiveScreenView {
-            admitted: &scratch.0.admitted,
             admitted_bits: &scratch.0.admitted_bits,
             active_token_roots: &scratch.0.active_token_roots,
-            active_flat_token_roots: &scratch.0.active_flat_token_roots,
             exclude_hit_spans: &scratch.0.exclude_hit_spans,
             has_exclude_hit_spans: scratch.0.has_exclude_hit_spans,
             exclude_rule_hits: &scratch.0.exclude_rule_hits,
@@ -295,7 +266,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
                 .body
                 .rule_exclude_clauses
                 .get(hit.rule.0)
-                .is_some_and(|clauses| !clauses.is_empty());
+                .is_some_and(|clauses| scratch.0.has_admitted_exclude(clauses) == Flag::Raised);
             if has_excludes {
                 if let Some(slot) = scratch.0.hit_rules.get_mut(hit.rule.0) {
                     *slot = Flag::Raised;
@@ -322,7 +293,7 @@ impl<E: EvaluatorServicePort, I: Instruments> ScreenerServicePort for ScreenerSe
                 .body
                 .rule_exclude_clauses
                 .get(hit.rule.0)
-                .is_some_and(|clauses| !clauses.is_empty());
+                .is_some_and(|clauses| scratch.0.has_admitted_exclude(clauses) == Flag::Raised);
             if has_excludes {
                 if let Some(slot) = scratch.0.hit_rules.get_mut(hit.rule.0) {
                     *slot = Flag::Raised;

@@ -7,12 +7,10 @@ use crate::direct_match::concepts::vm_ir::schema::CompiledNeedle;
 use crate::direct_match::concepts::vm_search::schema::{
     BoundedRegexPattern, BoundedRegexPatterns, ByteNeedles, CompiledAsciiCiMultiNeedle,
     CompiledByteFinder, CompiledByteRegex, CompiledByteRegexSet, CompiledMultiNeedle,
-    MULTI_NEEDLE_SUB_WIDTH, SearchBuildError, SingleNeedleBytes, UnboundedRegexPattern,
+    SearchBuildError, SingleNeedleBytes, UnboundedRegexPattern,
 };
 use crate::direct_match::errors::DirectCompileError;
-use aho_corasick::packed::{
-    Config as PackedConfig, MatchKind as PackedMatchKind, Searcher as PackedSearcher,
-};
+use aho_corasick::packed::{Config as PackedConfig, MatchKind as PackedMatchKind};
 use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memmem::Finder;
 use regex::bytes::{Regex as BytesRegex, RegexBuilder as BytesRegexBuilder, RegexSetBuilder};
@@ -103,7 +101,7 @@ pub(super) fn build_compiled_needle(needle: SingleNeedleBytes<'_>) -> CompiledNe
     }
 }
 
-/// Compile a 2-level SIMD Teddy multi-needle index with per-needle `memmem` finders.
+/// Compile a single-level SIMD Teddy multi-needle index with per-needle `memmem` finders.
 pub(super) fn build_multi_needle(
     input: ByteNeedles<'_>,
 ) -> Result<CompiledMultiNeedle, SearchBuildError> {
@@ -116,30 +114,9 @@ pub(super) fn build_multi_needle(
     else {
         return Err(SearchBuildError::MultiNeedle);
     };
-    let sub_teddies: Box<[PackedSearcher]> = if patterns.len() > MULTI_NEEDLE_SUB_WIDTH {
-        let mut built = Vec::with_capacity(patterns.len().div_ceil(MULTI_NEEDLE_SUB_WIDTH));
-        for group in patterns.chunks(MULTI_NEEDLE_SUB_WIDTH) {
-            let Some(sub) = PackedConfig::new()
-                .match_kind(PackedMatchKind::LeftmostFirst)
-                .builder()
-                .extend(group)
-                .build()
-            else {
-                return Err(SearchBuildError::MultiNeedle);
-            };
-            built.push(sub);
-        }
-        built.into_boxed_slice()
-    } else {
-        Box::new([])
-    };
     let finders: Box<[CompiledByteFinder]> = patterns
         .iter()
         .map(|pat| build_byte_finder(SingleNeedleBytes(pat)))
         .collect();
-    Ok(CompiledMultiNeedle {
-        teddy,
-        sub_teddies,
-        finders,
-    })
+    Ok(CompiledMultiNeedle { teddy, finders })
 }

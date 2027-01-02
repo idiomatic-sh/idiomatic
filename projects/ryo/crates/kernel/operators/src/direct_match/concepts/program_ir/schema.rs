@@ -3,7 +3,7 @@
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, CapturePattern, ClauseId, CompiledFactTest, CompiledFieldIndexTest, CompiledJoinTest,
     CompiledRegex, DescendBits, EdgeId, KeyOrderGuard, KindFlagBits, KindTokCount, LineExact,
-    OpSpellingFilter, RequiredAdjacentToken, RequiredNeedle,
+    OpSpellingFilter, RequiredNeedle,
 };
 use crate::direct_match::concepts::vm_ops::schema::VmProgram;
 use crate::direct_match::concepts::vm_search::schema::CompiledByteRegex;
@@ -373,19 +373,6 @@ pub(crate) struct FileGuardGroup {
     pub(crate) members: Box<[ClauseId]>,
 }
 
-/// Compact metadata for one screened clause used during per-file admission.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ScreenedClauseMeta {
-    /// Zero-based clause ordinal.
-    pub(crate) cid: u16,
-    /// Owning rule ordinal.
-    pub(crate) rule: u16,
-    /// Index into `BaseAdmitState::descend_pool`.
-    pub(crate) descend_idx: u16,
-    /// Bitmask of `SC_*` screened-clause demand flags.
-    pub(crate) flags: u8,
-}
-
 /// Flat descriptor of one clause's conjunctive literal screen groups.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FlatLitClause {
@@ -408,7 +395,7 @@ pub(crate) struct FlatRegexClause {
     pub(crate) id_len: u16,
 }
 
-/// One 64-node bitmask word activated inside `trie_live` by a screened clause delta.
+/// One 64-node bitmask word activated inside `trie_live` by a clause activation record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TrieWordMask {
     /// Zero-based word index into `trie_live`.
@@ -417,11 +404,17 @@ pub(crate) struct TrieWordMask {
     pub(crate) mask: u64,
 }
 
-/// Precomputed trie and kind-flag activation deltas for one screened clause.
+/// Unified per-clause activation record for ALL emit and exclude clauses.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ScreenedClauseDelta {
+pub(crate) struct ClauseActivation {
     /// Zero-based clause ordinal.
     pub(crate) clause: ClauseId,
+    /// Owning rule ordinal.
+    pub(crate) rule: u16,
+    /// Index into `BaseAdmitState::descend_pool`.
+    pub(crate) descend_idx: u16,
+    /// Bitmask of `SC_*` demand flags.
+    pub(crate) flags: u8,
     /// Starting index in `BaseAdmitState::delta_trie_words`.
     pub(crate) trie_start: u32,
     /// Number of word-packed trie masks activated by this clause.
@@ -436,67 +429,45 @@ pub(crate) struct ScreenedClauseDelta {
     pub(crate) reuses_root_tokens: Flag,
 }
 
-/// Compact post-parse node-kind presence screen for one clause.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CompactNodeScreen {
-    /// Zero-based clause ordinal.
-    pub(crate) cid: u16,
-    /// Raised when the clause also has multi-alternative `required_node_kinds`.
-    pub(crate) has_extra: Flag,
-    /// 256-bit required node-kind mask.
-    pub(crate) mask: [u64; 4],
-}
-
-/// Compact post-parse token-kind presence screen for one clause.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CompactTokenScreen {
-    /// Zero-based clause ordinal.
-    pub(crate) cid: u16,
-    /// Required adjacent same-kind token kind, if any.
-    pub(crate) adj_tok: RequiredAdjacentToken,
-    /// Raised when the clause also has multi-alternative `required_token_kinds`.
-    pub(crate) has_extra: Flag,
-    /// 256-bit required token-kind mask.
-    pub(crate) mask: [u64; 4],
-}
-
-/// Precomputed baseline admission state for unscreened clauses plus delta tables for screened clauses.
+/// Unified per-clause admission, screening, and trie/kind activation tables for one compiled program.
 #[derive(Clone, Debug)]
 pub(crate) struct BaseAdmitState {
-    /// Monotonic non-zero program identity used for per-worker prepared-table cache validation.
-    pub(crate) program_id: u64,
-    /// Baseline admitted-clause bitmask words (unscreened clauses pre-set).
-    pub(crate) admitted_bits: Box<[BitWord]>,
-    /// Per-rule baseline flag indicating whether an unscreened emit clause is active.
-    pub(crate) base_rule_has_emit: Box<[Flag]>,
-    /// Baseline AST descend-kind bitset from unscreened clauses.
-    pub(crate) descend_bits: DescendBits,
-    /// Number of active 64-bit words in `descend_bits`.
+    /// Non-zero 128-bit cryptographic digest over all cached program tables for worker cache validation.
+    pub(crate) program_id: [u64; 2],
+    /// Number of syntax kinds covered by `kind_flags` and `effective_kind_trie`.
+    pub(crate) kind_count: Count,
+    /// Number of 64-node words in `trie_live`.
+    pub(crate) trie_word_count: Count,
+    /// Number of active 64-bit words in `DescendBits`.
     pub(crate) descend_words: usize,
-    /// Raised when any unscreened clause descends unknown kinds (`>= 1024`).
-    pub(crate) descend_unknown: Flag,
-    /// Raised when any unscreened clause is a token-root clause.
-    pub(crate) has_token_roots: Flag,
-    /// Raised when any unscreened clause requires lexical tokens.
-    pub(crate) needs_tokens: Flag,
-    /// Raised when any unscreened clause requires CFG analysis.
-    pub(crate) needs_cfg: Flag,
-    /// Raised when any unscreened clause inspects ancestors.
-    pub(crate) needs_ancestors: Flag,
-    /// Raised when at least one emit clause is unscreened.
+    /// Raised when at least one emit clause has no pre-parse or file screens.
     pub(crate) any_unscreened: Flag,
-    /// Baseline live trie-node bitset words.
-    pub(crate) trie_live: Box<[BitWord]>,
-    /// Baseline per-kind active/descend/token-cache flags.
-    pub(crate) kind_flags: Box<[KindFlagBits]>,
-    /// Baseline per-kind active root-token clause counts.
-    pub(crate) kind_tok_counts: Box<[KindTokCount]>,
     /// Deduplicated pool of per-clause `DescendBits` masks.
     pub(crate) descend_pool: Box<[DescendBits]>,
-    /// Screened emit clause metadata.
-    pub(crate) emit_screened_meta: Box<[ScreenedClauseMeta]>,
-    /// Screened exclude clause metadata.
-    pub(crate) exclude_screened_meta: Box<[ScreenedClauseMeta]>,
+    /// Unified per-clause activation table indexed directly by `ClauseId.0` for ALL clauses.
+    pub(crate) activations: Box<[ClauseActivation]>,
+    /// Bitset of emit clauses (excludes are cleared).
+    pub(crate) emit_clause_bits: Box<[u64]>,
+    /// Bitset of emit clauses with zero pre-parse and zero post-parse screens (always admitted on every parsed file).
+    pub(crate) always_emit_bits: Box<[u64]>,
+    /// Pre-merged `DescendBits` union across `always_emit_bits`.
+    pub(crate) always_file_descend: DescendBits,
+    /// Pre-merged `SC_*` demand flags across `always_emit_bits`.
+    pub(crate) always_flags: u8,
+    /// Pre-merged `trie_live` bitset across `always_emit_bits`.
+    pub(crate) always_trie_live: Box<[BitWord]>,
+    /// Pre-merged `kind_flags` table across `always_emit_bits`.
+    pub(crate) always_kind_flags: Box<[KindFlagBits]>,
+    /// Pre-merged `kind_tok_scratch` counts across `always_emit_bits`.
+    pub(crate) always_kind_tok_counts: Box<[KindTokCount]>,
+    /// Pre-merged per-rule emit presence across `always_emit_bits` (empty when `exclude_deltas` is empty).
+    pub(crate) always_rule_has_emit: Box<[Flag]>,
+    /// Flat pool of word-packed trie masks referenced by `ClauseActivation`.
+    pub(crate) delta_trie_words: Box<[TrieWordMask]>,
+    /// Flat pool of anchor kind codes referenced by `ClauseActivation`.
+    pub(crate) delta_kinds: Box<[u16]>,
+    /// Clause ordinals of exclude clauses (non-empty iff the pack has any exclude clauses).
+    pub(crate) exclude_deltas: Box<[ClauseId]>,
     /// Flat literal screen clause descriptors.
     pub(crate) flat_lit_clauses: Box<[FlatLitClause]>,
     /// Flat `(start, len)` spans into `flat_lit_ids`.
@@ -507,36 +478,16 @@ pub(crate) struct BaseAdmitState {
     pub(crate) flat_regex_clauses: Box<[FlatRegexClause]>,
     /// Flat regex screen pattern identifiers (full 32-bit `ScreenId`).
     pub(crate) flat_regex_ids: Box<[u32]>,
-    /// Compact post-parse node-kind presence screens.
-    pub(crate) node_tree_screens: Box<[CompactNodeScreen]>,
-    /// Bitset of clauses having an entry in `node_tree_screens`.
+    /// Bitset of emit clauses having a non-empty `req_node_mask` or `required_node_kinds`.
     pub(crate) node_screen_bits: Box<[u64]>,
-    /// Dense map from clause ordinal to index in `node_tree_screens` (`u16::MAX` if absent).
-    pub(crate) node_screen_slot: Box<[u16]>,
-    /// Compact post-parse token-kind presence screens.
-    pub(crate) token_tree_screens: Box<[CompactTokenScreen]>,
-    /// Bitset of clauses having an entry in `token_tree_screens`.
+    /// Bitset of emit clauses having a non-empty `req_token_mask`, `required_token_kinds`, or `required_adj_token_kind`.
     pub(crate) token_screen_bits: Box<[u64]>,
-    /// Dense map from clause ordinal to index in `token_tree_screens` (`u16::MAX` if absent).
-    pub(crate) token_screen_slot: Box<[u16]>,
-    /// Flat pool of word-packed trie masks referenced by `ScreenedClauseDelta`.
-    pub(crate) delta_trie_words: Box<[TrieWordMask]>,
-    /// Flat pool of kind codes referenced by `ScreenedClauseDelta`.
-    pub(crate) delta_kinds: Box<[u16]>,
-    /// Per-screened-emit-clause activation deltas.
-    pub(crate) screened_deltas: Box<[ScreenedClauseDelta]>,
-    /// Bitset of clauses having an entry in `screened_deltas`.
-    pub(crate) screened_delta_bits: Box<[u64]>,
-    /// Dense map from clause ordinal to index in `screened_deltas` (`u16::MAX` if absent).
-    pub(crate) screened_delta_slot: Box<[u16]>,
     /// Bitset of emit clauses having a non-empty `required_semantic` summary mask.
     pub(crate) semantic_screen_bits: Box<[u64]>,
     /// Bitset of emit clauses dispatched through `binding_root_clauses`.
     pub(crate) binding_root_bits: Box<[u64]>,
     /// Bitset of emit clauses requiring a preorder AST traversal.
     pub(crate) ast_clause_bits: Box<[u64]>,
-    /// Per-screened-exclude-clause activation deltas.
-    pub(crate) exclude_deltas: Box<[ScreenedClauseDelta]>,
 }
 
 /// Whether a named capture group exists in a comment directive regex.

@@ -25,8 +25,6 @@ pub(super) const LINE_TOKENS_RETAIN_CAP: usize = 32_768;
 pub(super) const LINE_LIVE_CHUNKS_RETAIN_CAP: usize = 64;
 /// Maximum retained capacity for reusable lifetime-free token-root hits across files.
 pub(super) const TOKEN_HITS_RETAIN_CAP: usize = 8_192;
-/// Maximum retained capacity for reusable lexical token buffers across files.
-pub(super) const LEXICAL_TOKENS_RETAIN_CAP: usize = 16_384;
 /// Maximum retained capacity for reusable candidate-clause buffers across passes.
 pub(super) const CANDIDATES_RETAIN_CAP: usize = 64;
 /// Maximum retained capacity for reusable DAG-resume buffers across passes.
@@ -42,26 +40,12 @@ pub(super) const SPATIAL_CSR_RETAIN_CAP: usize = 4_096;
 /// Maximum retained capacity for reusable `SpatialSetCache` slots across files.
 pub(super) const SPATIAL_SETS_RETAIN_CAP: usize = 128;
 
-/// Maximum retained capacity for reusable lexical VM register files across files.
-pub(super) const LEX_REGS_RETAIN_CAP: usize = 64;
-/// Maximum retained capacity for reusable lexical VM binding stacks across files.
-pub(super) const LEX_BINDINGS_RETAIN_CAP: usize = 64;
-/// Maximum retained capacity for reusable lexical VM tuple encoding buffers across files.
-pub(super) const LEX_TUPLE_BUF_RETAIN_CAP: usize = 1_024;
-/// Maximum retained capacity for reusable lexical VM frame stacks across files.
-pub(super) const LEX_FRAMES_RETAIN_CAP: usize = 64;
-/// Maximum retained capacity for reusable lexical VM descendant token buffers across files.
-pub(super) const LEX_FRAME_TOKS_RETAIN_CAP: usize = 4_096;
-/// Maximum retained capacity for reusable lexical VM regex capture span buffers across files.
-pub(super) const LEX_GROUP_SPANS_RETAIN_CAP: usize = 256;
-/// Maximum retained capacity for reusable lexical VM slot lookup tables across files.
-pub(super) const LEX_SLOT_POS_RETAIN_CAP: usize = 64;
 /// Maximum retained capacity for reusable lexical direct token-root entries across files.
 pub(super) const LEX_DIRECT_ENTRIES_RETAIN_CAP: usize = 64;
 /// Maximum retained capacity for reusable lexical direct token buffers across files.
 pub(super) const LEX_DIRECT_TOKS_RETAIN_CAP: usize = 16_384;
-/// Maximum retained capacity for reusable pending lexical clause queue across files.
-pub(super) const LEX_PENDING_RETAIN_CAP: usize = 256;
+/// Maximum retained capacity for reusable pending line-clause candidate batches across files.
+pub(super) const PENDING_LINES_RETAIN_CAP: usize = 256;
 /// Maximum retained capacity for recycled lexical hit headers across files.
 pub(super) const LEX_HIT_HEADERS_RETAIN_CAP: usize = 2_048;
 /// Maximum retained capacity for recycled lexical hit bindings across files.

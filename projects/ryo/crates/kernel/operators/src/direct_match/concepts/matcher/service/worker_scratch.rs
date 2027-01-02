@@ -43,7 +43,61 @@ pub(super) fn new_worker_scratch() -> MatcherWorkerScratch {
     }
 }
 
+/// Construct an empty zero-allocation `DescKeyCache` without touching worker scratch pools.
+pub(super) fn empty_desc_index<Node>() -> DescKeyCache<Node> {
+    DescKeyCache {
+        slots: Vec::new(),
+        free_slots: Vec::new(),
+        recycled_slots: Vec::new(),
+        edge_lists: Vec::new(),
+        recycled_edge_lists: Vec::new(),
+        slot_lookup: FxHashMap::with_hasher(FxBuildHasher),
+        stop_nodes: Vec::new(),
+        stop_node_lookup: FxHashMap::with_hasher(FxBuildHasher),
+        stop_caches: Vec::new(),
+        recycled_stop_vecs: Vec::new(),
+        stop_cache_lookup: FxHashMap::with_hasher(FxBuildHasher),
+        build_dfs_stack: Vec::new(),
+        build_open_stack: Vec::new(),
+        build_abs_counts: Vec::new(),
+        build_frame_abs: Vec::new(),
+        build_links: Vec::new(),
+        build_multi_heads: Vec::new(),
+        pending_nested: Vec::new(),
+        next_gen: BuildGen(0),
+        active_pinned: BuildDepth(0),
+        peak_pinned: BuildDepth(0),
+        probe_visits: WorkSteps(0),
+        probe_work_steps: WorkSteps(0),
+        anc_walk_steps: WorkSteps(0),
+        total_built_cands: WorkSteps(0),
+        owner_lookup_steps: WorkSteps(0),
+        shard_register_steps: WorkSteps(0),
+        stop_resolve_steps: WorkSteps(0),
+    }
+}
+
 impl MatcherWorkerScratch {
+    /// Clear and capacity-cap only the 4 lexical scratch vectors reclaimed by `MatcherLexicalSessionService`.
+    pub(super) fn clear_and_cap_lexical_vectors(&mut self) {
+        self.root_tokens.0.clear();
+        if self.root_tokens.0.capacity() > SCRATCH_RETAIN_CAP {
+            self.root_tokens.0.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.toks_buf.0.clear();
+        if self.toks_buf.0.capacity() > SCRATCH_RETAIN_CAP {
+            self.toks_buf.0.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.snap_ends.clear();
+        if self.snap_ends.capacity() > SCRATCH_RETAIN_CAP {
+            self.snap_ends.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+        self.tuple_buf.0.clear();
+        if self.tuple_buf.0.capacity() > SCRATCH_RETAIN_CAP {
+            self.tuple_buf.0.shrink_to(SCRATCH_RETAIN_CAP);
+        }
+    }
+
     /// Clear and capacity-cap all reusable scratch vectors retained across files.
     pub(super) fn clear_and_cap_vectors(&mut self) {
         self.root_tokens.0.clear();

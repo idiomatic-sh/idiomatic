@@ -8,18 +8,17 @@ use super::super::constants::{
 use super::super::types::SpatialSpan;
 use super::super::types::{
     BindingGroupSpan, ClauseBitWordBase, GuardDepth, GuardId, GuardMask, GuardUndoEntry,
-    KindSpanCsr, LexExecState, LexStackMark, LexStage, LexVmScratch, LineLiveChunks, LiveGuards,
-    PassInput, PassScratch, PassSetup, SpatialSetCache, VmPc, WalkBalanceState, WalkPassAsciiByte,
-    WalkPassState,
+    KindSpanCsr, LineLiveChunks, LiveGuards, PassInput, PassScratch, PassSetup, SliceMark,
+    SpatialSetCache, WalkBalanceState, WalkPassAsciiByte, WalkPassState,
 };
 use super::lines;
-use crate::direct_match::concepts::matched_hits::schema::{
-    HitHeader, MatchedHits, SlabLen, SlabStart,
-};
+use crate::direct_match::concepts::matched_hits::schema::{HitHeader, MatchedHits};
 #[cfg(test)]
 use crate::direct_match::concepts::program_ir::schema::SpatialSetId;
 use crate::direct_match::concepts::screener::types::{ScreenScratch, TokenRootPlan};
-use crate::direct_match::concepts::token_roots::interface::{RootScanHitList, RootScanScratch};
+use crate::direct_match::concepts::token_roots::interface::{
+    ClauseIdList, RootScanHitList, RootScanScratch,
+};
 use crate::direct_match::concepts::vm_ir::schema::{
     BitWord, ClauseId, LexicalNoNode, Nanos, SourceBytes,
 };
@@ -259,33 +258,6 @@ impl PassScratch {
         self.lexical_bindings = hits.bindings;
         self.lexical_anc_counts = hits.anc_counts;
     }
-
-    /// Append the current lexical VM binding stack as one hit into `lexical_headers`/`lexical_bindings`.
-    #[inline]
-    pub(super) fn push_lexical_hit(&mut self) -> Result<(), WalkError> {
-        let slots = &self.lex_vm.bindings;
-        let Ok(bindings_start) = u32::try_from(self.lexical_bindings.len()) else {
-            return Err(WalkError::Library);
-        };
-        let Ok(bindings_len) = u16::try_from(slots.len()) else {
-            return Err(WalkError::Library);
-        };
-        let Ok(anc_start) = u32::try_from(self.lexical_anc_counts.len()) else {
-            return Err(WalkError::Library);
-        };
-        if self.lexical_bindings.capacity() == 0 && !slots.is_empty() {
-            self.lexical_bindings.reserve(slots.len().max(16));
-        }
-        self.lexical_bindings.extend_from_slice(slots);
-        self.lexical_headers.push(HitHeader {
-            clause: self.lex_vm.active_cid,
-            bindings_start: SlabStart(bindings_start),
-            bindings_len: SlabLen(bindings_len),
-            anc_start: SlabStart(anc_start),
-            anc_len: SlabLen(0),
-        });
-        Ok(())
-    }
 }
 
 /// Construct an empty reusable `SpatialSetCache` with zero eager heap allocations.
@@ -302,36 +274,6 @@ pub(super) const fn empty_spatial_cache() -> SpatialSetCache {
     }
 }
 
-/// Construct an empty reusable `LexVmScratch` with zero eager heap allocations.
-pub(super) const fn empty_lex_vm() -> LexVmScratch {
-    LexVmScratch {
-        pc: VmPc(0),
-        active_cid: ClauseId(0),
-        exec_state: LexExecState::Idle,
-        fact_or_idx: LexStackMark(0),
-        regs: Vec::new(),
-        bindings: Vec::new(),
-        tuple_buf: Vec::new(),
-        frames: Vec::new(),
-        frame_toks: Vec::new(),
-        group_spans: Vec::new(),
-        sub_hit_ranges: Vec::new(),
-        sub_hit_bindings: Vec::new(),
-        slot_pos: Vec::new(),
-        direct_entries: Vec::new(),
-        direct_toks: SyntaxTokenList(Vec::new()),
-        pending: Vec::new(),
-        pending_cursor: LexStackMark(0),
-        stage: LexStage::FlatTokens,
-        flat_idx: LexStackMark(0),
-        tok_idx: LexStackMark(0),
-        ent_idx: LexStackMark(0),
-        file_idx: LexStackMark(0),
-        line_idx: LexStackMark(0),
-        has_lines: Flag::Lowered,
-    }
-}
-
 /// Construct a fresh reusable `PassScratch` wrapping child `screener` and `token_roots` scratch.
 pub(super) fn new_walk_pass_scratch(
     screener: ScreenScratch,
@@ -341,7 +283,7 @@ pub(super) fn new_walk_pass_scratch(
         screener,
         token_roots,
         line_starts: Vec::new(),
-        candidates: Vec::with_capacity(16),
+        candidates: ClauseIdList(Vec::with_capacity(16)),
         active_lines: Vec::new(),
         anc_kind_counts: Vec::new(),
         spatial_spans: Vec::new(),
@@ -353,11 +295,14 @@ pub(super) fn new_walk_pass_scratch(
         },
         token_hits: RootScanHitList(Vec::new()),
         spatial_cache: empty_spatial_cache(),
-        lexical_tokens: SyntaxTokenList(Vec::new()),
-        lex_vm: empty_lex_vm(),
+        direct_entries: Vec::new(),
+        direct_toks: SyntaxTokenList(Vec::new()),
+        pending_lines: Vec::new(),
+        pending_cursor: SliceMark(0),
         lexical_headers: Vec::new(),
         lexical_bindings: Vec::new(),
         lexical_anc_counts: Vec::new(),
+        lexical_extra_anc: Vec::new(),
     }
 }
 
@@ -622,11 +567,11 @@ impl<Node: Copy + Eq> WalkPassState<Node> {
     #[inline]
     pub(super) fn record_binding_group(
         &mut self,
-        clause_start: LexStackMark,
-        clause_end: LexStackMark,
-        node_start: LexStackMark,
+        clause_start: SliceMark,
+        clause_end: SliceMark,
+        node_start: SliceMark,
     ) {
-        let node_end = LexStackMark(self.binding_nodes.0.len());
+        let node_end = SliceMark(self.binding_nodes.0.len());
         if node_end.0 > node_start.0 {
             self.binding_groups.push(BindingGroupSpan {
                 clause_start,

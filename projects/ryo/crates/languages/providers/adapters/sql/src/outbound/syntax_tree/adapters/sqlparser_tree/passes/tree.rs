@@ -5,7 +5,7 @@ use super::super::schemas;
 use super::super::types::Utf8IndexSteps;
 use super::super::types::{
     FrameLeave, LineIndex, NodeLink, RecordLookup, SingleFieldMatch, SqlNode, SqlNodeRecord,
-    SqlStorage, SqlTextBuffer, StructuralDepth,
+    SqlStorage, SqlTextBuffer,
 };
 use crate::domain::syntax::types::{self as syntax_types, Kind};
 use ryo_language::FieldCode;
@@ -15,12 +15,10 @@ use ryo_language::walk::concepts::syntax_tree::schema::{
 
 /// Closed action after invoking `enter` or `enter_ancestor` on a SQL node.
 pub(in super::super) enum SqlEnterStep {
-    /// Descend into the node's children with updated structural depth and leave action.
+    /// Descend into the node's children with leave action.
     Descend {
         /// Balanced leave callback to invoke on exit.
         leave: FrameLeave,
-        /// Updated structural-only ancestor nesting depth.
-        depth: StructuralDepth,
     },
     /// Skip all descendants of this node.
     Skip,
@@ -31,16 +29,10 @@ pub(in super::super) enum SqlEnterStep {
 pub(in super::super) const fn sql_decision_step(
     decision: WalkDecision,
     node: SqlNode,
-    structural_only_depth: StructuralDepth,
 ) -> SqlEnterStep {
     match decision {
         WalkDecision::Descend => SqlEnterStep::Descend {
             leave: FrameLeave::Leave(node),
-            depth: structural_only_depth,
-        },
-        WalkDecision::DescendStructuralOnly => SqlEnterStep::Descend {
-            leave: FrameLeave::LeaveStructural(node),
-            depth: StructuralDepth(structural_only_depth.0.saturating_add(1_usize)),
         },
         WalkDecision::SkipSubtree => SqlEnterStep::Skip,
     }

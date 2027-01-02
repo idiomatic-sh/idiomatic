@@ -132,10 +132,6 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for AncestorOnlyVisitor {
         NodeInterest::AncestorsOnly
     }
 
-    fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::AncestorsOnly
-    }
-
     fn enter(&mut self, _node: N, _facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         let called_enter = true;
         assert!(

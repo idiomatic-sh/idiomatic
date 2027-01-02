@@ -164,11 +164,6 @@ pub(super) enum NameRefToken<'a> {
     },
 }
 
-/// Active depth of `DescendStructuralOnly` scopes during preorder traversal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub(super) struct StructuralDepth(pub usize);
-
 /// Split digits and suffix slices of a numeric literal token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LiteralParts<'a> {
@@ -332,8 +327,6 @@ pub(super) enum FrameLeave<'ast> {
     None,
     /// Entered frame: emit `leave(node)` when children complete.
     Leave(RaNode<'ast>),
-    /// Entered frame that activated a `DescendStructuralOnly` scope: restore depth and emit `leave(node)`.
-    LeaveStructural(RaNode<'ast>),
 }
 
 /// Field selection filter applied while scanning direct green-tree children.

@@ -5,7 +5,7 @@ use crate::direct_match::concepts::vm_search::schema::{
     CompiledAsciiCiMultiNeedle, CompiledByteRegex, CompiledByteRegexSet,
 };
 use rustc_hash::FxHashMap;
-use ryo_language::{Flag, KindBits};
+use ryo_language::{Count, Flag, KindBits};
 
 /// Transparent byte key inside `ExcludePrefixIndex` prefix trie.
 #[repr(transparent)]
@@ -182,4 +182,4 @@ pub(crate) enum OwnerKindQuery {
 /// Pre-filtered live regex-chunk index slice supplied to fused bucket dispatch.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct LiveChunkList<'a>(pub(crate) &'a [usize]);
+pub(crate) struct LiveChunkList<'a>(pub(crate) &'a [Count]);

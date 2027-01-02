@@ -1,32 +1,29 @@
-//! Literal/regex needle interning, HIR screening, comment policy compilation, and directory-gate extraction.
+//! Literal/regex needle interning, HIR byte-guard classification, comment policy, and directory gates.
 
 use super::super::types::{PackState, ShapeCtx};
 use super::regex_opt;
+use crate::direct_match::concepts::compiler_screening::constants::{
+    BACKSLASH_BYTES, ESCAPE_AMPERSAND, ESCAPE_CR, ESCAPE_LOWER_U, ESCAPE_LOWER_X, ESCAPE_NEWLINE,
+    ESCAPE_UPPER_U, MAX_LITERAL_GROUPS,
+};
 use crate::direct_match::concepts::compiler_screening::schema::{
-    ByteVecBuf, DirPrefix, DirPrefixKey, DirSlice, ExtractedRegexHir, LiteralScreenBuf, ParsedHir,
-    ShapeScreenBuf, StripTask,
+    BorrowedByteSlices, ClassGuardKind, ExtractedRegexHir, LiteralScreenBuf, ParsedHir,
+    SentinelSlice, ShapeScreenBuf, SmallAsciiSet, StripTask,
 };
-use crate::direct_match::concepts::compiler_screening::types::{
-    CiAsciiWords, CommentSpec, RegexScreenSpec, WholeFileRegexScreen,
-};
+use crate::direct_match::concepts::compiler_screening::types::{CommentSpec, RegexScreenSpec};
 use crate::direct_match::concepts::compiler_shape::types::{
-    ByteBox, CompilerByte, CompilerBytes, CompilerStr, CompilerText, WordSlice,
+    ByteBox, CompilerByte, CompilerBytes, CompilerStr, CompilerText, WordList, WordSlice,
 };
-use crate::direct_match::concepts::program_ir::schema::{CompiledPolicy, DirectoryGate};
-use crate::direct_match::concepts::screen_ir::schema::ScreenId;
+use crate::direct_match::concepts::program_ir::schema::CompiledPolicy;
+use crate::direct_match::concepts::screen_ir::schema::{RegexByteGuard, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::RequiredNeedle;
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::CompiledClause;
-use regex_syntax::Parser as HirParser;
 use regex_syntax::hir::literal::Extractor;
-use regex_syntax::hir::{Hir, HirKind, Look};
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use regex_syntax::hir::{Class, ClassBytes, ClassUnicode, Hir, HirKind, Look};
 use ryo_language::{Count, Flag};
-use ryo_plan::pattern_plan::types::{
-    Comparison, EmissionPolicy, MatchElement, MatchExtent, MatchProperty, MatchValue,
-};
-use ryo_relations::description::types::DirectiveSupport;
-use std::{mem, str};
+use ryo_plan::pattern_plan::types::{EmissionPolicy, MatchElement};
+use ryo_relations::description::types::{DirectiveSupport, EscapeIntroducers};
+use std::mem;
 
 /// Returns whether a byte sequence is selective enough for pre-parse literal screening.
 pub(super) fn is_high_value_screen_word(bytes: CompilerBytes<'_>) -> Flag {
@@ -50,35 +47,96 @@ pub(super) fn is_high_value_screen_word(bytes: CompilerBytes<'_>) -> Flag {
     if ok_len { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Returns whether `byte` is a rare non-alphanumeric ASCII punctuation byte safe for `StringDecoded` screening.
-pub(super) const fn is_rare_decoded_byte(byte: CompilerByte) -> Flag {
-    if matches!(
-        byte.0,
-        b'<' | b'>' | b'(' | b')' | b'$' | b'@' | b'#' | b'!' | b'?' | b'~' | b'^' | b'`' | b'|'
-    ) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
+/// Returns whether a decoded string is safe as a verbatim multi-byte literal under typed escapes.
+pub(super) fn is_safe_decoded_multi(word: CompilerBytes<'_>) -> Flag {
+    if word.0.len() < 3 {
+        return Flag::Lowered;
     }
+    for &b in word.0 {
+        if !(0x21..=0x7E).contains(&b) || matches!(b, b'"' | b'\'' | b'\\' | b'/') {
+            return Flag::Lowered;
+        }
+    }
+    Flag::Raised
 }
 
-/// Interns each word in `words` into `buf.needles` and appends the deduplicated ID group.
-pub(super) fn push_literal_group(words: WordSlice<'_>, buf: &mut LiteralScreenBuf<'_>) {
+/// Picks the first rare ASCII punctuation byte inside `word` safe under `introducers`, or `0`.
+pub(super) fn pick_rare_decoded_byte(
+    word: CompilerBytes<'_>,
+    introducers: EscapeIntroducers,
+) -> CompilerByte {
+    for &b in word.0 {
+        let is_rare = matches!(
+            b,
+            b'<' | b'>'
+                | b'('
+                | b')'
+                | b'$'
+                | b'@'
+                | b'#'
+                | b'!'
+                | b'?'
+                | b'~'
+                | b'^'
+                | b'`'
+                | b'|'
+        );
+        if is_rare && !(introducers == EscapeIntroducers::DoubledQuote && matches!(b, b'\'' | b'"'))
+        {
+            return CompilerByte(b);
+        }
+    }
+    CompilerByte(0)
+}
+
+/// Static slice of escape sentinels for rare-byte `StringDecoded` screening.
+pub(super) fn rare_escape_sentinels(introducers: EscapeIntroducers) -> SentinelSlice {
+    SentinelSlice(match introducers {
+        EscapeIntroducers::None => &[],
+        EscapeIntroducers::UnicodeEscapeOnly => &[&ESCAPE_LOWER_U],
+        EscapeIntroducers::HexUnicodeOrLineJoin => {
+            &[&ESCAPE_LOWER_X, &ESCAPE_LOWER_U, &ESCAPE_UPPER_U]
+        }
+        EscapeIntroducers::Backslash | EscapeIntroducers::DoubledQuote => &[BACKSLASH_BYTES],
+        EscapeIntroducers::BackslashAndAmpersand => &[BACKSLASH_BYTES, &ESCAPE_AMPERSAND],
+    })
+}
+
+/// Static slice of escape sentinels for multi-byte `StringDecoded` screening.
+pub(super) fn multi_escape_sentinels(introducers: EscapeIntroducers) -> SentinelSlice {
+    SentinelSlice(match introducers {
+        EscapeIntroducers::UnicodeEscapeOnly => &[&ESCAPE_LOWER_U],
+        EscapeIntroducers::HexUnicodeOrLineJoin => &[
+            &ESCAPE_LOWER_X,
+            &ESCAPE_LOWER_U,
+            &ESCAPE_UPPER_U,
+            &ESCAPE_NEWLINE,
+            &ESCAPE_CR,
+        ],
+        EscapeIntroducers::None
+        | EscapeIntroducers::Backslash
+        | EscapeIntroducers::BackslashAndAmpersand
+        | EscapeIntroducers::DoubledQuote => &[],
+    })
+}
+
+/// Interns each borrowed slice in `words` into `buf.needles` and appends the deduplicated ID group.
+pub(super) fn push_literal_slices(words: BorrowedByteSlices<'_>, buf: &mut LiteralScreenBuf<'_>) {
+    if buf.groups.len() >= MAX_LITERAL_GROUPS {
+        return;
+    }
     let group: Box<[ScreenId]> = words
         .0
         .iter()
-        .map(|bytes| {
-            let key = ByteBox(Box::from(bytes.as_ref()));
+        .map(|&bytes| {
+            let key = ByteBox(Box::from(bytes));
             if let Some(&id) = buf.needles.index.get(&key) {
                 id
             } else {
                 let id = ScreenId(buf.needles.items.len());
-                buf.needles.items.push(ByteBox(Box::from(bytes.as_ref())));
+                buf.needles.items.push(ByteBox(Box::from(bytes)));
                 let prev = buf.needles.index.insert(key, id);
-                debug_assert!(
-                    prev.is_none(),
-                    "needle index must not overwrite an existing interned ScreenId"
-                );
+                debug_assert!(prev.is_none(), "needle index duplicate ScreenId");
                 id
             }
         })
@@ -89,6 +147,23 @@ pub(super) fn push_literal_group(words: WordSlice<'_>, buf: &mut LiteralScreenBu
         }
     }
     buf.groups.push(group);
+}
+
+/// Interns each word in `words` into `buf.needles` and appends the deduplicated ID group.
+pub(super) fn push_literal_group(words: WordSlice<'_>, buf: &mut LiteralScreenBuf<'_>) {
+    let mut slices: [&[u8]; 16] = [&[]; 16];
+    let mut len = 0_usize;
+    for word in words.0 {
+        if let Some(slot) = slices.get_mut(len) {
+            *slot = word.as_ref();
+            len += 1;
+        }
+    }
+    if len == words.0.len()
+        && let Some(sub) = slices.get(..len)
+    {
+        push_literal_slices(BorrowedByteSlices(sub), buf);
+    }
 }
 
 /// Screens a small disjunction of candidate words if every word is high-value.
@@ -104,26 +179,34 @@ pub(super) fn screen_words(words: WordSlice<'_>, buf: &mut LiteralScreenBuf<'_>)
     push_literal_group(words, buf);
 }
 
+/// Interns a borrowed regex pattern and byte guard into `buf.regexes` and `buf.regex_ids`.
+pub(super) fn intern_regex_pattern(
+    pat: CompilerStr<'_>,
+    guard: RegexByteGuard,
+    buf: &mut ShapeScreenBuf<'_>,
+) {
+    intern_regex_spec(
+        RegexScreenSpec::Pattern {
+            pattern: CompilerText(Box::from(pat.0)),
+            guard,
+        },
+        buf,
+    );
+}
+
 /// Interns `spec` into `buf.regexes` and records its deduplicated screen ID in `buf.regex_ids`.
 pub(super) fn intern_regex_spec(spec: RegexScreenSpec, buf: &mut ShapeScreenBuf<'_>) {
-    let mut found_id = ScreenId(buf.regexes.len());
-    let mut matched = false;
-    for (idx, existing) in buf.regexes.iter().enumerate() {
-        if *existing == spec {
-            found_id = ScreenId(idx);
-            matched = true;
-            break;
+    let found_id = match buf.regexes.iter().position(|existing| *existing == spec) {
+        Some(idx) => ScreenId(idx),
+        None => {
+            let id = ScreenId(buf.regexes.len());
+            buf.regexes.push(spec);
+            id
         }
+    };
+    if !buf.regex_ids.contains(&found_id) {
+        buf.regex_ids.push(found_id);
     }
-    if !matched {
-        buf.regexes.push(spec);
-    }
-    for &existing_id in buf.regex_ids.iter() {
-        if existing_id == found_id {
-            return;
-        }
-    }
-    buf.regex_ids.push(found_id);
 }
 
 /// Extracts literal prefix, suffix, or alternation needles from `hir` into screen groups.
@@ -182,30 +265,8 @@ pub(super) fn intern_hir_literals(hir: &Hir, buf: &mut LiteralScreenBuf<'_>) {
 
 /// Extracts literal screen needles from a positive regex pattern without compiling it.
 pub(super) fn screen_pos_regex(pat: CompilerStr<'_>, buf: &mut LiteralScreenBuf<'_>) {
-    match regex_syntax::parse(pat.0) {
-        Ok(hir) => intern_hir_literals(&hir, buf),
-        Err(..) => {}
-    }
-}
-
-/// Extracts literal or case-insensitive ASCII screen needles from a positive raw-source regex.
-pub(super) fn screen_pos_regex_with_ci(pat: CompilerStr<'_>, buf: &mut ShapeScreenBuf<'_>) {
-    let hir = match regex_syntax::parse(pat.0) {
-        Ok(hir) => hir,
-        Err(..) => return,
-    };
-    let before = buf.groups.len();
-    {
-        let mut literals = LiteralScreenBuf {
-            needles: buf.needles,
-            groups: buf.groups,
-        };
-        intern_hir_literals(&hir, &mut literals);
-    }
-    if buf.groups.len() == before
-        && let CiAsciiWords::Words(words) = regex_opt::extract_ci_ascii_words(&hir)
-    {
-        intern_regex_spec(RegexScreenSpec::CiAscii(words.into_boxed_slice()), buf);
+    if let Ok(hir) = regex_syntax::parse(pat.0) {
+        intern_hir_literals(&hir, buf);
     }
 }
 
@@ -222,112 +283,301 @@ fn extract_needles_and_hir(pat: CompilerStr<'_>) -> ExtractedRegexHir {
     ExtractedRegexHir { needles, parsed }
 }
 
-/// Registers literal or case-insensitive ASCII screens for `hir`, returning `Flag::Raised` if added.
-pub(super) fn screen_ctx_literals_or_ci(hir: &Hir, ctx: &mut ShapeCtx<'_>) -> Flag {
+/// Extracts required byte needles for a positive regex on a non-positive branch without screening.
+pub(super) fn screen_pos_regex_unscreened(pat: CompilerStr<'_>) -> Vec<RequiredNeedle> {
+    extract_needles_and_hir(pat).needles
+}
+
+/// Extracts required byte needles and populates literal/regex screens on a non-root positive branch.
+pub(super) fn screen_pos_regex_positive(
+    pat: CompilerStr<'_>,
+    ctx: &mut ShapeCtx<'_>,
+) -> Vec<RequiredNeedle> {
+    let res = extract_needles_and_hir(pat);
+    let ParsedHir::Parsed(hir) = res.parsed else {
+        return res.needles;
+    };
     let before = ctx.literal_groups.len();
     {
         let mut lit_buf = LiteralScreenBuf {
             needles: &mut ctx.pack.needles,
             groups: &mut ctx.literal_groups,
         };
-        intern_hir_literals(hir, &mut lit_buf);
+        intern_hir_literals(&hir, &mut lit_buf);
     }
     if ctx.literal_groups.len() > before {
-        return Flag::Raised;
+        return res.needles;
     }
-    if let CiAsciiWords::Words(words) = regex_opt::extract_ci_ascii_words(hir) {
-        let mut shape_buf = ShapeScreenBuf {
-            needles: &mut ctx.pack.needles,
-            groups: &mut ctx.literal_groups,
-            regexes: &mut ctx.pack.regexes,
-            regex_ids: &mut ctx.regex_ids,
-        };
-        intern_regex_spec(
-            RegexScreenSpec::CiAscii(words.into_boxed_slice()),
-            &mut shape_buf,
-        );
-        return Flag::Raised;
-    }
-    Flag::Lowered
-}
-
-/// Extracts required byte needles for a positive regex on a non-positive branch without screening.
-pub(super) fn screen_pos_regex_unscreened(pat: CompilerStr<'_>) -> Vec<RequiredNeedle> {
-    extract_needles_and_hir(pat).needles
-}
-
-/// Extracts required byte needles and populates literal/CI screens on a non-root positive branch.
-pub(super) fn screen_pos_regex_positive(
-    pat: CompilerStr<'_>,
-    ctx: &mut ShapeCtx<'_>,
-) -> Vec<RequiredNeedle> {
-    let res = extract_needles_and_hir(pat);
-    if let ParsedHir::Parsed(hir) = res.parsed {
-        match screen_ctx_literals_or_ci(&hir, ctx) {
-            Flag::Raised | Flag::Lowered => {}
-        }
-    }
-    res.needles
-}
-
-/// Extracts required byte needles and populates literal, CI, and regex screens on the clause root.
-pub(super) fn screen_pos_regex_root(
-    pat: CompilerStr<'_>,
-    element: MatchElement,
-    ctx: &mut ShapeCtx<'_>,
-) -> Vec<RequiredNeedle> {
-    let res = extract_needles_and_hir(pat);
-    if let ParsedHir::Parsed(hir) = res.parsed
-        && screen_ctx_literals_or_ci(&hir, ctx) == Flag::Lowered
+    if let Ok(unanchored) = strip_anchors(hir)
+        && regex_opt::is_ci_ascii_word_hir(&unanchored) == Flag::Raised
     {
-        let min_line = if element == MatchElement::Line {
-            hir.properties()
-                .minimum_len()
-                .filter(|&min_len| min_len >= 32)
-        } else {
-            None
-        };
         let mut buf = ShapeScreenBuf {
             needles: &mut ctx.pack.needles,
             groups: &mut ctx.literal_groups,
             regexes: &mut ctx.pack.regexes,
             regex_ids: &mut ctx.regex_ids,
         };
-        if let Some(min_len) = min_line {
-            intern_regex_spec(RegexScreenSpec::MinLineLen(Count(min_len)), &mut buf);
-        } else if let Ok(unanchored) = strip_anchors(hir)
-            && unanchored
-                .properties()
-                .minimum_len()
-                .is_some_and(|min_len| min_len > 0)
-        {
-            match regex_opt::classify_whole_file_screen(&unanchored) {
-                WholeFileRegexScreen::Skip => {}
-                WholeFileRegexScreen::Specialized => {
-                    intern_regex_spec(
-                        RegexScreenSpec::Pattern(CompilerText(
-                            unanchored.to_string().into_boxed_str(),
-                        )),
-                        &mut buf,
-                    );
+        intern_regex_pattern(
+            CompilerStr(&unanchored.to_string()),
+            RegexByteGuard::None,
+            &mut buf,
+        );
+    }
+    res.needles
+}
+
+/// Classifies a byte class into common-ASCII, rare-control, or pure non-ASCII.
+fn classify_byte_class(cb: &ClassBytes) -> ClassGuardKind {
+    let mut saw_rare_ctrl = false;
+    for range in cb.ranges() {
+        let (lo, hi) = (range.start(), range.end());
+        if lo < 0x80 {
+            if hi >= 0x20
+                || (lo <= b'\t' && b'\t' <= hi)
+                || (lo <= b'\n' && b'\n' <= hi)
+                || (lo <= b'\r' && b'\r' <= hi)
+            {
+                return ClassGuardKind::CommonAscii;
+            }
+            saw_rare_ctrl = true;
+        }
+    }
+    if saw_rare_ctrl {
+        ClassGuardKind::RareControl
+    } else {
+        ClassGuardKind::NonAsciiOnly
+    }
+}
+
+/// Classifies a Unicode class into common-ASCII, rare-control, or pure non-ASCII.
+fn classify_unicode_class(cu: &ClassUnicode) -> ClassGuardKind {
+    let mut saw_rare_ctrl = false;
+    for range in cu.ranges() {
+        let (lo, hi) = (u32::from(range.start()), u32::from(range.end()));
+        if lo < 0x80 {
+            if hi >= 0x20
+                || (lo <= u32::from(b'\t') && u32::from(b'\t') <= hi)
+                || (lo <= u32::from(b'\n') && u32::from(b'\n') <= hi)
+                || (lo <= u32::from(b'\r') && u32::from(b'\r') <= hi)
+            {
+                return ClassGuardKind::CommonAscii;
+            }
+            saw_rare_ctrl = true;
+        }
+    }
+    if saw_rare_ctrl {
+        ClassGuardKind::RareControl
+    } else {
+        ClassGuardKind::NonAsciiOnly
+    }
+}
+
+/// Classifies whether every match of `hir` must begin with a non-ASCII or rare control byte.
+fn classify_regex_byte_guard(root: &Hir) -> RegexByteGuard {
+    let mut stack = vec![root];
+    let mut saw_rare_ctrl = false;
+    let mut saw_any = false;
+    while let Some(hir) = stack.pop() {
+        match hir.kind() {
+            HirKind::Capture(cap) => stack.push(&cap.sub),
+            HirKind::Repetition(rep) if rep.min >= 1 => stack.push(&rep.sub),
+            HirKind::Concat(parts) => {
+                let Some(first) = parts.first() else {
+                    return RegexByteGuard::None;
+                };
+                if first.properties().minimum_len() == Some(0) {
+                    return RegexByteGuard::None;
                 }
-                WholeFileRegexScreen::GeneralWithLiterals(words) => {
-                    let mut lit_buf = LiteralScreenBuf {
-                        needles: buf.needles,
-                        groups: buf.groups,
-                    };
-                    push_literal_group(WordSlice(&words.0), &mut lit_buf);
-                    intern_regex_spec(
-                        RegexScreenSpec::Pattern(CompilerText(
-                            unanchored.to_string().into_boxed_str(),
-                        )),
-                        &mut buf,
-                    );
+                stack.push(first);
+            }
+            HirKind::Alternation(alts) if !alts.is_empty() => stack.extend(alts.iter()),
+            HirKind::Literal(lit) => {
+                let Some(&byte) = lit.0.first() else {
+                    return RegexByteGuard::None;
+                };
+                saw_any = true;
+                if byte < 0x80 {
+                    if byte < 0x20 && !matches!(byte, b'\t' | b'\n' | b'\r') {
+                        saw_rare_ctrl = true;
+                    } else {
+                        return RegexByteGuard::None;
+                    }
                 }
             }
-        } else {
-            // Pattern cannot be safely lowered to a whole-file screen.
+            HirKind::Class(Class::Bytes(cb)) => {
+                saw_any = true;
+                match classify_byte_class(cb) {
+                    ClassGuardKind::CommonAscii => return RegexByteGuard::None,
+                    ClassGuardKind::RareControl => saw_rare_ctrl = true,
+                    ClassGuardKind::NonAsciiOnly => {}
+                }
+            }
+            HirKind::Class(Class::Unicode(cu)) => {
+                saw_any = true;
+                match classify_unicode_class(cu) {
+                    ClassGuardKind::CommonAscii => return RegexByteGuard::None,
+                    ClassGuardKind::RareControl => saw_rare_ctrl = true,
+                    ClassGuardKind::NonAsciiOnly => {}
+                }
+            }
+            HirKind::Empty
+            | HirKind::Look(_)
+            | HirKind::Repetition(_)
+            | HirKind::Alternation(_) => {
+                return RegexByteGuard::None;
+            }
         }
+    }
+    if !saw_any {
+        RegexByteGuard::None
+    } else if saw_rare_ctrl {
+        RegexByteGuard::NonPrintableOrNonAscii
+    } else {
+        RegexByteGuard::NonAscii
+    }
+}
+
+/// Extracts `<= 3` pure-ASCII bytes from a small single-byte literal or character class.
+fn extract_small_ascii_class(hir: &Hir) -> SmallAsciiSet {
+    let inner = regex_opt::unwrap_cap(hir);
+    let mut bytes: Vec<Box<[u8]>> = Vec::with_capacity(3);
+    match inner.kind() {
+        HirKind::Literal(lit) if lit.0.len() == 1 && lit.0[0] < 0x80 => {
+            bytes.push(Box::from([lit.0[0]]));
+        }
+        HirKind::Class(Class::Bytes(cb)) => {
+            for range in cb.ranges() {
+                if range.end() >= 0x80
+                    || usize::from(range.end() - range.start()) + 1 + bytes.len() > 3
+                {
+                    return SmallAsciiSet::None;
+                }
+                bytes.extend((range.start()..=range.end()).map(|b| Box::from([b])));
+            }
+        }
+        HirKind::Class(Class::Unicode(cu)) => {
+            for range in cu.ranges() {
+                if range.end() > '\x7f' {
+                    return SmallAsciiSet::None;
+                }
+                let (Ok(lo), Ok(hi)) = (
+                    u8::try_from(u32::from(range.start())),
+                    u8::try_from(u32::from(range.end())),
+                ) else {
+                    return SmallAsciiSet::None;
+                };
+                if usize::from(hi - lo) + 1 + bytes.len() > 3 {
+                    return SmallAsciiSet::None;
+                }
+                bytes.extend((lo..=hi).map(|b| Box::from([b])));
+            }
+        }
+        _ => return SmallAsciiSet::None,
+    }
+    if bytes.is_empty() {
+        SmallAsciiSet::None
+    } else {
+        SmallAsciiSet::Bytes(WordList(bytes.into_boxed_slice()))
+    }
+}
+
+/// Extracts hoistable literals for a general whole-file regex screen (`>= 2` bytes or rare punct).
+fn extract_general_regex_guard_literals(hir: &Hir) -> WordList {
+    let seq = Extractor::new().extract(hir);
+    if let Some(pref) = seq.longest_common_prefix() {
+        if pref.len() >= 2 {
+            return WordList(Box::new([Box::from(pref)]));
+        }
+        if let [byte] = pref
+            && matches!(*byte, b'\\' | b'$' | b'@' | b'~' | b'^' | b'`' | b'|')
+        {
+            return WordList(Box::new([Box::from([*byte])]));
+        }
+    }
+    if let Some(lits) = seq.literals()
+        && !lits.is_empty()
+        && ((lits.len() <= 8 && lits.iter().all(|lit| lit.as_bytes().len() >= 2))
+            || (lits.len() <= 16 && lits.iter().all(|lit| lit.as_bytes().len() >= 3)))
+    {
+        return WordList(lits.iter().map(|lit| Box::from(lit.as_bytes())).collect());
+    }
+    WordList(Box::new([]))
+}
+
+/// Extracts required byte needles and populates literal and regex screens on the clause root.
+pub(super) fn screen_pos_regex_root(
+    pat: CompilerStr<'_>,
+    element: MatchElement,
+    ctx: &mut ShapeCtx<'_>,
+) -> Vec<RequiredNeedle> {
+    let res = extract_needles_and_hir(pat);
+    let ParsedHir::Parsed(hir) = res.parsed else {
+        return res.needles;
+    };
+    let before = ctx.literal_groups.len();
+    {
+        let mut lit_buf = LiteralScreenBuf {
+            needles: &mut ctx.pack.needles,
+            groups: &mut ctx.literal_groups,
+        };
+        intern_hir_literals(&hir, &mut lit_buf);
+    }
+    if ctx.literal_groups.len() > before {
+        return res.needles;
+    }
+    if element == MatchElement::Line
+        && let Some(min_len) = hir.properties().minimum_len().filter(|&n| n >= 32)
+    {
+        let mut buf = ShapeScreenBuf {
+            needles: &mut ctx.pack.needles,
+            groups: &mut ctx.literal_groups,
+            regexes: &mut ctx.pack.regexes,
+            regex_ids: &mut ctx.regex_ids,
+        };
+        intern_regex_spec(RegexScreenSpec::MinLineLen(Count(min_len)), &mut buf);
+        return res.needles;
+    }
+    let Ok(unanchored) = strip_anchors(hir) else {
+        return res.needles;
+    };
+    if !unanchored
+        .properties()
+        .minimum_len()
+        .is_some_and(|min_len| min_len > 0)
+    {
+        return res.needles;
+    }
+    if let SmallAsciiSet::Bytes(words) = extract_small_ascii_class(&unanchored) {
+        let mut lit_buf = LiteralScreenBuf {
+            needles: &mut ctx.pack.needles,
+            groups: &mut ctx.literal_groups,
+        };
+        push_literal_group(WordSlice(&words.0), &mut lit_buf);
+        return res.needles;
+    }
+    let guard = classify_regex_byte_guard(&unanchored);
+    let hoisted = if guard == RegexByteGuard::None {
+        extract_general_regex_guard_literals(&unanchored)
+    } else {
+        WordList(Box::new([]))
+    };
+    let selective_ci = guard == RegexByteGuard::None
+        && regex_opt::is_ci_ascii_word_hir(&unanchored) == Flag::Raised;
+    if guard != RegexByteGuard::None || !hoisted.0.is_empty() || selective_ci {
+        if !hoisted.0.is_empty() {
+            let mut lit_buf = LiteralScreenBuf {
+                needles: &mut ctx.pack.needles,
+                groups: &mut ctx.literal_groups,
+            };
+            push_literal_group(WordSlice(&hoisted.0), &mut lit_buf);
+        }
+        let mut buf = ShapeScreenBuf {
+            needles: &mut ctx.pack.needles,
+            groups: &mut ctx.literal_groups,
+            regexes: &mut ctx.pack.regexes,
+            regex_ids: &mut ctx.regex_ids,
+        };
+        intern_regex_pattern(CompilerStr(&unanchored.to_string()), guard, &mut buf);
     }
     res.needles
 }
@@ -465,122 +715,4 @@ pub(super) fn compile_policy(
             }
         }
     }
-}
-
-/// Extracts the borrowed slash-terminated directory prefix slice of `path` without allocating.
-fn slash_dir_slice(path: CompilerStr<'_>) -> DirSlice<'_> {
-    match path.0.rfind('/') {
-        Some(pos) => match path.0.get(..=pos) {
-            Some(prefix) => DirSlice::Found(CompilerStr(prefix)),
-            None => DirSlice::Absent,
-        },
-        None => DirSlice::Absent,
-    }
-}
-
-/// Extracts a leading anchored directory prefix from a file-path regex pattern into `lit`.
-pub(super) fn extract_regex_dir_prefix(pat: CompilerStr<'_>, lit: &mut ByteVecBuf) -> DirPrefix {
-    const RETAIN_CAP: usize = 256;
-    let parsed = match HirParser::new().parse(pat.0) {
-        Ok(parsed) => parsed,
-        Err(..) => return DirPrefix::Unrestricted,
-    };
-    let HirKind::Concat(items) = parsed.into_kind() else {
-        return DirPrefix::Unrestricted;
-    };
-    if !matches!(
-        items.first().map(Hir::kind),
-        Some(HirKind::Look(Look::Start))
-    ) {
-        return DirPrefix::Unrestricted;
-    }
-    lit.0.clear();
-    if lit.0.capacity() > RETAIN_CAP {
-        lit.0.shrink_to(RETAIN_CAP);
-    }
-    for item in items.iter().skip(1) {
-        if let HirKind::Literal(bytes) = item.kind() {
-            lit.0.extend_from_slice(&bytes.0);
-        } else {
-            break;
-        }
-    }
-    match str::from_utf8(&lit.0) {
-        Ok(text) => match slash_dir_slice(CompilerStr(text)) {
-            DirSlice::Found(prefix) => DirPrefix::Prefix(CompilerText(prefix.0.into())),
-            DirSlice::Absent => DirPrefix::Unrestricted,
-        },
-        Err(..) => DirPrefix::Unrestricted,
-    }
-}
-
-/// Extracts a required directory prefix from a clause's file guards, if one is proven.
-pub(super) fn extract_clause_dir_prefix(
-    clause: &CompiledClause,
-    lit: &mut ByteVecBuf,
-) -> DirPrefix {
-    for guard in &clause.file_guards {
-        let MatchValue::Read(_, MatchProperty::File) = &guard.condition.left else {
-            continue;
-        };
-        let found = match (guard.condition.comparison, &guard.condition.right) {
-            (Comparison::Equal, MatchValue::Bytes(word)) => {
-                match slash_dir_slice(CompilerStr(word.as_ref())) {
-                    DirSlice::Found(prefix) => DirPrefix::Prefix(CompilerText(prefix.0.into())),
-                    DirSlice::Absent => DirPrefix::Unrestricted,
-                }
-            }
-            (Comparison::Glob, MatchValue::Bytes(glob)) => {
-                let text = glob.as_ref();
-                let prefix = match text.split(['*', '?', '{', '[']).next() {
-                    Some(part) => part,
-                    None => text,
-                };
-                match slash_dir_slice(CompilerStr(prefix)) {
-                    DirSlice::Found(dir) => DirPrefix::Prefix(CompilerText(dir.0.into())),
-                    DirSlice::Absent => DirPrefix::Unrestricted,
-                }
-            }
-            (Comparison::Matches, MatchValue::Bytes(pat)) => {
-                extract_regex_dir_prefix(CompilerStr(pat.as_ref()), lit)
-            }
-            _ => DirPrefix::Unrestricted,
-        };
-        if let DirPrefix::Prefix(_) = found {
-            return found;
-        }
-    }
-    DirPrefix::Unrestricted
-}
-
-/// Computes the pack-wide directory gate from all emit clauses' file-path guards.
-pub(super) fn compute_dir_gate(clauses: &[CompiledClause]) -> DirectoryGate {
-    let mut seen: FxHashSet<DirPrefixKey> = FxHashSet::with_hasher(FxBuildHasher);
-    let mut prefixes: Vec<Box<str>> = Vec::with_capacity(clauses.len());
-    let mut lit = ByteVecBuf(Vec::with_capacity(64));
-    let mut emit_count = 0_usize;
-    for clause in clauses {
-        if matches!(
-            clause.extent,
-            MatchExtent::Exclude(_)
-                | MatchExtent::ExcludeSpan(_)
-                | MatchExtent::ExcludeLine
-                | MatchExtent::ExcludeBounds(..)
-        ) {
-            continue;
-        }
-        emit_count += 1;
-        let DirPrefix::Prefix(prefix) = extract_clause_dir_prefix(clause, &mut lit) else {
-            return DirectoryGate::AllDirectories;
-        };
-        let key = DirPrefixKey(Box::from(prefix.0.as_ref()));
-        if !seen.contains(&key) {
-            seen.extend([key]);
-            prefixes.push(prefix.0);
-        }
-    }
-    if emit_count == 0 {
-        return DirectoryGate::AllDirectories;
-    }
-    DirectoryGate::Prefixes(prefixes.into_boxed_slice())
 }

@@ -1,373 +1,297 @@
 //! Screen pruning, regex-screen compaction, and comment-directive grammar compilation.
 
-use super::super::schema::{ActionCont, ActionWork, KindScreenCoverage, TextIndexCoverage};
-use super::super::types::{
-    CiWordCompactor, DraftClause, UnscreenedPackNeeds, UnscreenedPackPruner,
-};
-use super::{profile, screening, screening_compact, search_build};
-use crate::direct_match::concepts::compiler_dag_ir::schema::{ClauseIr, ScreenPruneHints};
-use crate::direct_match::concepts::compiler_screening::constants::BACKSLASH_BYTES;
-use crate::direct_match::concepts::compiler_screening::schema::CiChunks;
+use super::super::schema::{ActionCont, ActionWork};
+use super::super::types::{DirPrefixBuf, DraftClause, PackPruneMut, PackRegexCache};
+use super::{profile, search_build};
+use crate::direct_match::concepts::compiler_screening::schema::{DirPrefix, DirPrefixKey};
 use crate::direct_match::concepts::compiler_screening::types::{
-    CommentSpec, PruneOutcome, ScreenRemap,
+    CommentSpec, ExpensiveRootEdges, PruneStats, RegexScreenSpec, ScreenRemap,
 };
 use crate::direct_match::concepts::compiler_shape::constants::{
     GROUP_AUDIT, GROUP_DISABLE, GROUP_DISABLE_FLAT, GROUP_DISABLE_SPAN, GROUP_ENABLE, GROUP_FILE,
     GROUP_FILE_ANY, GROUP_LINES, GROUP_LIST, GROUP_NAME, GROUP_NEXT, GROUP_PREV, GROUP_SAME,
     GROUP_SPAN,
 };
-use crate::direct_match::concepts::compiler_shape::types::{ByteBox, CompilerStr};
+use crate::direct_match::concepts::compiler_shape::types::{CompilerStr, CompilerText};
 use crate::direct_match::concepts::compiler_trie::schema::BuiltTries;
 use crate::direct_match::concepts::program_ir::schema::{
-    ActiveCommentGrammar, CaptureGroupSlot, CommentDirectiveGrammar, CompiledShape, DirectiveGroups,
+    ActiveCommentGrammar, CaptureGroupSlot, CommentDirectiveGrammar, CompiledEdge, DirectiveGroups,
+    DirectoryGate,
 };
 use crate::direct_match::concepts::screen_ir::schema::{RegexScreen, RegexScreenEntry, ScreenId};
-use crate::direct_match::concepts::vm_ir::schema::ClauseId;
 use crate::direct_match::concepts::vm_search::schema::{CompiledByteRegex, UnboundedRegexPattern};
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::CompiledClause;
 use regex_syntax::Parser as RegexParser;
-use regex_syntax::hir::{Hir, HirKind};
+use regex_syntax::hir::{Hir, HirKind, Look};
 use rustc_hash::{FxBuildHasher, FxHashSet};
+use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, KindBits};
-use ryo_plan::pattern_plan::types::{MatchElement, MatchExtent};
-use ryo_relations::description::types::EscapeIntroducers;
+use ryo_plan::pattern_plan::types::{
+    Comparison, MatchElement, MatchExtent, MatchProperty, MatchValue, Navigation,
+};
 use ryo_relations::table::types::Count;
-use std::mem;
+use std::str;
 
-/// Returns whether a literal screen group has 1..=3 long content words suitable for lazy screening.
-fn is_high_selectivity_lazy_group(group: &[ScreenId], needles: &[ByteBox]) -> Flag {
-    if group.is_empty() || group.len() > 3 {
-        return Flag::Lowered;
-    }
-    let mut real_words = 0_usize;
-    for id in group {
-        let Some(needle) = needles.get(id.0) else {
-            return Flag::Lowered;
-        };
-        let word = needle.0.as_ref();
-        if word.is_empty() || word == BACKSLASH_BYTES {
-            continue;
+/// Compiles one `RegexScreenSpec` into a 2-variant `RegexScreenEntry`.
+pub(super) fn compile_regex_screen_entry(
+    spec: &RegexScreenSpec,
+    cache: &mut PackRegexCache,
+) -> Result<RegexScreenEntry, DirectCompileError> {
+    match spec {
+        RegexScreenSpec::MinLineLen(min_len) => Ok(RegexScreenEntry::MinLineLen(*min_len)),
+        RegexScreenSpec::Pattern { pattern, guard } => {
+            let regex = cache.compile_raw(CompilerStr(pattern.0.as_ref()))?;
+            Ok(RegexScreenEntry::ByteRegex {
+                regex,
+                guard: *guard,
+            })
         }
-        if word.len() < 6 {
-            return Flag::Lowered;
-        }
-        real_words += 1;
-    }
-    if real_words > 0 {
-        Flag::Raised
-    } else {
-        Flag::Lowered
     }
 }
 
-/// Returns whether a node-root draft participates in a kind bucket where all clauses are screened.
-fn draft_kind_screen_coverage(
-    root: &CompiledShape,
-    screened_kinds: &FxHashSet<KindBits>,
-) -> KindScreenCoverage {
-    if root.element != MatchElement::Node {
-        return KindScreenCoverage::Partial;
-    }
-    for &kind in &root.kinds {
-        if screened_kinds.contains(&kind) {
-            return KindScreenCoverage::WholeKind;
-        }
-    }
-    KindScreenCoverage::Partial
-}
-
-/// Returns [`Flag::Raised`] if `bucket` is non-empty and every clause in `bucket` has a literal screen.
-fn bucket_all_screened(bucket: &[ClauseId], drafts: &[DraftClause]) -> Flag {
-    if bucket.is_empty() {
-        return Flag::Lowered;
-    }
-    for id in bucket {
-        let Some(draft) = drafts.get(id.0) else {
-            return Flag::Lowered;
-        };
-        if draft.clause.literal_groups.is_empty() {
+/// Returns whether every kind in `kinds` is marked unscreened in `unscreened_kinds`.
+fn all_kinds_unscreened(kinds: &[KindBits], unscreened_kinds: KindMask) -> Flag {
+    for &kind in kinds {
+        if unscreened_kinds[kind] == Flag::Lowered {
             return Flag::Lowered;
         }
     }
     Flag::Raised
 }
 
-impl UnscreenedPackPruner<'_> {
-    /// Prunes redundant literal screens for a single draft clause.
-    fn prune_draft_literals(
-        &mut self,
-        cid: Count,
-        draft: &mut DraftClause,
-        text_coverage: TextIndexCoverage,
-        kind_coverage: KindScreenCoverage,
-        hints: ScreenPruneHints,
-    ) {
-        let clause = &mut draft.clause;
-        if !(draft.root.element == MatchElement::Node
-            && text_coverage == TextIndexCoverage::Full
-            && kind_coverage == KindScreenCoverage::Partial
-            && hints.keeps_heavy_fact_screen == Flag::Lowered
-            && (clause.needs_cfg == Flag::Lowered || self.pack_needs.cfg == Flag::Raised)
-            && (clause.needs_tokens == Flag::Lowered || self.pack_needs.tokens == Flag::Raised))
-        {
-            return;
-        }
-        let before_lit = clause.literal_groups.len();
-        if before_lit == 0 {
-            return;
-        }
-        if hints.has_selective_root_filter == Flag::Lowered
-            && hints.has_expensive_root_edge == Flag::Raised
-        {
-            let mut lazy_groups = mem::take(&mut clause.literal_groups).into_vec();
-            lazy_groups.retain(|group| {
-                is_high_selectivity_lazy_group(group, self.needles) == Flag::Raised
-            });
-            if lazy_groups.is_empty() {
-                clause.literal_groups = Box::new([]);
-                self.stats.pruned_literal_clauses.0 += 1;
-                self.stats.pruned_literal_groups.0 += before_lit;
-            } else {
-                let kept_len = lazy_groups.len();
-                clause.literal_groups = lazy_groups.into_boxed_slice();
-                self.lazy_recovered.extend([cid]);
-                self.stats.lazy_recovered_clauses.0 += 1;
-                self.stats.pruned_literal_groups.0 += before_lit.saturating_sub(kept_len);
-            }
-        } else {
-            clause.literal_groups = Box::new([]);
-            self.stats.pruned_literal_clauses.0 += 1;
-            self.stats.pruned_literal_groups.0 += before_lit;
+/// Returns whether any root edge performs expensive ancestor, descendant, or semantic traversal.
+fn has_expensive_root_edge(edges: &[CompiledEdge]) -> Flag {
+    for edge in edges {
+        if matches!(
+            edge.navigation,
+            Navigation::Parent
+                | Navigation::Ancestor
+                | Navigation::Descendant
+                | Navigation::Nearest
+                | Navigation::Declaration
+                | Navigation::Shadowed
+        ) {
+            return Flag::Raised;
         }
     }
+    Flag::Lowered
+}
 
-    /// Prunes redundant regex screens for a single draft clause.
-    fn prune_draft_regexes(
-        &mut self,
-        draft: &mut DraftClause,
-        text_coverage: TextIndexCoverage,
-        kind_coverage: KindScreenCoverage,
-        hints: ScreenPruneHints,
-    ) {
-        let clause = &mut draft.clause;
-        if clause.regex_ids.is_empty()
-            || draft.root.element != MatchElement::Node
-            || (clause.needs_cfg == Flag::Raised && self.pack_needs.cfg == Flag::Lowered)
-            || (clause.needs_tokens == Flag::Raised && self.pack_needs.tokens == Flag::Lowered)
-        {
-            return;
+/// Captures per-draft expensive root-edge flags BEFORE `dag_ir::lower_drafts_to_ir` empties `draft.root`.
+pub(super) fn compute_expensive_root_edges(drafts: &[DraftClause]) -> Box<[Flag]> {
+    drafts
+        .iter()
+        .map(|draft| has_expensive_root_edge(&draft.root.edges))
+        .collect()
+}
+
+/// Drops redundant pre-parse screens on AST clauses whose root kinds are already unscreened.
+pub(super) fn prune_screens_for_unscreened_pack(
+    drafts: &mut [DraftClause],
+    built: &BuiltTries,
+    expensive_root_edges: ExpensiveRootEdges<'_>,
+) -> PruneStats {
+    let mut stats = profile::empty_prune_stats();
+    let mut unscreened_kinds = KindMask::EMPTY;
+    let mut pack_needs_cfg = Flag::Lowered;
+    let mut pack_needs_tokens = Flag::Lowered;
+    let mut pack_needs_ancestors = Flag::Lowered;
+    for draft in drafts.iter() {
+        let cl = &draft.clause;
+        let is_unscreened_emit = !matches!(
+            cl.extent,
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
+        ) && cl.literal_groups.is_empty()
+            && cl.regex_ids.is_empty()
+            && cl.file_guards.is_empty()
+            && cl.file_or_groups.is_empty();
+        if !is_unscreened_emit {
+            continue;
         }
-        let before_re = clause.regex_ids.len();
-        let tight_first_byte =
-            clause.first_byte[0].count_ones() + clause.first_byte[1].count_ones() <= 4;
-        let mut has_strong_literal = Flag::Lowered;
-        for group in &clause.literal_groups {
-            if screening_compact::is_group_allowed_unscreened(group, self.needles, self.introducers)
-                == Flag::Raised
-            {
-                has_strong_literal = Flag::Raised;
+        if draft.root.element == MatchElement::Node {
+            unscreened_kinds.extend(draft.root.kinds.iter().copied());
+        }
+        if cl.needs_cfg == Flag::Raised {
+            pack_needs_cfg = Flag::Raised;
+        }
+        if cl.needs_tokens == Flag::Raised {
+            pack_needs_tokens = Flag::Raised;
+        }
+        if cl.needs_ancestors == Flag::Raised {
+            pack_needs_ancestors = Flag::Raised;
+        }
+    }
+    for ((draft, &text_indexed), &expensive_edge) in drafts
+        .iter_mut()
+        .zip(&built.fully_text_indexed)
+        .zip(expensive_root_edges.0)
+    {
+        let cl = &mut draft.clause;
+        if draft.root.element != MatchElement::Node
+            || draft.root.kinds.is_empty()
+            || all_kinds_unscreened(&draft.root.kinds, unscreened_kinds) == Flag::Lowered
+            || (cl.needs_cfg == Flag::Raised && pack_needs_cfg == Flag::Lowered)
+            || (cl.needs_tokens == Flag::Raised && pack_needs_tokens == Flag::Lowered)
+            || (cl.needs_ancestors == Flag::Raised && pack_needs_ancestors == Flag::Lowered)
+        {
+            continue;
+        }
+        if text_indexed == Flag::Raised && !cl.literal_groups.is_empty() {
+            stats.pruned_literal_clauses.0 += 1;
+            stats.pruned_literal_groups.0 += cl.literal_groups.len();
+            cl.literal_groups = Box::new([]);
+        }
+        if expensive_edge == Flag::Lowered && !cl.regex_ids.is_empty() {
+            stats.pruned_regex_clauses.0 += 1;
+            stats.pruned_regex_refs.0 += cl.regex_ids.len();
+            cl.regex_ids = Box::new([]);
+        }
+    }
+    stats
+}
+
+/// Compiles only surviving live regex screen specs densely and remaps `draft.clause.regex_ids` in place.
+pub(super) fn compile_live_regex_screen(
+    specs: &[RegexScreenSpec],
+    mut_state: &mut PackPruneMut<'_>,
+) -> Result<RegexScreen, DirectCompileError> {
+    if specs.is_empty() {
+        return Ok(RegexScreen::Disabled);
+    }
+    let mut remap = vec![ScreenRemap::Unmapped; specs.len()];
+    let mut kept: Vec<RegexScreenEntry> = Vec::with_capacity(specs.len());
+    for rid in mut_state
+        .drafts
+        .iter_mut()
+        .flat_map(|draft| draft.clause.regex_ids.iter_mut())
+    {
+        let Some(slot) = remap.get_mut(rid.0) else {
+            continue;
+        };
+        match *slot {
+            ScreenRemap::Mapped(mapped) => *rid = mapped,
+            ScreenRemap::Unmapped => {
+                if let Some(spec) = specs.get(rid.0) {
+                    let mapped = ScreenId(kept.len());
+                    kept.push(compile_regex_screen_entry(spec, mut_state.regex_cache)?);
+                    *slot = ScreenRemap::Mapped(mapped);
+                    *rid = mapped;
+                }
+            }
+        }
+    }
+    if kept.is_empty() {
+        return Ok(RegexScreen::Disabled);
+    }
+    Ok(RegexScreen::Patterns(kept.into_boxed_slice()))
+}
+
+/// Extracts the slash-terminated directory prefix of `path`, if one exists.
+fn slash_dir_prefix(path: CompilerStr<'_>) -> DirPrefix {
+    match path.0.rfind('/').and_then(|pos| path.0.get(..=pos)) {
+        Some(prefix) => DirPrefix::Prefix(CompilerText(prefix.into())),
+        None => DirPrefix::Unrestricted,
+    }
+}
+
+impl DirPrefixBuf {
+    /// Extracts a leading anchored directory prefix from a file-path regex pattern into `self.0`.
+    fn extract_regex_dir_prefix(&mut self, pat: CompilerStr<'_>) -> DirPrefix {
+        const RETAIN_CAP: usize = 256;
+        let Ok(parsed) = RegexParser::new().parse(pat.0) else {
+            return DirPrefix::Unrestricted;
+        };
+        let HirKind::Concat(items) = parsed.into_kind() else {
+            return DirPrefix::Unrestricted;
+        };
+        if !matches!(
+            items.first().map(Hir::kind),
+            Some(HirKind::Look(Look::Start))
+        ) {
+            return DirPrefix::Unrestricted;
+        }
+        self.0.clear();
+        if self.0.capacity() > RETAIN_CAP {
+            self.0.shrink_to(RETAIN_CAP);
+        }
+        for item in items.iter().skip(1) {
+            if let HirKind::Literal(bytes) = item.kind() {
+                self.0.extend_from_slice(&bytes.0);
+            } else {
                 break;
             }
         }
-        if tight_first_byte
-            || text_coverage == TextIndexCoverage::Full
-            || has_strong_literal == Flag::Raised
-        {
-            clause.regex_ids = Box::new([]);
-        } else {
-            let drop_ci = kind_coverage == KindScreenCoverage::Partial
-                && hints.has_expensive_root_edge == Flag::Lowered
-                && hints.keeps_heavy_fact_screen == Flag::Lowered;
-            let drop_general = kind_coverage == KindScreenCoverage::Partial
-                && hints.keeps_heavy_fact_screen == Flag::Lowered;
-            let mut kept = mem::take(&mut clause.regex_ids).into_vec();
-            kept.retain(|id| {
-                (!drop_general
-                    || !matches!(
-                        self.regex_entries.get(id.0),
-                        Some(RegexScreenEntry::General(_))
-                    ))
-                    && (!drop_ci
-                        || !matches!(
-                            self.regex_entries.get(id.0),
-                            Some(RegexScreenEntry::CiAscii(_) | RegexScreenEntry::CiAsciiEscape(_))
-                        ))
-            });
-            clause.regex_ids = kept.into_boxed_slice();
-        }
-        let dropped = before_re.saturating_sub(clause.regex_ids.len());
-        if dropped > 0 {
-            self.stats.pruned_regex_clauses.0 += 1;
-            self.stats.pruned_regex_refs.0 += dropped;
+        match str::from_utf8(&self.0) {
+            Ok(text) => slash_dir_prefix(CompilerStr(text)),
+            Err(..) => DirPrefix::Unrestricted,
         }
     }
 
-    /// Prunes literal and regex pre-parse screens for a single draft clause.
-    fn prune_draft(
-        &mut self,
-        cid: Count,
-        draft: &mut DraftClause,
-        hints: ScreenPruneHints,
-        text_coverage: TextIndexCoverage,
-    ) {
-        let kind_coverage = draft_kind_screen_coverage(&draft.root, &self.screened_kinds);
-        self.prune_draft_literals(cid, draft, text_coverage, kind_coverage, hints);
-        self.prune_draft_regexes(draft, text_coverage, kind_coverage, hints);
-    }
-}
-
-/// Drops redundant pre-parse screens when unscreened clauses already force full parsing.
-pub(super) fn prune_screens_for_unscreened_pack(
-    drafts: &mut [DraftClause],
-    clause_irs: &[ClauseIr],
-    by_kind: &[Vec<ClauseId>],
-    built: &BuiltTries,
-    needles: &[ByteBox],
-    introducers: EscapeIntroducers,
-    regex_entries: &[RegexScreenEntry],
-) -> PruneOutcome {
-    let mut screened_kinds: FxHashSet<KindBits> = FxHashSet::with_hasher(FxBuildHasher);
-    for (kidx, bucket) in by_kind.iter().enumerate() {
-        if bucket_all_screened(bucket, drafts) == Flag::Raised
-            && let Ok(code) = u16::try_from(kidx)
-        {
-            screened_kinds.extend([KindBits(code)]);
-        }
-    }
-    let unscreened_needs_cfg = if drafts.iter().any(|draft| {
-        let clause = &draft.clause;
-        !matches!(
-            clause.extent,
-            MatchExtent::Exclude(_)
-                | MatchExtent::ExcludeSpan(_)
-                | MatchExtent::ExcludeLine
-                | MatchExtent::ExcludeBounds(..)
-        ) && clause.literal_groups.is_empty()
-            && clause.regex_ids.is_empty()
-            && clause.file_guards.is_empty()
-            && clause.file_or_groups.is_empty()
-            && clause.needs_cfg == Flag::Raised
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let unscreened_needs_tokens = if drafts.iter().any(|draft| {
-        let clause = &draft.clause;
-        !matches!(
-            clause.extent,
-            MatchExtent::Exclude(_)
-                | MatchExtent::ExcludeSpan(_)
-                | MatchExtent::ExcludeLine
-                | MatchExtent::ExcludeBounds(..)
-        ) && clause.literal_groups.is_empty()
-            && clause.regex_ids.is_empty()
-            && clause.file_guards.is_empty()
-            && clause.file_or_groups.is_empty()
-            && clause.needs_tokens == Flag::Raised
-    }) {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    let mut pruner = UnscreenedPackPruner {
-        screened_kinds,
-        pack_needs: UnscreenedPackNeeds {
-            cfg: unscreened_needs_cfg,
-            tokens: unscreened_needs_tokens,
-        },
-        needles,
-        introducers,
-        regex_entries,
-        lazy_recovered: FxHashSet::with_hasher(FxBuildHasher),
-        stats: profile::empty_prune_stats(),
-    };
-    for (idx, ((draft, ir), &is_text)) in drafts
-        .iter_mut()
-        .zip(clause_irs.iter())
-        .zip(built.fully_text_indexed.iter())
-        .enumerate()
-    {
-        let text_coverage = match is_text {
-            Flag::Raised => TextIndexCoverage::Full,
-            Flag::Lowered => TextIndexCoverage::Partial,
-        };
-        let hints = match ir {
-            ClauseIr::Node(node_ir) => node_ir.screen_hints,
-            ClauseIr::NonDag { screen_hints, .. } => *screen_hints,
-        };
-        pruner.prune_draft(Count(idx), draft, hints, text_coverage);
-    }
-    PruneOutcome {
-        lazy_recovered: pruner.lazy_recovered,
-        stats: pruner.stats,
-    }
-}
-
-impl CiWordCompactor {
-    /// Remaps case-insensitive screening word IDs in place, moving kept words out of `self.raw_ci_words`.
-    fn remap_ids(&mut self, ids: &mut [ScreenId]) {
-        for id in ids.iter_mut() {
-            let Some(slot) = self.ci_remap.get_mut(id.0) else {
+    /// Extracts a required directory prefix from a clause's file guards, if one is proven.
+    fn extract_clause_dir_prefix(&mut self, clause: &CompiledClause) -> DirPrefix {
+        for guard in &clause.file_guards {
+            let MatchValue::Read(_, MatchProperty::File) = &guard.condition.left else {
                 continue;
             };
-            if let ScreenRemap::Mapped(mapped) = *slot {
-                *id = mapped;
-            } else if let Some(raw_word) = self.raw_ci_words.get_mut(id.0) {
-                let nid = ScreenId(self.kept_ci_words.len());
-                self.kept_ci_words.push(ByteBox(mem::take(&mut raw_word.0)));
-                *slot = ScreenRemap::Mapped(nid);
-                *id = nid;
-            } else {
-                // Out-of-range word ID cannot occur for valid interned entries.
+            let found = match (guard.condition.comparison, &guard.condition.right) {
+                (Comparison::Equal, MatchValue::Bytes(word)) => {
+                    slash_dir_prefix(CompilerStr(word.as_ref()))
+                }
+                (Comparison::Glob, MatchValue::Bytes(glob)) => {
+                    let text = glob.as_ref();
+                    let prefix = match text.split(['*', '?', '{', '[']).next() {
+                        Some(part) => part,
+                        None => text,
+                    };
+                    slash_dir_prefix(CompilerStr(prefix))
+                }
+                (Comparison::Matches, MatchValue::Bytes(pat)) => {
+                    self.extract_regex_dir_prefix(CompilerStr(pat.as_ref()))
+                }
+                _ => DirPrefix::Unrestricted,
+            };
+            if let DirPrefix::Prefix(_) = found {
+                return found;
             }
         }
+        DirPrefix::Unrestricted
     }
 }
 
-/// Compacts live case-insensitive words and builds `RegexScreen` with individual short-circuiting general regexes.
-pub(super) fn build_regex_screen(
-    mut entries: Vec<RegexScreenEntry>,
-    raw_ci_words: Vec<ByteBox>,
-    clauses: &[CompiledClause],
-) -> Result<RegexScreen, DirectCompileError> {
-    if entries.is_empty() {
-        return Ok(RegexScreen::Disabled);
-    }
-    let total = entries.len();
-    let mut live_regex = vec![Flag::Lowered; total];
-    for &rid in clauses.iter().flat_map(|clause| clause.regex_ids.iter()) {
-        if let Some(slot) = live_regex.get_mut(rid.0) {
-            *slot = Flag::Raised;
+/// Computes the pack-wide directory gate from all emit clauses' file-path guards.
+pub(super) fn compute_dir_gate(clauses: &[CompiledClause]) -> DirectoryGate {
+    let mut seen: FxHashSet<DirPrefixKey> = FxHashSet::with_hasher(FxBuildHasher);
+    let mut prefixes: Vec<Box<str>> = Vec::with_capacity(clauses.len());
+    let mut lit = DirPrefixBuf(Vec::with_capacity(64));
+    let mut emit_count = 0_usize;
+    for clause in clauses {
+        if matches!(
+            clause.extent,
+            MatchExtent::Exclude(_)
+                | MatchExtent::ExcludeSpan(_)
+                | MatchExtent::ExcludeLine
+                | MatchExtent::ExcludeBounds(..)
+        ) {
+            continue;
+        }
+        emit_count += 1;
+        let DirPrefix::Prefix(prefix) = lit.extract_clause_dir_prefix(clause) else {
+            return DirectoryGate::AllDirectories;
+        };
+        let key = DirPrefixKey(Box::from(prefix.0.as_ref()));
+        if !seen.contains(&key) {
+            seen.extend([key]);
+            prefixes.push(prefix.0);
         }
     }
-    let word_count = raw_ci_words.len();
-    let mut compactor = CiWordCompactor {
-        raw_ci_words,
-        ci_remap: vec![ScreenRemap::Unmapped; word_count],
-        kept_ci_words: Vec::with_capacity(word_count),
-    };
-    for (entry, &alive) in entries.iter_mut().zip(&live_regex) {
-        if alive == Flag::Lowered {
-            *entry = RegexScreenEntry::Unused;
-        } else if let RegexScreenEntry::CiAscii(ids) | RegexScreenEntry::CiAsciiEscape(ids) = entry
-        {
-            compactor.remap_ids(ids);
-        } else {
-            // Specialized and General entries require no CI-word remapping.
-        }
+    if emit_count == 0 {
+        return DirectoryGate::AllDirectories;
     }
-    let CiChunks {
-        chunks: ci_chunks,
-        word_chunk: ci_word_chunk,
-    } = screening::build_ci_chunks(&compactor.kept_ci_words)?;
-    Ok(RegexScreen::Patterns {
-        entries: entries.into_boxed_slice(),
-        ci_chunks,
-        ci_word_chunk,
-        ci_word_count: Count(compactor.kept_ci_words.len()),
-    })
+    DirectoryGate::Prefixes(prefixes.into_boxed_slice())
 }
 
 /// Returns whether a named capture group is one of the recognized directive action groups.
@@ -482,21 +406,19 @@ pub(super) fn compile_comment_grammar(
             directive: dir_text,
             entry: entry_text,
         } => {
-            let hir = match RegexParser::new().parse(&dir_text.0) {
-                Ok(hir) => hir,
-                Err(..) => return Err(DirectCompileError::InvalidRegex),
+            let Ok(hir) = RegexParser::new().parse(&dir_text.0) else {
+                return Err(DirectCompileError::InvalidRegex);
             };
             if hir_always_captures_action(&hir) == Flag::Lowered {
                 return Err(DirectCompileError::InvalidRegex);
             }
-            let directive = match search_build::build_byte_regex(UnboundedRegexPattern(&dir_text.0))
-            {
-                Ok(re) => re,
-                Err(..) => return Err(DirectCompileError::InvalidRegex),
+            let Ok(directive) = search_build::build_byte_regex(UnboundedRegexPattern(&dir_text.0))
+            else {
+                return Err(DirectCompileError::InvalidRegex);
             };
-            let entry = match search_build::build_byte_regex(UnboundedRegexPattern(&entry_text.0)) {
-                Ok(re) => re,
-                Err(..) => return Err(DirectCompileError::InvalidRegex),
+            let Ok(entry) = search_build::build_byte_regex(UnboundedRegexPattern(&entry_text.0))
+            else {
+                return Err(DirectCompileError::InvalidRegex);
             };
             let find_group = |re: &CompiledByteRegex, wanted: CompilerStr<'_>| {
                 re.0.capture_names()

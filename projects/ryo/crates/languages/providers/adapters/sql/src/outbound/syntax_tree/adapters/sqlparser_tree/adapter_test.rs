@@ -81,10 +81,6 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for RecordVis
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, node: T::Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.record_node(node, facts)?;
         Ok(WalkDecision::Descend)
@@ -242,9 +238,6 @@ struct CountVisitor<'a>(&'a mut CountConsumer);
 
 impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CountVisitor<'_> {
     fn interest(&self, _: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-    fn structural_interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
     fn enter(&mut self, _: N, facts: NodeFacts) -> Result<WalkDecision, WalkError> {

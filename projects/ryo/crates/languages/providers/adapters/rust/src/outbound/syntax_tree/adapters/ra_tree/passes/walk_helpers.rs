@@ -4,7 +4,7 @@ use super::super::constants::WALK_STACK_INIT_CAP;
 use super::super::schemas;
 use super::super::types::{
     BorrowedLiteralFact, FrameLeave, GreenChild, GreenView, QualifiedLookup, QualifiedSpanKey,
-    QualifiedText, RaFieldFilter, RaNode, StructuralDepth,
+    QualifiedText, RaFieldFilter, RaNode,
 };
 use super::traversal::{ChildVisitInput, WalkFrameMeta};
 use super::{decorations, expressions, literals, traversal};
@@ -94,12 +94,10 @@ pub(in super::super) fn field_filter_accepts(wanted: RaFieldFilter, field: Field
 
 /// Closed transition result for applying one [`WalkDecision`] during preorder traversal.
 pub(in super::super) enum WalkStep<'ast> {
-    /// Descend into the node's children with exit leave action and updated structural depth.
+    /// Descend into the node's children with exit leave action.
     Descend {
         /// Exit action to execute when leaving this node's children.
         leave: FrameLeave<'ast>,
-        /// Updated active `DescendStructuralOnly` depth.
-        depth: StructuralDepth,
     },
     /// Skip all descendants of this node.
     Skip,
@@ -110,16 +108,10 @@ pub(in super::super) enum WalkStep<'ast> {
 pub(in super::super) const fn apply_walk_decision<'ast>(
     decision: WalkDecision,
     node: RaNode<'ast>,
-    depth: StructuralDepth,
 ) -> WalkStep<'ast> {
     match decision {
         WalkDecision::Descend => WalkStep::Descend {
             leave: FrameLeave::Leave(node),
-            depth,
-        },
-        WalkDecision::DescendStructuralOnly => WalkStep::Descend {
-            leave: FrameLeave::LeaveStructural(node),
-            depth: StructuralDepth(depth.0.saturating_add(1_usize)),
         },
         WalkDecision::SkipSubtree => WalkStep::Skip,
     }
@@ -413,34 +405,21 @@ pub(in super::super) enum RaWalkEvent<'ast> {
     },
 }
 
-/// Explicit iterative preorder stack managing Rowan green child iterators and structural depth.
+/// Explicit iterative preorder stack managing Rowan green child iterators.
 pub(in super::super) struct RaWalkStack<'ast, I> {
     /// Active frame stack.
     frames: Vec<RaWalkFrame<'ast, I>>,
-    /// Nesting count of open `DescendStructuralOnly` frames.
-    depth: StructuralDepth,
 }
 
 impl<'ast, I> RaWalkStack<'ast, I>
 where
     I: ExactSizeIterator<Item = GreenChild<'ast>>,
 {
-    /// Initialize an empty traversal stack at `depth`.
+    /// Initialize an empty traversal stack.
     #[inline]
-    pub(in super::super) fn new(depth: StructuralDepth) -> Self {
+    pub(in super::super) fn new() -> Self {
         Self {
             frames: Vec::with_capacity(WALK_STACK_INIT_CAP),
-            depth,
-        }
-    }
-
-    /// Whether traversal is currently inside a `DescendStructuralOnly` subtree.
-    #[inline]
-    pub(in super::super) const fn in_structural_only(&self) -> Flag {
-        if self.depth.0 > 0_usize {
-            Flag::Raised
-        } else {
-            Flag::Lowered
         }
     }
 
@@ -451,11 +430,8 @@ where
         decision: WalkDecision,
         node: RaNode<'ast>,
     ) -> DecisionOutcome<'ast> {
-        match apply_walk_decision(decision, node, self.depth) {
-            WalkStep::Descend { leave, depth } => {
-                self.depth = depth;
-                DecisionOutcome::Descend(leave)
-            }
+        match apply_walk_decision(decision, node) {
+            WalkStep::Descend { leave } => DecisionOutcome::Descend(leave),
             WalkStep::Skip => DecisionOutcome::Skip,
         }
     }
@@ -515,10 +491,6 @@ where
                     match popped.meta.into_leave() {
                         FrameLeave::None => {}
                         FrameLeave::Leave(node) => return RaWalkEvent::Leave(node),
-                        FrameLeave::LeaveStructural(node) => {
-                            self.depth = StructuralDepth(self.depth.0.saturating_sub(1_usize));
-                            return RaWalkEvent::Leave(node);
-                        }
                     }
                 }
                 continue;

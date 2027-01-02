@@ -249,12 +249,12 @@ fn screen_summary_reports_exact_all_screened_lanes_and_regex_chunks() -> Result<
     assert_eq!(summary.screened_clauses, Count(5));
     assert_eq!(summary.unscreened_clauses, Count(0));
     assert_eq!(summary.literal_lanes, Count(4));
-    assert_eq!(summary.literal_chunks, Count(2));
+    assert_eq!(summary.literal_chunks, Count(1));
     assert_eq!(summary.literal_single_bytes, Count(0));
     assert_eq!(summary.literal_finders, Count(0));
     assert_eq!(summary.general_regex_chunks, Count(0));
-    assert_eq!(summary.general_regex_patterns, Count(1));
-    assert_eq!(summary.ci_regex_chunks, Count(1));
+    assert_eq!(summary.general_regex_patterns, Count(2));
+    assert_eq!(summary.ci_regex_chunks, Count(0));
     assert_eq!(summary.pruned_literal_clauses, Count(0));
     assert_eq!(summary.lazy_recovered_clauses, Count(0));
     assert_eq!(summary.pruned_regex_clauses, Count(0));
@@ -333,7 +333,8 @@ fn screen_summary_reports_exact_unscreened_pack_pruner_counts() -> Result<(), Di
     assert_eq!(summary.unscreened_clauses, Count(3));
     assert_eq!(summary.literal_lanes, Count(1));
     assert_eq!(summary.literal_chunks, Count(1));
-    assert_eq!(summary.ci_regex_chunks, Count(1));
+    assert_eq!(summary.general_regex_patterns, Count(1));
+    assert_eq!(summary.ci_regex_chunks, Count(0));
 
     // Now add an unscreened token-needing clause on kind 10 so pack_needs.tokens is Raised:
     // Clause 3's CI regex screen is now pruned too!

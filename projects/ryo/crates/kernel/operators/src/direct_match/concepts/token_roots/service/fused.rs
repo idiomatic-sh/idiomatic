@@ -1,6 +1,6 @@
 //! Private zero-closure `FusedBucket` dispatch and line-number lookup helpers for `token_roots`.
 
-use super::super::interface::RootScanHit;
+use super::super::interface::{LineBucketQuery, LineBucketSlot, LineQueryNumber, RootScanHit};
 use super::super::types::{
     AdmittedTokenHit, BucketEvalTarget, BucketHitSink, BucketQuery, FlatEvalCtx, NodeTokenEvalCtx,
     TokenSliceClasses,
@@ -9,8 +9,7 @@ use super::gate;
 use crate::direct_match::concepts::program_ir::schema::{TokenRootMeta, TokenRootPresence};
 use crate::direct_match::concepts::vm_fused::schema::{
     ChunkPrefilter, ExactClauseMap, ExactLineKey, ExcludeGroupSlot, ExcludePrefixIndex,
-    FusedBucket, FusedRegexChunk, LineNumberQuery, LiveChunkList, MinLenIndex, OwnerKindQuery,
-    PrefixByte,
+    FusedBucket, LineNumberQuery, LiveChunkList, MinLenIndex, OwnerKindQuery, PrefixByte,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, SourceBytes};
 use ryo_language::connection::errors::WalkError;
@@ -173,10 +172,15 @@ fn classify_slice_bytes(src: SourceBytes<'_>) -> TokenSliceClasses {
 }
 
 impl NodeTokenEvalCtx<'_> {
-    /// Evaluate one candidate AST-owned token-root clause on `self`, returning a hit if admitted.
+    /// Test whether clause `cid` is raised in `self.active.admitted_bits`.
     #[inline]
     fn evaluate_clause(&self, cid: ClauseId) -> Result<AdmittedTokenHit, WalkError> {
-        if self.active.admitted.get(cid.0) != Some(&Flag::Raised) {
+        if !self
+            .active
+            .admitted_bits
+            .get(cid.0 >> 6_u32)
+            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63_usize))) != 0)
+        {
             return Ok(AdmittedTokenHit::Skip);
         }
         if let Some(clause) = self.program.body.clauses.get(cid.0)
@@ -214,7 +218,12 @@ impl FlatEvalCtx<'_> {
     /// Evaluate one flat-scope clause against `self`, returning a hit if admitted.
     #[inline]
     fn evaluate_clause(&self, cid: ClauseId) -> Result<AdmittedTokenHit, WalkError> {
-        if self.active.admitted.get(cid.0) != Some(&Flag::Raised) {
+        if !self
+            .active
+            .admitted_bits
+            .get(cid.0 >> 6_u32)
+            .is_some_and(|word| (word.0 & (1_u64 << (cid.0 & 63_usize))) != 0)
+        {
             return Ok(AdmittedTokenHit::Skip);
         }
         let Some(&gate) = self.program.body.fast_gates.get(cid.0) else {
@@ -253,12 +262,28 @@ impl<'a> BucketEvalTarget<'a> {
     }
 }
 
-impl BucketHitSink<'_, '_> {
-    /// Evaluate `cid` and append a `RootScanHit` when admitted.
+impl<'a> BucketHitSink<'a, '_> {
+    /// Borrow the candidate token or line source bytes.
+    #[inline]
+    fn bytes(&self) -> SourceBytes<'a> {
+        match self {
+            Self::Token { target, .. } => target.tbytes(),
+            Self::Line { bytes, .. } => *bytes,
+        }
+    }
+
+    /// Evaluate `cid` (or append directly for line buckets).
     #[inline]
     fn emit_clause(&mut self, cid: ClauseId) -> Result<(), WalkError> {
-        if let AdmittedTokenHit::Hit(hit) = self.target.evaluate_clause(cid)? {
-            self.out.push(hit);
+        match self {
+            Self::Token { target, out } => {
+                if let AdmittedTokenHit::Hit(hit) = target.evaluate_clause(cid)? {
+                    out.push(hit);
+                }
+            }
+            Self::Line { out, .. } => {
+                out.push(cid);
+            }
         }
         Ok(())
     }
@@ -288,40 +313,6 @@ impl BucketHitSink<'_, '_> {
         Ok(())
     }
 
-    /// Evaluate one `FusedRegexChunk` against `src` and emit every matching clause.
-    #[inline]
-    fn dispatch_regex_chunk(
-        &mut self,
-        chunk: &FusedRegexChunk,
-        src: SourceBytes<'_>,
-        classes: TokenSliceClasses,
-    ) -> Result<(), WalkError> {
-        let bytes = src.0;
-        if chunk.needs_ascii_non_ws == Flag::Raised && classes.has_ascii_non_ws == Flag::Lowered {
-            return Ok(());
-        }
-        if chunk.needs_digit == Flag::Raised && classes.has_digit == Flag::Lowered {
-            return Ok(());
-        }
-        if let ChunkPrefilter::AsciiCaseInsensitive(automaton) = &chunk.prefilter
-            && !automaton.0.is_match(bytes)
-        {
-            return Ok(());
-        }
-        if !chunk.set.0.is_match(bytes) {
-            return Ok(());
-        }
-        if let [only_cid] = chunk.clauses.as_ref() {
-            return self.emit_clause(*only_cid);
-        }
-        for (regex, &cid) in chunk.patterns.iter().zip(chunk.clauses.iter()) {
-            if regex.0.is_match(bytes) {
-                self.emit_clause(cid)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Dispatch all precomputed live regex chunks inside `bucket`.
     #[inline]
     fn dispatch_regex_chunks(
@@ -334,9 +325,49 @@ impl BucketHitSink<'_, '_> {
             return Ok(());
         }
         let classes = classify_slice_bytes(src);
-        for &ci in live_chunks.0 {
-            if let Some(chunk) = bucket.regex_chunks.get(ci) {
-                self.dispatch_regex_chunk(chunk, src, classes)?;
+        let bytes = src.0;
+        let mut chunk_pos = 0_usize;
+        let mut pat_pos = 0_usize;
+        while let Some(&ci) = live_chunks.0.get(chunk_pos) {
+            let Some(chunk) = bucket.regex_chunks.get(ci.0) else {
+                chunk_pos += 1;
+                pat_pos = 0;
+                continue;
+            };
+            if pat_pos == 0 {
+                if (chunk.needs_ascii_non_ws == Flag::Raised
+                    && classes.has_ascii_non_ws == Flag::Lowered)
+                    || (chunk.needs_digit == Flag::Raised && classes.has_digit == Flag::Lowered)
+                {
+                    chunk_pos += 1;
+                    continue;
+                }
+                if let ChunkPrefilter::AsciiCaseInsensitive(automaton) = &chunk.prefilter
+                    && !automaton.0.is_match(bytes)
+                {
+                    chunk_pos += 1;
+                    continue;
+                }
+                if !chunk.set.0.is_match(bytes) {
+                    chunk_pos += 1;
+                    continue;
+                }
+                if let [only_cid] = chunk.clauses.as_ref() {
+                    self.emit_clause(*only_cid)?;
+                    chunk_pos += 1;
+                    continue;
+                }
+            }
+            if let (Some(regex), Some(&cid)) =
+                (chunk.patterns.get(pat_pos), chunk.clauses.get(pat_pos))
+            {
+                if regex.0.is_match(bytes) {
+                    self.emit_clause(cid)?;
+                }
+                pat_pos += 1;
+            } else {
+                chunk_pos += 1;
+                pat_pos = 0;
             }
         }
         Ok(())
@@ -410,6 +441,39 @@ impl BucketHitSink<'_, '_> {
         }
         Ok(())
     }
+    /// Run one canonical zero-closure pass across every native index inside `bucket`.
+    #[inline]
+    pub(super) fn dispatch_all(
+        &mut self,
+        bucket: &FusedBucket,
+        query: BucketQuery<'_>,
+    ) -> Result<(), WalkError> {
+        let src = self.bytes();
+        for &cid in exact_lookup(&bucket.exact, src) {
+            self.emit_clause(cid)?;
+        }
+        self.dispatch_regex_chunks(bucket, query.live_chunks, src)?;
+        self.dispatch_min_len(&bucket.min_len, src)?;
+        self.dispatch_exclude_prefixes(&bucket.exclude_prefixes, src)?;
+        if let LineNumberQuery::OneBased(line) = query.line_num
+            && let Some(cids) = bucket.exact_line.map.get(&ExactLineKey(line))
+        {
+            for &cid in cids {
+                self.emit_clause(cid)?;
+            }
+        }
+        if let OwnerKindQuery::Kind(kind) = query.owner_kind
+            && let Some(cids) = bucket.owner_kind.map.get(&kind)
+        {
+            for &cid in cids {
+                self.emit_clause(cid)?;
+            }
+        }
+        for &cid in &bucket.kind_only {
+            self.emit_clause(cid)?;
+        }
+        Ok(())
+    }
 }
 
 /// Canonical single-pass zero-closure dispatch across every native index inside a `FusedBucket`.
@@ -420,30 +484,35 @@ pub(super) fn dispatch_bucket(
     query: BucketQuery<'_>,
     out: &mut Vec<RootScanHit>,
 ) -> Result<(), WalkError> {
-    let src = target.tbytes();
-    let mut sink = BucketHitSink { target, out };
-    for &cid in exact_lookup(&bucket.exact, src) {
-        sink.emit_clause(cid)?;
-    }
-    sink.dispatch_regex_chunks(bucket, query.live_chunks, src)?;
-    sink.dispatch_min_len(&bucket.min_len, src)?;
-    sink.dispatch_exclude_prefixes(&bucket.exclude_prefixes, src)?;
-    if let LineNumberQuery::OneBased(line) = query.line_num
-        && let Some(cids) = bucket.exact_line.map.get(&ExactLineKey(line))
-    {
-        for &cid in cids {
-            sink.emit_clause(cid)?;
-        }
-    }
-    if let OwnerKindQuery::Kind(kind) = query.owner_kind
-        && let Some(cids) = bucket.owner_kind.map.get(&kind)
-    {
-        for &cid in cids {
-            sink.emit_clause(cid)?;
-        }
-    }
-    for &cid in &bucket.kind_only {
-        sink.emit_clause(cid)?;
-    }
-    Ok(())
+    let mut sink = BucketHitSink::Token { target, out };
+    sink.dispatch_all(bucket, query)
+}
+
+/// Collect all matching line-bucket clause IDs into `out` through the same canonical `FusedBucket` pass.
+#[inline]
+pub(super) fn collect_line_bucket(
+    query: LineBucketQuery<'_>,
+    out: &mut Vec<ClauseId>,
+) -> Result<(), WalkError> {
+    let bucket = match query.slot {
+        LineBucketSlot::Current => &query.program.body.line_dispatch,
+        LineBucketSlot::Prev => &query.program.body.line_prev_dispatch,
+        LineBucketSlot::Next => &query.program.body.line_next_dispatch,
+    };
+    let line_num = match query.line_number {
+        LineQueryNumber::None => LineNumberQuery::None,
+        LineQueryNumber::OneBased(line) => LineNumberQuery::OneBased(line.0),
+    };
+    let mut sink = BucketHitSink::Line {
+        bytes: query.bytes,
+        out,
+    };
+    sink.dispatch_all(
+        bucket,
+        BucketQuery {
+            live_chunks: LiveChunkList(query.live_chunks),
+            line_num,
+            owner_kind: OwnerKindQuery::None,
+        },
+    )
 }

@@ -2,13 +2,13 @@
 
 use super::factory;
 use super::interface::ScreenerServicePort;
-use super::service as screener_service;
+use super::types::ActiveScreenView;
 use crate::direct_match::concepts::compiler;
 use crate::direct_match::concepts::compiler::interface::CompilerServicePort as _;
 use crate::direct_match::concepts::evaluator;
 use crate::direct_match::concepts::flow_reachability;
 use crate::direct_match::concepts::screen_ir::schema::{
-    ByteProfilePredicate, LiteralLane, LiteralScreen, RegexScreen, RegexScreenEntry,
+    LiteralLane, LiteralScreen, RegexByteGuard, RegexScreen, RegexScreenEntry,
 };
 use crate::direct_match::concepts::vm_ir::schema::SourceBytes;
 use instrumentation::Off;
@@ -41,6 +41,22 @@ const fn test_caps() -> ProviderCapabilities {
     }
 }
 
+pub(super) fn admitted_flags(view: ActiveScreenView<'_>, count: usize) -> Vec<Flag> {
+    (0..count)
+        .map(|idx| {
+            if view
+                .admitted_bits
+                .get(idx >> 6)
+                .is_some_and(|w| (w.0 & (1_u64 << (idx & 63))) != 0)
+            {
+                Flag::Raised
+            } else {
+                Flag::Lowered
+            }
+        })
+        .collect()
+}
+
 fn check(subject: &impl ScreenerServicePort) {
     let comp = compiler::factory::new(Off);
     let program = comp
@@ -57,7 +73,7 @@ fn check(subject: &impl ScreenerServicePort) {
     let flags = subject.file_flags(&scratch);
     assert_eq!(flags.needs_tokens, Flag::Lowered);
     assert_eq!(flags.needs_cfg, Flag::Lowered);
-    assert_eq!(subject.active_view(&scratch).admitted, &[]);
+    assert_eq!(subject.active_view(&scratch).admitted_bits, &[]);
     assert_eq!(
         subject.mark_hit_rules_with_spans(&mut scratch, &program, &[]),
         Flag::Lowered
@@ -73,7 +89,7 @@ fn screener_rejects_empty_program_and_reports_flags() {
 }
 
 #[test]
-fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_swar_alignment() {
+fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_alignment() {
     let comp = compiler::factory::new(Off);
     let plan = MatchPlan {
         first: MatchClause {
@@ -98,12 +114,16 @@ fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_swar_align
     assert!(
         matches!(
             &program.body.regex_screen,
-            RegexScreen::Patterns { entries, .. }
-                if entries
-                    .iter()
-                    .any(|entry| matches!(entry, RegexScreenEntry::CharClass { .. }))
+            RegexScreen::Patterns(entries)
+                if entries.iter().any(|entry| matches!(
+                    entry,
+                    RegexScreenEntry::ByteRegex {
+                        guard: RegexByteGuard::NonAscii,
+                        ..
+                    }
+                ))
         ),
-        "expected [一-丁] to lower into RegexScreenEntry::CharClass"
+        "expected [一-丁] to lower into RegexScreenEntry::ByteRegex with NonAscii guard"
     );
 
     let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
@@ -156,6 +176,17 @@ fn unicode_char_class_screen_matches_adjacent_multibyte_utf8_at_every_swar_align
             Flag::Lowered,
             "non-matching UTF-8 \"中中\" must not match [一-丁] at byte offset {offset}"
         );
+        let pure_ascii = format!("{pad}plain_ascii");
+        assert_eq!(
+            screener.screen_file(
+                &mut scratch,
+                &program,
+                "sample.src".into(),
+                SourceBytes(pure_ascii.as_bytes()),
+            ),
+            Flag::Lowered,
+            "pure ASCII must be rejected cleanly by NonAscii guard at byte offset {offset}"
+        );
     }
 }
 
@@ -186,8 +217,6 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
     let screener = factory::new(eval, Off);
     let mut scratch = screener.new_scratch();
 
-    // 1. Long repetitive needle ("a" * 2000) + absent "bbbbbb" on "a" * 4000 must compile and
-    // scan linearly in a single forward pass with zero O(M^2) rewind or prefix-set blowup.
     let long_a = "a".repeat(2_000);
     let plans = vec![
         source_literal_plan(long_a),
@@ -215,8 +244,8 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
         Flag::Raised
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Raised, Flag::Lowered]
+        admitted_flags(screener.active_view(&scratch), 2),
+        vec![Flag::Raised, Flag::Lowered]
     );
 
     let hay_1999 = "a".repeat(1_999);
@@ -230,8 +259,8 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
         Flag::Lowered
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Lowered, Flag::Lowered]
+        admitted_flags(screener.active_view(&scratch), 2),
+        vec![Flag::Lowered, Flag::Lowered]
     );
 
     assert_eq!(
@@ -244,8 +273,8 @@ fn literal_chunk_overlapping_scan_is_linear_and_exact_on_overlapping_needles() {
         Flag::Raised
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Lowered, Flag::Raised]
+        admitted_flags(screener.active_view(&scratch), 2),
+        vec![Flag::Lowered, Flag::Raised]
     );
 }
 
@@ -283,8 +312,8 @@ fn literal_chunk_overlapping_scan_preserves_substring_parity() {
         Flag::Raised
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Raised, Flag::Raised, Flag::Raised, Flag::Raised]
+        admitted_flags(screener.active_view(&scratch), 4),
+        vec![Flag::Raised, Flag::Raised, Flag::Raised, Flag::Raised]
     );
 
     assert_eq!(
@@ -297,8 +326,8 @@ fn literal_chunk_overlapping_scan_preserves_substring_parity() {
         Flag::Raised
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Raised, Flag::Lowered, Flag::Lowered, Flag::Raised]
+        admitted_flags(screener.active_view(&scratch), 4),
+        vec![Flag::Raised, Flag::Lowered, Flag::Lowered, Flag::Raised]
     );
 
     assert_eq!(
@@ -311,8 +340,8 @@ fn literal_chunk_overlapping_scan_preserves_substring_parity() {
         Flag::Raised
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Lowered, Flag::Raised, Flag::Raised, Flag::Lowered]
+        admitted_flags(screener.active_view(&scratch), 4),
+        vec![Flag::Lowered, Flag::Raised, Flag::Raised, Flag::Lowered]
     );
 }
 
@@ -351,8 +380,10 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
     assert!(
         matches!(
             &prog.body.regex_screen,
-            RegexScreen::Patterns { entries, .. }
-                if entries.iter().any(|entry| matches!(entry, RegexScreenEntry::General(_)))
+            RegexScreen::Patterns(entries)
+                if entries
+                    .iter()
+                    .any(|entry| matches!(entry, RegexScreenEntry::ByteRegex { .. }))
         ),
         "general regex screen entries must preserve individual prefiltered regexes"
     );
@@ -371,8 +402,8 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
         Flag::Lowered
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Lowered, Flag::Lowered, Flag::Lowered, Flag::Lowered]
+        admitted_flags(screener.active_view(&scratch), 4),
+        vec![Flag::Lowered, Flag::Lowered, Flag::Lowered, Flag::Lowered]
     );
 
     assert_eq!(
@@ -385,8 +416,8 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
         Flag::Raised
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Raised, Flag::Lowered, Flag::Lowered, Flag::Raised]
+        admitted_flags(screener.active_view(&scratch), 4),
+        vec![Flag::Raised, Flag::Lowered, Flag::Lowered, Flag::Raised]
     );
 
     assert_eq!(
@@ -399,8 +430,8 @@ fn general_regex_chunks_batch_and_match_independently_across_files() {
         Flag::Raised
     );
     assert_eq!(
-        screener.active_view(&scratch).admitted,
-        &[Flag::Lowered, Flag::Raised, Flag::Raised, Flag::Lowered]
+        admitted_flags(screener.active_view(&scratch), 4),
+        vec![Flag::Lowered, Flag::Raised, Flag::Raised, Flag::Lowered]
     );
 }
 
@@ -419,36 +450,34 @@ fn literal_free_unanchored_regex_patterns_skip_whole_file_general_nfa_screen() {
     assert!(
         !matches!(
             &prog.body.regex_screen,
-            RegexScreen::Patterns { entries, .. }
-                if entries.iter().any(|entry| matches!(entry, RegexScreenEntry::General(_)))
+            RegexScreen::Patterns(entries)
+                if entries
+                    .iter()
+                    .any(|entry| matches!(entry, RegexScreenEntry::ByteRegex { .. }))
         ),
-        "literal-free unanchored regex patterns must never emit slow whole-file General NFA screens"
+        "literal-free unanchored regex patterns must never emit slow whole-file ByteRegex NFA screens"
     );
 }
 
 #[test]
-fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
+fn general_regex_hoists_required_literals_into_teddy_and_byte_lanes() {
     let comp = compiler::factory::new(Off);
     let plans = vec![
-        // 2-byte prefix literal `"ab"` hoisted into short-tier Teddy chunk.
         line_regex_plan(r"ab\d{2}[a-z]{2}"),
-        // Rare 1-byte ASCII literal `b'$'` hoisted into FileByteProfile lane.
         line_regex_plan(r"\$[0-9]{3}"),
-        // Long 4+ byte literal placed into separate long-tier Teddy chunk.
         source_literal_plan("long_anchor_word".to_owned()),
     ];
     let prog = comp
         .compile_with_capabilities(&[], test_caps(), &plans)
-        .expect("compile hoisted regex + tiered literal pack");
+        .expect("compile hoisted regex + literal pack");
 
     assert!(
         matches!(
             &prog.body.literal_screen,
             LiteralScreen::Automaton { chunks, lanes, .. }
-                if chunks.len() == 2
-                    && lanes.contains(&LiteralLane::ByteProfile(ByteProfilePredicate::Byte(b'$')))
+                if !chunks.is_empty() && lanes.contains(&LiteralLane::Byte(b'$'))
         ),
-        "expected 2 length-tiered Teddy chunks (long + short) and 1 ByteProfile lane for `$`"
+        "expected single-level Teddy chunk and Byte(b'$') lane"
     );
     assert_eq!(prog.profile.screen_summary.literal_finders, TableCount(0));
 
@@ -490,72 +519,68 @@ fn general_regex_hoists_required_literals_into_tiered_teddy_and_byte_profile() {
 }
 
 #[test]
-fn byte_profile_stops_at_first_block_on_early_hit_and_stays_lazy_when_unused() {
+fn single_byte_class_and_min_line_len_screen_accurately() {
     let comp = compiler::factory::new(Off);
     let eval = evaluator::factory::new(flow_reachability::factory::new(Off), Off);
     let screener = factory::new(eval, Off);
     let mut scratch = screener.new_scratch();
 
-    // 1. Pack with only >=4-byte Teddy literal leaves FileByteProfile completely untouched (0 bytes).
-    let teddy_prog = comp
-        .compile_with_capabilities(
-            &[],
-            test_caps(),
-            &[source_literal_plan("long_needle".to_owned())],
-        )
-        .expect("compile teddy-only plan");
-    let big_plain = vec![b'a'; 64 * 1024];
-    assert_eq!(
-        screener.screen_file(
-            &mut scratch,
-            &teddy_prog,
-            "big.txt".into(),
-            SourceBytes(&big_plain)
-        ),
-        Flag::Lowered
-    );
-    assert_eq!(
-        screener_service::byte_profile_scanned_up_to_for_test(&scratch).0,
-        0
-    );
-
-    // 2. Pack with AsciiMask (`[\$]`) stops immediately at offset 41 via SIMD `memchr`.
+    // 1. Small ASCII class (`[\$]`) lowers to LiteralLane::Byte(b'$').
     let mask_prog = comp
         .compile_with_capabilities(&[], test_caps(), &[line_regex_plan(r"[\$]")])
         .expect("compile ascii-mask plan");
-    let mut big_early_hit = vec![b'a'; 64 * 1024];
-    big_early_hit[40] = b'$';
+    assert!(matches!(
+        &mask_prog.body.literal_screen,
+        LiteralScreen::Automaton { lanes, .. } if lanes.contains(&LiteralLane::Byte(b'$'))
+    ));
+    let mut big_hit = vec![b'a'; 64 * 1024];
     assert_eq!(
         screener.screen_file(
             &mut scratch,
             &mask_prog,
             "big.txt".into(),
-            SourceBytes(&big_early_hit)
+            SourceBytes(&big_hit)
+        ),
+        Flag::Lowered
+    );
+    big_hit[40] = b'$';
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &mask_prog,
+            "big.txt".into(),
+            SourceBytes(&big_hit)
         ),
         Flag::Raised
     );
-    assert_eq!(
-        screener_service::byte_profile_scanned_up_to_for_test(&scratch).0,
-        41
-    );
 
-    // 3. Pack with MinLineLen stops immediately via SIMD `memchr` as soon as threshold is reached.
+    // 2. MinLineLen (`E501`) rejects short lines and admits long lines.
     let min_line_prog = comp
         .compile_with_capabilities(&[], test_caps(), &[line_regex_plan(".{40}")])
         .expect("compile min-line-len plan");
-    let mut big_long_line = vec![b'a'; 64 * 1024];
-    big_long_line[50] = b'\n';
+    assert!(matches!(
+        &min_line_prog.body.regex_screen,
+        RegexScreen::Patterns(entries) if matches!(entries.first(), Some(RegexScreenEntry::MinLineLen(_)))
+    ));
+    let short_lines = b"short line\nanother short line\n";
     assert_eq!(
         screener.screen_file(
             &mut scratch,
             &min_line_prog,
-            "big.src".into(),
-            SourceBytes(&big_long_line)
+            "s.src".into(),
+            SourceBytes(short_lines)
+        ),
+        Flag::Lowered
+    );
+    let mut long_line = vec![b'a'; 64 * 1024];
+    long_line[50] = b'\n';
+    assert_eq!(
+        screener.screen_file(
+            &mut scratch,
+            &min_line_prog,
+            "l.src".into(),
+            SourceBytes(&long_line)
         ),
         Flag::Raised
-    );
-    assert_eq!(
-        screener_service::byte_profile_scanned_up_to_for_test(&scratch).0,
-        40
     );
 }

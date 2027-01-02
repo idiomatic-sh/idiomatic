@@ -1,7 +1,7 @@
 //! Single-pass iterative lowercase ASCII literal extraction for fused `RegexSet` Aho-Corasick prefilters.
 
 #[cfg(test)]
-use super::super::types::RequiredLiteralsPeak;
+use super::super::schema::RequiredLiteralsPeak;
 use super::super::types::{
     AltAcc, BestExtract, ConcatProgress, ReqFrame, ReqState, SeenChainNext, SeenWordEntry, WordHash,
 };

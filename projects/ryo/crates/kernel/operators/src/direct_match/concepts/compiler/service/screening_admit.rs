@@ -1,674 +1,613 @@
-//! Precomputed file-guard deduplication groups and base-admit bitsets + trie/kind deltas.
+//! File-guard deduplication groups and unified per-clause activation tables.
 
-use super::screening_admit_deltas;
-use crate::direct_match::concepts::compiler_screening::constants::{
-    KF_ACTIVE, KF_CACHE_TOKS, KF_DESCEND,
-};
+use super::super::types::{AdmitBuffers, FileGuardArena, IncidenceIndex, TrieNodeIndex};
 use crate::direct_match::concepts::compiler_screening::schema::{
-    AdmitTableInputs, AdmitTables, BaseTrieAndKindState, ClauseBitWords, ClausePartitionState,
-    ClauseSlotU16, CompactKindWords, CompactMaskSplit, DeltaBuffers, DescendKey, FileGuardMember,
-    FlatLitSpans, FlatScreenIds, InitialClauseMasks, SemanticAdmitMasks, WordBitset,
+    AdmitTableInputs, AdmitTables, AlwaysAdmitAcc, ClauseSlotU16, DescendKey, FileGuardSlice,
+    FileGuardSpan, FileGuardTag, FlatLitSpans, FlatScreenIds, TrieNodeId32, WordIndexU16,
 };
-use crate::direct_match::concepts::compiler_shape::constants::{
-    KIND_MASK_BITS, WORD_BITS, WORD_MASK, WORD_SHIFT,
-};
+use crate::direct_match::concepts::compiler_shape::constants::{WORD_BITS, WORD_MASK, WORD_SHIFT};
+use crate::direct_match::concepts::compiler_shape::types::{KindCodeKey, MaskWord};
 use crate::direct_match::concepts::program_ir::constants::{
     SC_DESCEND_UNKNOWN, SC_HAS_TOKEN_ROOT, SC_IS_EXCLUDE, SC_NEEDS_ANCESTORS, SC_NEEDS_CFG,
     SC_NEEDS_TOKENS,
 };
 use crate::direct_match::concepts::program_ir::schema::{
-    BaseAdmitState, CompactNodeScreen, CompactTokenScreen, FileGuardGroup, FlatLitClause,
-    FlatRegexClause, ScreenedClauseMeta, TokenRootPresence,
+    BaseAdmitState, ClauseActivation, FileGuardGroup, FlatLitClause, FlatRegexClause,
+    TokenRootPresence, TrieWordMask,
 };
 use crate::direct_match::concepts::screen_ir::schema::ScreenId;
 use crate::direct_match::concepts::vm_ir::schema::{
-    AdmittedMask, BitWord, ClauseId, DESCEND_BITS_EMPTY, KindFlagBits, KindTokCount,
+    BitWord, ClauseId, DESCEND_BITS_EMPTY, DescendBits, KindFlagBits, KindTokCount,
     RequiredAdjacentToken,
 };
 use crate::direct_match::concepts::vm_trie::schema::ClauseSet;
 use crate::direct_match::errors::DirectCompileError;
-use crate::direct_match::schema::CompiledClause;
+use crate::direct_match::schema::{CompiledClause, CompiledOrGroup};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::walk::concepts::syntax_tree::schema::{KindMask, SEMANTIC_SUMMARY_EMPTY};
+use ryo_language::walk::concepts::syntax_tree::schema::SEMANTIC_SUMMARY_EMPTY;
 use ryo_language::{Count, Flag};
 use ryo_plan::pattern_plan::types::{LineSpatialFilter, MatchExtent};
 
-/// Tests whether `set` intersects the `admitted` bitmask.
-fn clause_set_intersects(set: &ClauseSet, admitted: AdmittedMask<'_>) -> Flag {
-    if set.mask0 == 0 {
-        return Flag::Lowered;
-    }
-    if let Some(&word) = admitted.0.get(usize::from(set.word0))
-        && (word & set.mask0) != 0
-    {
-        return Flag::Raised;
-    }
-    for &(word_idx, mask) in &set.extra {
-        if let Some(&word) = admitted.0.get(usize::from(word_idx))
-            && (word & mask) != 0
-        {
-            return Flag::Raised;
+/// Kind-flag bit marking a syntax kind as requiring subtree descent.
+const KF_DESCEND: u8 = 1;
+/// Kind-flag bit marking a syntax kind as having an active dispatch trie.
+const KF_ACTIVE: u8 = 2;
+/// Kind-flag bit marking a syntax kind as reusing cached root tokens.
+const KF_CACHE_TOKS: u8 = 4;
+/// Number of syntax kinds represented in `DescendBits` before the unknown tail.
+const KNOWN_KIND_LIMIT: usize = 1024;
+/// Minimum root-token clause count triggering `KF_CACHE_TOKS`.
+const CACHE_TOKS_THRESHOLD: u16 = 2;
+
+impl<'a> FileGuardArena<'a> {
+    /// Appends one file-OR group's borrowed condition tags into `self.tags`.
+    fn push_or_group(&mut self, group: &'a CompiledOrGroup) {
+        self.tags.push(FileGuardTag::OrGroup);
+        for branch in &group.0 {
+            self.tags.push(FileGuardTag::OrBranch);
+            self.tags
+                .extend(branch.iter().map(|c| FileGuardTag::Cond(&c.condition)));
         }
     }
-    Flag::Lowered
-}
 
-/// Counts how many clauses in `set` are set in `admitted`.
-fn clause_set_count_live(set: &ClauseSet, admitted: AdmittedMask<'_>) -> Count {
-    if set.mask0 == 0 {
-        return Count(0);
-    }
-    let mut total = 0_usize;
-    if let Some(&word) = admitted.0.get(usize::from(set.word0))
-        && let Ok(cnt) = usize::try_from((word & set.mask0).count_ones())
-    {
-        total += cnt;
-    }
-    for &(word_idx, mask) in &set.extra {
-        if let Some(&word) = admitted.0.get(usize::from(word_idx))
-            && let Ok(cnt) = usize::try_from((word & mask).count_ones())
-        {
-            total += cnt;
+    /// Serializes `clause`'s file guards and file-OR groups into `self.tags` and returns its span.
+    fn push_clause(&mut self, cid: ClauseId, clause: &'a CompiledClause) -> FileGuardSpan {
+        let start = Count(self.tags.len());
+        self.tags.extend(
+            clause
+                .file_guards
+                .iter()
+                .map(|c| FileGuardTag::Cond(&c.condition)),
+        );
+        for group in &clause.file_or_groups {
+            self.push_or_group(group);
+        }
+        FileGuardSpan {
+            group: Count(0),
+            clause: cid,
+            start,
+            end: Count(self.tags.len()),
         }
     }
-    Count(total)
 }
 
-/// Splits a kind mask into its first 4 words and a flag for nonzero upper words.
-fn split_compact_mask(mask: &KindMask) -> CompactMaskSplit {
-    let words = mask.as_ref();
-    let head = CompactKindWords([words[0], words[1], words[2], words[3]]);
-    let mut hi_nonzero = false;
-    if let Some(tail) = words.get(4..) {
-        for &val in tail {
-            if val != 0 {
-                hi_nonzero = true;
+impl IncidenceIndex {
+    /// Appends `k16` into every clause listed in `bucket`.
+    fn push_bucket(&mut self, k16: KindCodeKey, bucket: &[ClauseId]) {
+        for &cid in bucket {
+            if let Some(list) = self.clause_kinds.get_mut(cid.0) {
+                list.push(k16);
+            }
+        }
+    }
+}
+
+/// Inverts kind-to-clauses buckets into clause-to-kinds buckets for `clause_count` clauses.
+fn invert_kind_buckets(
+    clause_count: Count,
+    by_kind: &[Vec<ClauseId>],
+) -> Result<Vec<Vec<KindCodeKey>>, DirectCompileError> {
+    let mut index = IncidenceIndex {
+        clause_kinds: vec![Vec::new(); clause_count.0],
+    };
+    for (kidx, bucket) in by_kind.iter().enumerate() {
+        if bucket.is_empty() {
+            continue;
+        }
+        let Ok(k16) = u16::try_from(kidx) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        index.push_bucket(KindCodeKey(k16), bucket);
+    }
+    Ok(index.clause_kinds)
+}
+
+impl TrieNodeIndex {
+    /// Records `node_id` for every clause bit set in `mask`.
+    fn record_word(&mut self, word_idx: WordIndexU16, mask: MaskWord, node_id: TrieNodeId32) {
+        let base = usize::from(word_idx.0) << usize::from(WORD_SHIFT);
+        let mut rem = mask.0;
+        while rem != 0 {
+            let Ok(bit) = usize::try_from(rem.trailing_zeros()) else {
                 break;
-            }
-        }
-    }
-    let tail_flag = if hi_nonzero {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    };
-    CompactMaskSplit {
-        head,
-        hi_nonzero: tail_flag,
-    }
-}
-
-/// Initializes empty partition accumulators sized for `rule_count` and `clause_count`.
-fn new_partition_state(rule_count: Count, clause_count: Count) -> ClausePartitionState {
-    ClausePartitionState {
-        base_admitted_bits: ClauseBitWords(vec![0_u64; clause_count.0.div_ceil(WORD_BITS)]),
-        base_rule_has_emit: vec![Flag::Lowered; rule_count.0],
-        base_descend: DESCEND_BITS_EMPTY,
-        base_descend_unknown: Flag::Lowered,
-        base_has_token_roots: Flag::Lowered,
-        base_needs_tokens: Flag::Lowered,
-        base_needs_cfg: Flag::Lowered,
-        base_needs_ancestors: Flag::Lowered,
-        any_unscreened: Flag::Lowered,
-        screened_clauses: Vec::with_capacity(clause_count.0),
-        descend_masks: Vec::with_capacity(clause_count.0),
-        descend_index: FxHashMap::with_hasher(FxBuildHasher),
-        emit_screened_meta: Vec::with_capacity(clause_count.0),
-        exclude_screened_meta: Vec::with_capacity(clause_count.0),
-        flat_lit_clauses: Vec::with_capacity(clause_count.0),
-        flat_lit_groups: FlatLitSpans(Vec::with_capacity(clause_count.0)),
-        flat_lit_ids: FlatScreenIds(Vec::with_capacity(clause_count.0)),
-        flat_regex_clauses: Vec::with_capacity(clause_count.0),
-        flat_regex_ids: FlatScreenIds(Vec::with_capacity(clause_count.0)),
-        node_tree_screens: Vec::with_capacity(clause_count.0),
-        token_tree_screens: Vec::with_capacity(clause_count.0),
-        file_guard_reps: Vec::with_capacity(clause_count.0),
-        file_guard_members: Vec::with_capacity(clause_count.0),
-    }
-}
-
-/// Inserts `cid` into an existing matching file-guard group or creates a new group.
-pub(super) fn record_file_guard_group(
-    clauses: &[CompiledClause],
-    cid: ClauseId,
-    clause: &CompiledClause,
-    state: &mut ClausePartitionState,
-) {
-    if clause.file_guards.is_empty() && clause.file_or_groups.is_empty() {
-        return;
-    }
-    for (group_idx, &rep_id) in state.file_guard_reps.iter().enumerate() {
-        if let Some(rep) = clauses.get(rep_id.0)
-            && screening_admit_deltas::same_file_guards(rep, clause) == Flag::Raised
-        {
-            state.file_guard_members.push(FileGuardMember {
-                group: Count(group_idx),
-                clause: cid,
-            });
-            return;
-        }
-    }
-    let group_idx = Count(state.file_guard_reps.len());
-    state.file_guard_reps.push(cid);
-    state.file_guard_members.push(FileGuardMember {
-        group: group_idx,
-        clause: cid,
-    });
-}
-
-/// Records compact node-kind and token-kind tree-screen entries for an emit clause.
-pub(super) fn record_tree_screens(
-    clause: &CompiledClause,
-    cid16: ClauseSlotU16,
-    state: &mut ClausePartitionState,
-) {
-    if clause.req_node_mask_any == Flag::Raised || !clause.required_node_kinds.is_empty() {
-        let split = split_compact_mask(&clause.req_node_mask);
-        state.node_tree_screens.push(CompactNodeScreen {
-            cid: cid16.0,
-            has_extra: if split.hi_nonzero == Flag::Raised || !clause.required_node_kinds.is_empty()
-            {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            },
-            mask: split.head.0,
-        });
-    }
-    if clause.req_token_mask_any == Flag::Raised
-        || !clause.required_token_kinds.is_empty()
-        || clause.required_adj_token_kind != RequiredAdjacentToken::Any
-    {
-        let split = split_compact_mask(&clause.req_token_mask);
-        state.token_tree_screens.push(CompactTokenScreen {
-            cid: cid16.0,
-            adj_tok: clause.required_adj_token_kind,
-            has_extra: if split.hi_nonzero == Flag::Raised
-                || !clause.required_token_kinds.is_empty()
-            {
-                Flag::Raised
-            } else {
-                Flag::Lowered
-            },
-            mask: split.head.0,
-        });
-    }
-}
-
-/// Appends one flattened literal-screen disjunction group into `flat_lit_ids` and `flat_lit_groups`.
-pub(super) fn push_flat_lit_group(
-    group: &[ScreenId],
-    state: &mut ClausePartitionState,
-) -> Result<(), DirectCompileError> {
-    let istart = match u32::try_from(state.flat_lit_ids.0.len()) {
-        Ok(val) => val,
-        Err(..) => return Err(DirectCompileError::LiteralAutomaton),
-    };
-    for id in group {
-        let id32 = match u32::try_from(id.0) {
-            Ok(val) => val,
-            Err(..) => return Err(DirectCompileError::LiteralAutomaton),
-        };
-        state.flat_lit_ids.0.push(id32);
-    }
-    let glen = match u16::try_from(group.len()) {
-        Ok(val) => val,
-        Err(..) => return Err(DirectCompileError::LiteralAutomaton),
-    };
-    state.flat_lit_groups.0.push((istart, glen));
-    Ok(())
-}
-
-/// Appends flattened literal-group and regex-ID screen records for a screened clause.
-pub(super) fn append_clause_flat_screens(
-    cid16: ClauseSlotU16,
-    clause: &CompiledClause,
-    state: &mut ClausePartitionState,
-) -> Result<(), DirectCompileError> {
-    if !clause.literal_groups.is_empty() {
-        let gstart = match u32::try_from(state.flat_lit_groups.0.len()) {
-            Ok(val) => val,
-            Err(..) => return Err(DirectCompileError::LiteralAutomaton),
-        };
-        for group in &clause.literal_groups {
-            push_flat_lit_group(group, state)?;
-        }
-        let group_len = match u16::try_from(clause.literal_groups.len()) {
-            Ok(val) => val,
-            Err(..) => return Err(DirectCompileError::LiteralAutomaton),
-        };
-        state.flat_lit_clauses.push(FlatLitClause {
-            cid: cid16.0,
-            group_start: gstart,
-            group_len,
-        });
-    }
-    if !clause.regex_ids.is_empty() {
-        let rstart = match u32::try_from(state.flat_regex_ids.0.len()) {
-            Ok(val) => val,
-            Err(..) => return Err(DirectCompileError::LiteralAutomaton),
-        };
-        for id in &clause.regex_ids {
-            let id32 = match u32::try_from(id.0) {
-                Ok(val) => val,
-                Err(..) => return Err(DirectCompileError::LiteralAutomaton),
             };
-            state.flat_regex_ids.0.push(id32);
-        }
-        let id_len = match u16::try_from(clause.regex_ids.len()) {
-            Ok(val) => val,
-            Err(..) => return Err(DirectCompileError::LiteralAutomaton),
-        };
-        state.flat_regex_clauses.push(FlatRegexClause {
-            cid: cid16.0,
-            id_start: rstart,
-            id_len,
-        });
-    }
-    Ok(())
-}
-
-/// Records common screened-clause state and builds its base `ScreenedClauseMeta` (without `SC_IS_EXCLUDE`).
-pub(super) fn record_screened_clause_common(
-    cid: ClauseId,
-    clause: &CompiledClause,
-    state: &mut ClausePartitionState,
-) -> Result<ScreenedClauseMeta, DirectCompileError> {
-    state.screened_clauses.push(cid);
-    let key = DescendKey(clause.descend_bits.0);
-    let descend_idx = if let Some(&existing) = state.descend_index.get(&key) {
-        existing.0
-    } else {
-        let mask_idx = state.descend_masks.len();
-        state.descend_masks.push(clause.descend_bits);
-        state.descend_index.extend([(key, Count(mask_idx))]);
-        mask_idx
-    };
-    let mut flags = 0_u8;
-    if clause.descend_unknown == Flag::Raised {
-        flags |= SC_DESCEND_UNKNOWN;
-    }
-    if matches!(clause.token_root, TokenRootPresence::Token(_)) {
-        flags |= SC_HAS_TOKEN_ROOT;
-    }
-    if clause.needs_tokens == Flag::Raised {
-        flags |= SC_NEEDS_TOKENS;
-    }
-    if clause.needs_cfg == Flag::Raised {
-        flags |= SC_NEEDS_CFG;
-    }
-    if clause.needs_ancestors == Flag::Raised {
-        flags |= SC_NEEDS_ANCESTORS;
-    }
-    let cid16 = match u16::try_from(cid.0) {
-        Ok(val) if val < u16::MAX => ClauseSlotU16(val),
-        Ok(_) | Err(..) => return Err(DirectCompileError::InvalidCapture),
-    };
-    let rule = match u16::try_from(clause.rule.0) {
-        Ok(val) => val,
-        Err(..) => return Err(DirectCompileError::InvalidCapture),
-    };
-    let descend_u16 = match u16::try_from(descend_idx) {
-        Ok(val) => val,
-        Err(..) => return Err(DirectCompileError::InvalidCapture),
-    };
-    append_clause_flat_screens(cid16, clause, state)?;
-    Ok(ScreenedClauseMeta {
-        cid: cid16.0,
-        rule,
-        descend_idx: descend_u16,
-        flags,
-    })
-}
-
-/// Records a screened emit clause into `state.emit_screened_meta` and flattened screen arrays.
-pub(super) fn record_screened_emit_clause(
-    cid: ClauseId,
-    clause: &CompiledClause,
-    state: &mut ClausePartitionState,
-) -> Result<(), DirectCompileError> {
-    let meta = record_screened_clause_common(cid, clause, state)?;
-    state.emit_screened_meta.push(meta);
-    Ok(())
-}
-
-/// Records a screened exclude clause into `state.exclude_screened_meta` and flattened screen arrays.
-pub(super) fn record_screened_exclude_clause(
-    cid: ClauseId,
-    clause: &CompiledClause,
-    state: &mut ClausePartitionState,
-) -> Result<(), DirectCompileError> {
-    let mut meta = record_screened_clause_common(cid, clause, state)?;
-    meta.flags |= SC_IS_EXCLUDE;
-    state.exclude_screened_meta.push(meta);
-    Ok(())
-}
-
-/// Records an unconditionally admitted emit clause into the base-admit bitsets and flags.
-pub(super) fn record_base_admitted_clause(
-    cid: ClauseId,
-    clause: &CompiledClause,
-    state: &mut ClausePartitionState,
-) {
-    state.any_unscreened = Flag::Raised;
-    if let Some(slot) = state.base_rule_has_emit.get_mut(clause.rule.0) {
-        *slot = Flag::Raised;
-    }
-    if let Some(word) = state
-        .base_admitted_bits
-        .0
-        .get_mut(cid.0 >> u32::from(WORD_SHIFT))
-    {
-        *word |= 1_u64 << (cid.0 & usize::from(WORD_MASK));
-    }
-    for (dst_word, &src_word) in state.base_descend.0.iter_mut().zip(&clause.descend_bits.0) {
-        *dst_word |= src_word;
-    }
-    if clause.descend_unknown == Flag::Raised {
-        state.base_descend_unknown = Flag::Raised;
-    }
-    if matches!(clause.token_root, TokenRootPresence::Token(_)) {
-        state.base_has_token_roots = Flag::Raised;
-    }
-    if clause.needs_tokens == Flag::Raised {
-        state.base_needs_tokens = Flag::Raised;
-    }
-    if clause.needs_cfg == Flag::Raised {
-        state.base_needs_cfg = Flag::Raised;
-    }
-    if clause.needs_ancestors == Flag::Raised {
-        state.base_needs_ancestors = Flag::Raised;
-    }
-}
-
-/// Computes base-admitted trie liveness and per-kind token/descend flags and counts.
-fn build_base_trie_and_kind_tables(
-    inputs: &AdmitTableInputs<'_>,
-    state: &ClausePartitionState,
-) -> Result<BaseTrieAndKindState, DirectCompileError> {
-    let admitted = AdmittedMask(&state.base_admitted_bits.0);
-    let kind_count = inputs.emit_by_kind.len();
-    let mut trie_live = vec![BitWord(0); inputs.node_live.len().div_ceil(WORD_BITS)];
-    for (nid, set) in inputs.node_live.iter().enumerate() {
-        if clause_set_intersects(set, admitted) == Flag::Raised
-            && let Some(word) = trie_live.get_mut(nid >> u32::from(WORD_SHIFT))
-        {
-            word.0 |= 1_u64 << (nid & usize::from(WORD_MASK));
-        }
-    }
-    let mut kind_flags = Vec::with_capacity(kind_count);
-    let mut kind_tok_counts = Vec::with_capacity(kind_count);
-    for (kidx, cset) in inputs.kind_clause_sets.iter().enumerate() {
-        let tok_count = match inputs.kind_token_sets.get(kidx) {
-            Some(tset) => clause_set_count_live(tset, admitted),
-            None => Count(0),
-        };
-        let tok_u16 = match u16::try_from(tok_count.0) {
-            Ok(val) => val,
-            Err(..) => return Err(DirectCompileError::InvalidCapture),
-        };
-        kind_tok_counts.push(KindTokCount(tok_u16));
-        let mut kf = 0_u8;
-        if kidx < KIND_MASK_BITS {
-            if state
-                .base_descend
-                .0
-                .get(kidx >> u32::from(WORD_SHIFT))
-                .is_some_and(|&word| (word & (1_u64 << (kidx & usize::from(WORD_MASK)))) != 0)
-            {
-                kf |= KF_DESCEND;
+            rem &= rem - 1;
+            if let Some(list) = self.lists.get_mut(base | bit) {
+                list.push(node_id);
             }
-        } else if state.base_descend_unknown == Flag::Raised {
-            kf |= KF_DESCEND;
+        }
+    }
+
+    /// Records `node_id` for every clause bit in `set`.
+    fn record_set(&mut self, set: &ClauseSet, node_id: TrieNodeId32) {
+        if set.mask0 != 0 {
+            self.record_word(WordIndexU16(set.word0), MaskWord(set.mask0), node_id);
+        }
+        for &(word_idx, mask) in &set.extra {
+            if mask != 0 {
+                self.record_word(WordIndexU16(word_idx), MaskWord(mask), node_id);
+            }
+        }
+    }
+}
+
+/// Collects per-clause trie-node activation lists across ALL clauses via a single reverse scan.
+fn collect_clause_trie_nodes(
+    clause_count: Count,
+    node_live: &[ClauseSet],
+) -> Result<Vec<Vec<TrieNodeId32>>, DirectCompileError> {
+    let mut index = TrieNodeIndex {
+        lists: vec![Vec::new(); clause_count.0],
+    };
+    for (nid, set) in node_live.iter().enumerate() {
+        let Ok(n32) = u32::try_from(nid) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        index.record_set(set, TrieNodeId32(n32));
+    }
+    Ok(index.lists)
+}
+
+/// Builds deduplicated file-guard equivalence groups across all clauses in O(N) via a flat tag arena.
+fn build_file_guard_groups(clauses: &[CompiledClause]) -> Box<[FileGuardGroup]> {
+    let mut arena = FileGuardArena {
+        tags: Vec::with_capacity(clauses.len().saturating_mul(2)),
+    };
+    let mut spans: Vec<FileGuardSpan> = Vec::with_capacity(clauses.len());
+    for (idx, clause) in clauses.iter().enumerate() {
+        if clause.file_guards.is_empty() && clause.file_or_groups.is_empty() {
+            continue;
+        }
+        spans.push(arena.push_clause(ClauseId(idx), clause));
+    }
+    let mut group_count = 0_usize;
+    let mut index: FxHashMap<FileGuardSlice<'_>, Count> = FxHashMap::with_hasher(FxBuildHasher);
+    for span in &mut spans {
+        let Some(slice) = arena.tags.get(span.start.0..span.end.0) else {
+            continue;
+        };
+        let key = FileGuardSlice(slice);
+        span.group = if let Some(&existing) = index.get(&key) {
+            existing
         } else {
-            // Kind >= KIND_MASK_BITS without unknown descend flag stays non-descending in base.
-        }
-        if clause_set_intersects(cset, admitted) == Flag::Raised {
-            kf |= KF_ACTIVE;
-            let reuses = inputs
-                .kind_reuse_tok_sets
-                .get(kidx)
-                .is_some_and(|rset| clause_set_intersects(rset, admitted) == Flag::Raised);
-            if tok_count.0 >= 2 || reuses {
-                kf |= KF_CACHE_TOKS;
-            }
-        }
-        kind_flags.push(KindFlagBits(kf));
+            let next = Count(group_count);
+            group_count += 1;
+            index.extend([(key, next)]);
+            next
+        };
     }
-    Ok(BaseTrieAndKindState {
-        trie_live,
-        kind_flags,
-        kind_tok_counts,
-    })
+    spans.sort_unstable_by_key(|m| (m.group, m.clause));
+    (0..group_count)
+        .filter_map(|gid| {
+            let group_id = Count(gid);
+            let start = spans.partition_point(|m| m.group < group_id);
+            let end = spans.partition_point(|m| m.group <= group_id);
+            let slice = spans.get(start..end)?;
+            let representative = slice.first()?.clause;
+            Some(FileGuardGroup {
+                representative,
+                members: slice.iter().map(|m| m.clause).collect(),
+            })
+        })
+        .collect()
 }
 
-/// Precomputes initial binding-root and AST-traversal bitmasks before partitioning clauses.
-fn collect_initial_clause_masks(
-    inputs: &AdmitTableInputs<'_>,
-    word_count: Count,
-) -> InitialClauseMasks {
-    let mut is_binding_root = vec![Flag::Lowered; inputs.clauses.len()];
-    let mut binding_root_bits = vec![0_u64; word_count.0];
-    for br in inputs.binding_root_clauses {
-        if let Some(flag) = is_binding_root.get_mut(br.cid.0) {
-            *flag = Flag::Raised;
+impl AdmitBuffers {
+    /// Appends sorted trie node IDs merged into 64-node `TrieWordMask` runs.
+    fn append_trie_nodes(&mut self, nodes: &[TrieNodeId32]) {
+        let start = self.delta_trie_words.len();
+        for &nid in nodes {
+            let word = nid.0 >> u32::from(WORD_SHIFT);
+            let bit = 1_u64 << (nid.0 & u32::from(WORD_MASK));
+            if self.delta_trie_words.len() > start
+                && let Some(last) = self.delta_trie_words.last_mut()
+                && last.word == word
+            {
+                last.mask |= bit;
+            } else {
+                self.delta_trie_words.push(TrieWordMask { word, mask: bit });
+            }
         }
+    }
+
+    /// Appends one literal disjunction group into `flat_lit_ids` and `flat_lit_groups`.
+    fn push_lit_group(&mut self, group: &[ScreenId]) -> Result<(), DirectCompileError> {
+        let Ok(id_start) = u32::try_from(self.flat_lit_ids.0.len()) else {
+            return Err(DirectCompileError::LiteralAutomaton);
+        };
+        for id in group {
+            let Ok(id32) = u32::try_from(id.0) else {
+                return Err(DirectCompileError::LiteralAutomaton);
+            };
+            self.flat_lit_ids.0.push(id32);
+        }
+        let Ok(glen) = u16::try_from(group.len()) else {
+            return Err(DirectCompileError::LiteralAutomaton);
+        };
+        self.flat_lit_groups.0.push((id_start, glen));
+        Ok(())
+    }
+
+    /// Flattens one clause's literal groups and regex IDs into contiguous screening tables.
+    fn append_flat_screens(
+        &mut self,
+        cid16: ClauseSlotU16,
+        clause: &CompiledClause,
+    ) -> Result<(), DirectCompileError> {
+        if !clause.literal_groups.is_empty() {
+            let Ok(group_start) = u32::try_from(self.flat_lit_groups.0.len()) else {
+                return Err(DirectCompileError::LiteralAutomaton);
+            };
+            for group in &clause.literal_groups {
+                self.push_lit_group(group)?;
+            }
+            let Ok(group_len) = u16::try_from(clause.literal_groups.len()) else {
+                return Err(DirectCompileError::LiteralAutomaton);
+            };
+            self.flat_lit_clauses.push(FlatLitClause {
+                cid: cid16.0,
+                group_start,
+                group_len,
+            });
+        }
+        if !clause.regex_ids.is_empty() {
+            let Ok(id_start) = u32::try_from(self.flat_regex_ids.0.len()) else {
+                return Err(DirectCompileError::LiteralAutomaton);
+            };
+            for id in &clause.regex_ids {
+                let Ok(id32) = u32::try_from(id.0) else {
+                    return Err(DirectCompileError::LiteralAutomaton);
+                };
+                self.flat_regex_ids.0.push(id32);
+            }
+            let Ok(id_len) = u16::try_from(clause.regex_ids.len()) else {
+                return Err(DirectCompileError::LiteralAutomaton);
+            };
+            self.flat_regex_clauses.push(FlatRegexClause {
+                cid: cid16.0,
+                id_start,
+                id_len,
+            });
+        }
+        Ok(())
+    }
+
+    /// Merges one always-admitted emit clause's activation into `self.always`.
+    fn merge_always_clause(
+        &mut self,
+        clause: &CompiledClause,
+        act: &ClauseActivation,
+        kinds: &[KindCodeKey],
+    ) {
+        self.always.flags |= act.flags & !SC_IS_EXCLUDE;
+        for (dst, &src) in self
+            .always
+            .file_descend
+            .0
+            .iter_mut()
+            .zip(&clause.descend_bits.0)
+        {
+            *dst |= src;
+        }
+        if let Ok(tstart) = usize::try_from(act.trie_start)
+            && let Ok(tlen) = usize::try_from(act.trie_len)
+            && let Some(words) = self.delta_trie_words.get(tstart..tstart + tlen)
+        {
+            for &entry in words {
+                if let Ok(word_idx) = usize::try_from(entry.word)
+                    && let Some(word) = self.always.trie_live.get_mut(word_idx)
+                {
+                    word.0 |= entry.mask;
+                }
+            }
+        }
+        for &k16 in kinds {
+            let kidx = usize::from(k16.0);
+            if let Some(flag) = self.always.kind_flags.get_mut(kidx) {
+                flag.0 |= KF_ACTIVE;
+            }
+            if clause.root_needs_tokens == Flag::Raised
+                && let Some(count) = self.always.kind_tok_counts.get_mut(kidx)
+            {
+                count.0 = count.0.saturating_add(1);
+            }
+            let count_ge_two = self
+                .always
+                .kind_tok_counts
+                .get(kidx)
+                .is_some_and(|count| count.0 >= CACHE_TOKS_THRESHOLD);
+            if (clause.reuses_root_tokens == Flag::Raised || count_ge_two)
+                && let Some(flag) = self.always.kind_flags.get_mut(kidx)
+            {
+                flag.0 |= KF_CACHE_TOKS;
+            }
+        }
+    }
+
+    /// Sets `KF_DESCEND` on `self.always.kind_flags` for all bits set in `self.always.file_descend`.
+    fn finalize_always_descend(&mut self) {
+        for (word_idx, word) in self.always.file_descend.0.into_iter().enumerate() {
+            if word != 0
+                && let Ok(w16) = u16::try_from(word_idx)
+            {
+                self.mark_always_descend_word(WordIndexU16(w16), MaskWord(word));
+            }
+        }
+        if (self.always.flags & SC_DESCEND_UNKNOWN) != 0
+            && let Some(tail) = self.always.kind_flags.get_mut(KNOWN_KIND_LIMIT..)
+        {
+            for kf in tail {
+                kf.0 |= KF_DESCEND;
+            }
+        }
+    }
+
+    /// Sets `KF_DESCEND` on `self.always.kind_flags` for every set bit in one 64-bit word.
+    fn mark_always_descend_word(&mut self, word_idx: WordIndexU16, mask: MaskWord) {
+        let base_kind = usize::from(word_idx.0) << usize::from(WORD_SHIFT);
+        let mut rem = mask.0;
+        while rem != 0 {
+            let Ok(bit) = usize::try_from(rem.trailing_zeros()) else {
+                break;
+            };
+            rem &= rem - 1;
+            if let Some(kf) = self.always.kind_flags.get_mut(base_kind | bit) {
+                kf.0 |= KF_DESCEND;
+            }
+        }
+    }
+}
+
+/// Builds deduplicated file-guard groups and unified per-clause activation tables.
+pub(super) fn build_admit_tables(
+    inputs: &AdmitTableInputs<'_>,
+) -> Result<AdmitTables, DirectCompileError> {
+    let clause_count = Count(inputs.clauses.len());
+    let word_count = clause_count.0.div_ceil(WORD_BITS);
+    let file_guard_groups = build_file_guard_groups(inputs.clauses);
+    let emit_kinds = invert_kind_buckets(clause_count, inputs.emit_by_kind)?;
+    let exclude_kinds = invert_kind_buckets(clause_count, inputs.exclude_by_kind)?;
+    let clause_trie_nodes = collect_clause_trie_nodes(clause_count, inputs.node_live)?;
+
+    let mut binding_root_bits = vec![0_u64; word_count];
+    for br in inputs.binding_root_clauses {
         if let Some(word) = binding_root_bits.get_mut(br.cid.0 >> u32::from(WORD_SHIFT)) {
             *word |= 1_u64 << (br.cid.0 & usize::from(WORD_MASK));
         }
     }
-    let mut ast_clause_bits = vec![0_u64; word_count.0];
+    let mut ast_clause_bits = vec![0_u64; word_count];
     for &cid in inputs.emit_by_kind.iter().flat_map(|bucket| bucket.iter()) {
         if let Some(word) = ast_clause_bits.get_mut(cid.0 >> u32::from(WORD_SHIFT)) {
             *word |= 1_u64 << (cid.0 & usize::from(WORD_MASK));
         }
     }
-    InitialClauseMasks {
-        is_binding_root,
-        binding_root_bits: ClauseBitWords(binding_root_bits),
-        semantic_screen_bits: ClauseBitWords(vec![0_u64; word_count.0]),
-        ast_clause_bits: ClauseBitWords(ast_clause_bits),
-    }
-}
 
-/// Finalizes partitioned clause state, base tables, and screening deltas into `AdmitTables`.
-fn assemble_admit_tables(
-    state: ClausePartitionState,
-    base_tables: BaseTrieAndKindState,
-    deltas: DeltaBuffers,
-    clause_count: Count,
-    trie_count: Count,
-    sem_masks: SemanticAdmitMasks,
-) -> Result<AdmitTables, DirectCompileError> {
-    let descend_words = state.base_descend.0.len();
-    let word_count = Count(state.base_admitted_bits.0.len());
-    let node_idx = screening_admit_deltas::build_clause_slot_index(
-        clause_count,
-        word_count,
-        state
-            .node_tree_screens
-            .iter()
-            .map(|entry| ClauseId(usize::from(entry.cid))),
-    )?;
-    let token_idx = screening_admit_deltas::build_clause_slot_index(
-        clause_count,
-        word_count,
-        state
-            .token_tree_screens
-            .iter()
-            .map(|entry| ClauseId(usize::from(entry.cid))),
-    )?;
-    let delta_idx = screening_admit_deltas::build_clause_slot_index(
-        clause_count,
-        word_count,
-        deltas.screened_deltas.iter().map(|delta| delta.clause),
-    )?;
-    let admitted_bits: Box<[BitWord]> = state
-        .base_admitted_bits
-        .0
-        .into_iter()
-        .map(BitWord)
-        .collect();
-    let mut guard_members = state.file_guard_members;
-    guard_members.sort_unstable_by_key(|member| (member.group, member.clause));
-    let file_guard_groups: Box<[FileGuardGroup]> = state
-        .file_guard_reps
-        .into_iter()
-        .enumerate()
-        .map(|(group_idx, representative)| {
-            let gid = Count(group_idx);
-            let start = guard_members.partition_point(|member| member.group < gid);
-            let end = guard_members.partition_point(|member| member.group <= gid);
-            let members: Box<[ClauseId]> = match guard_members.get(start..end) {
-                Some(slice) => slice.iter().map(|member| member.clause).collect(),
-                None => Box::from([]),
-            };
-            FileGuardGroup {
-                representative,
-                members,
-            }
-        })
-        .collect();
-
-    let mut base_admit = BaseAdmitState {
-        program_id: 0,
-        admitted_bits,
-        base_rule_has_emit: state.base_rule_has_emit.into_boxed_slice(),
-        descend_bits: state.base_descend,
-        descend_words,
-        descend_unknown: state.base_descend_unknown,
-        has_token_roots: state.base_has_token_roots,
-        needs_tokens: state.base_needs_tokens,
-        needs_cfg: state.base_needs_cfg,
-        needs_ancestors: state.base_needs_ancestors,
-        any_unscreened: state.any_unscreened,
-        trie_live: base_tables.trie_live.into_boxed_slice(),
-        kind_flags: base_tables.kind_flags.into_boxed_slice(),
-        kind_tok_counts: base_tables.kind_tok_counts.into_boxed_slice(),
-        descend_pool: state.descend_masks.into_boxed_slice(),
-        emit_screened_meta: state.emit_screened_meta.into_boxed_slice(),
-        exclude_screened_meta: state.exclude_screened_meta.into_boxed_slice(),
-        flat_lit_clauses: state.flat_lit_clauses.into_boxed_slice(),
-        flat_lit_groups: state.flat_lit_groups.0.into_boxed_slice(),
-        flat_lit_ids: state.flat_lit_ids.0.into_boxed_slice(),
-        flat_regex_clauses: state.flat_regex_clauses.into_boxed_slice(),
-        flat_regex_ids: state.flat_regex_ids.0.into_boxed_slice(),
-        node_tree_screens: state.node_tree_screens.into_boxed_slice(),
-        node_screen_bits: node_idx.bits.0,
-        node_screen_slot: node_idx.slots.0,
-        token_tree_screens: state.token_tree_screens.into_boxed_slice(),
-        token_screen_bits: token_idx.bits.0,
-        token_screen_slot: token_idx.slots.0,
-        delta_trie_words: deltas.delta_trie_words.into_boxed_slice(),
-        delta_kinds: deltas.delta_kinds.0.into_boxed_slice(),
-        screened_deltas: deltas.screened_deltas.into_boxed_slice(),
-        screened_delta_bits: delta_idx.bits.0,
-        screened_delta_slot: delta_idx.slots.0,
-        semantic_screen_bits: sem_masks.semantic_screen.0,
-        binding_root_bits: sem_masks.binding_root.0,
-        ast_clause_bits: sem_masks.ast_clauses.0,
-        exclude_deltas: deltas.exclude_deltas.into_boxed_slice(),
+    let mut emit_clause_bits = vec![0_u64; word_count];
+    let mut always_emit_bits = vec![0_u64; word_count];
+    let mut node_screen_bits = vec![0_u64; word_count];
+    let mut token_screen_bits = vec![0_u64; word_count];
+    let mut semantic_screen_bits = vec![0_u64; word_count];
+    let mut descend_pool: Vec<DescendBits> = Vec::with_capacity(clause_count.0);
+    let mut descend_index: FxHashMap<DescendKey, Count> = FxHashMap::with_hasher(FxBuildHasher);
+    let mut activations = Vec::with_capacity(clause_count.0);
+    let mut delta_kinds: Vec<u16> = Vec::with_capacity(clause_count.0);
+    let mut exclude_deltas: Vec<ClauseId> = Vec::with_capacity(clause_count.0);
+    let kind_count = inputs.emit_by_kind.len();
+    let trie_word_count = inputs.node_live.len().div_ceil(WORD_BITS);
+    let mut always_rule_has_emit = vec![Flag::Lowered; inputs.rule_count.0];
+    let mut bufs = AdmitBuffers {
+        delta_trie_words: Vec::with_capacity(clause_count.0),
+        flat_lit_clauses: Vec::with_capacity(clause_count.0),
+        flat_lit_groups: FlatLitSpans(Vec::with_capacity(clause_count.0)),
+        flat_lit_ids: FlatScreenIds(Vec::with_capacity(clause_count.0)),
+        flat_regex_clauses: Vec::with_capacity(clause_count.0),
+        flat_regex_ids: FlatScreenIds(Vec::with_capacity(clause_count.0)),
+        always: AlwaysAdmitAcc {
+            file_descend: DESCEND_BITS_EMPTY,
+            flags: 0_u8,
+            trie_live: vec![BitWord(0); trie_word_count],
+            kind_flags: vec![KindFlagBits(0); kind_count],
+            kind_tok_counts: vec![KindTokCount(0); kind_count],
+        },
     };
-    base_admit.program_id = screening_admit_deltas::compute_program_id(
-        &base_admit,
-        &file_guard_groups,
-        clause_count,
-        trie_count,
-    )
-    .0;
-    Ok(AdmitTables {
-        file_guard_groups,
-        base_admit,
-    })
-}
+    let mut any_unscreened = Flag::Lowered;
 
-/// Builds deduplicated file-guard groups, base-admit bitsets, and per-clause screening deltas.
-pub(super) fn build_admit_tables(
-    inputs: &AdmitTableInputs<'_>,
-) -> Result<AdmitTables, DirectCompileError> {
-    let clause_count = Count(inputs.clauses.len());
-    let mut state = new_partition_state(inputs.rule_count, clause_count);
-    let word_count = Count(state.base_admitted_bits.0.len());
-    let mut initial = collect_initial_clause_masks(inputs, word_count);
     for (idx, clause) in inputs.clauses.iter().enumerate() {
         let cid = ClauseId(idx);
-        record_file_guard_group(inputs.clauses, cid, clause, &mut state);
-        let is_exclude = if matches!(
+        let Ok(cid16) = u16::try_from(idx) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        if cid16 == u16::MAX {
+            return Err(DirectCompileError::InvalidCapture);
+        }
+        let Ok(rule16) = u16::try_from(clause.rule.0) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let is_exclude = matches!(
             clause.extent,
             MatchExtent::Exclude(_)
                 | MatchExtent::ExcludeSpan(_)
                 | MatchExtent::ExcludeLine
                 | MatchExtent::ExcludeBounds(..)
-        ) {
-            Flag::Raised
+        );
+        let word_idx = idx >> u32::from(WORD_SHIFT);
+        let bit = 1_u64 << (idx & usize::from(WORD_MASK));
+        if is_exclude {
+            exclude_deltas.push(cid);
         } else {
-            Flag::Lowered
-        };
-        let has_semantic = if clause.required_semantic != SEMANTIC_SUMMARY_EMPTY {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        if is_exclude == Flag::Lowered {
-            let cid16 = match u16::try_from(idx) {
-                Ok(val) if val < u16::MAX => ClauseSlotU16(val),
-                Ok(_) | Err(..) => return Err(DirectCompileError::InvalidCapture),
-            };
-            record_tree_screens(clause, cid16, &mut state);
-            if has_semantic == Flag::Raised
-                && let Some(word) = initial
-                    .semantic_screen_bits
-                    .0
-                    .get_mut(idx >> u32::from(WORD_SHIFT))
+            if let Some(word) = emit_clause_bits.get_mut(word_idx) {
+                *word |= bit;
+            }
+            if clause.file_guards.is_empty()
+                && clause.file_or_groups.is_empty()
+                && clause.literal_groups.is_empty()
+                && clause.regex_ids.is_empty()
             {
-                *word |= 1_u64 << (idx & usize::from(WORD_MASK));
+                any_unscreened = Flag::Raised;
+            }
+            if (clause.req_node_mask_any == Flag::Raised || !clause.required_node_kinds.is_empty())
+                && let Some(word) = node_screen_bits.get_mut(word_idx)
+            {
+                *word |= bit;
+            }
+            if (clause.req_token_mask_any == Flag::Raised
+                || !clause.required_token_kinds.is_empty()
+                || clause.required_adj_token_kind != RequiredAdjacentToken::Any)
+                && let Some(word) = token_screen_bits.get_mut(word_idx)
+            {
+                *word |= bit;
+            }
+            if clause.required_semantic != SEMANTIC_SUMMARY_EMPTY
+                && let Some(word) = semantic_screen_bits.get_mut(word_idx)
+            {
+                *word |= bit;
             }
             let needs_preorder_other = matches!(
                 &clause.token_root,
                 TokenRootPresence::Token(tr) if tr.flat_scope == Flag::Lowered
             ) || !matches!(clause.line_spatial, LineSpatialFilter::Any);
-            if needs_preorder_other
-                && let Some(word) = initial
-                    .ast_clause_bits
-                    .0
-                    .get_mut(idx >> u32::from(WORD_SHIFT))
-            {
-                *word |= 1_u64 << (idx & usize::from(WORD_MASK));
+            if needs_preorder_other && let Some(word) = ast_clause_bits.get_mut(word_idx) {
+                *word |= bit;
             }
         }
-        let is_br = initial.is_binding_root.get(idx).copied() == Some(Flag::Raised);
-        if is_exclude == Flag::Lowered
-            && has_semantic == Flag::Lowered
-            && !is_br
+
+        bufs.append_flat_screens(ClauseSlotU16(cid16), clause)?;
+
+        let dkey = DescendKey(clause.descend_bits.0);
+        let descend_idx_usize = if let Some(&existing) = descend_index.get(&dkey) {
+            existing.0
+        } else {
+            let slot = descend_pool.len();
+            descend_pool.push(clause.descend_bits);
+            descend_index.extend([(dkey, Count(slot))]);
+            slot
+        };
+        let Ok(descend_idx) = u16::try_from(descend_idx_usize) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let mut flags = 0_u8;
+        if is_exclude {
+            flags |= SC_IS_EXCLUDE;
+        }
+        if clause.descend_unknown == Flag::Raised {
+            flags |= SC_DESCEND_UNKNOWN;
+        }
+        if matches!(clause.token_root, TokenRootPresence::Token(_)) {
+            flags |= SC_HAS_TOKEN_ROOT;
+        }
+        if clause.needs_tokens == Flag::Raised {
+            flags |= SC_NEEDS_TOKENS;
+        }
+        if clause.needs_cfg == Flag::Raised {
+            flags |= SC_NEEDS_CFG;
+        }
+        if clause.needs_ancestors == Flag::Raised {
+            flags |= SC_NEEDS_ANCESTORS;
+        }
+
+        let trie_start_usize = bufs.delta_trie_words.len();
+        let Ok(trie_start) = u32::try_from(trie_start_usize) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        if let Some(nodes) = clause_trie_nodes.get(idx) {
+            bufs.append_trie_nodes(nodes);
+        }
+        let Ok(trie_len) =
+            u32::try_from(bufs.delta_trie_words.len().saturating_sub(trie_start_usize))
+        else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let kind_start_usize = delta_kinds.len();
+        let Ok(kind_start) = u32::try_from(kind_start_usize) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let src_kinds = if is_exclude {
+            exclude_kinds.get(idx)
+        } else {
+            emit_kinds.get(idx)
+        };
+        if let Some(list) = src_kinds {
+            delta_kinds.extend(list.iter().map(|k| k.0));
+        }
+        let Ok(kind_len) = u16::try_from(delta_kinds.len().saturating_sub(kind_start_usize)) else {
+            return Err(DirectCompileError::InvalidCapture);
+        };
+        let act = ClauseActivation {
+            clause: cid,
+            rule: rule16,
+            descend_idx,
+            flags,
+            trie_start,
+            trie_len,
+            kind_start,
+            kind_len,
+            root_needs_tokens: clause.root_needs_tokens,
+            reuses_root_tokens: clause.reuses_root_tokens,
+        };
+        let is_always_emit = !is_exclude
             && clause.file_guards.is_empty()
             && clause.file_or_groups.is_empty()
             && clause.literal_groups.is_empty()
             && clause.regex_ids.is_empty()
-        {
-            record_base_admitted_clause(cid, clause, &mut state);
-        } else if is_exclude == Flag::Raised {
-            record_screened_exclude_clause(cid, clause, &mut state)?;
-        } else {
-            record_screened_emit_clause(cid, clause, &mut state)?;
+            && clause.req_node_mask_any == Flag::Lowered
+            && clause.required_node_kinds.is_empty()
+            && clause.req_token_mask_any == Flag::Lowered
+            && clause.required_token_kinds.is_empty()
+            && clause.required_adj_token_kind == RequiredAdjacentToken::Any
+            && clause.required_semantic == SEMANTIC_SUMMARY_EMPTY;
+        if is_always_emit {
+            if let Some(word) = always_emit_bits.get_mut(word_idx) {
+                *word |= bit;
+            }
+            if let Some(slot) = always_rule_has_emit.get_mut(clause.rule.0) {
+                *slot = Flag::Raised;
+            }
+            let emit_kind_slice = match emit_kinds.get(idx) {
+                Some(list) => list.as_slice(),
+                None => &[],
+            };
+            bufs.merge_always_clause(clause, &act, emit_kind_slice);
         }
+        activations.push(act);
     }
-    let base_tables = build_base_trie_and_kind_tables(inputs, &state)?;
-    let deltas = screening_admit_deltas::build_delta_tables(
-        inputs,
-        &state.screened_clauses,
-        &base_tables.trie_live,
-        &base_tables.kind_flags,
-    )?;
-    assemble_admit_tables(
-        state,
-        base_tables,
-        deltas,
-        clause_count,
-        Count(inputs.node_live.len()),
-        SemanticAdmitMasks {
-            semantic_screen: WordBitset(initial.semantic_screen_bits.0.into_boxed_slice()),
-            binding_root: WordBitset(initial.binding_root_bits.0.into_boxed_slice()),
-            ast_clauses: WordBitset(initial.ast_clause_bits.0.into_boxed_slice()),
-        },
-    )
+
+    bufs.finalize_always_descend();
+    if exclude_deltas.is_empty() {
+        always_rule_has_emit.clear();
+    }
+    let descend_words = descend_pool.first().map_or(0, |bits| bits.0.len());
+    let base_admit = BaseAdmitState {
+        program_id: [0, 0],
+        kind_count: Count(kind_count),
+        trie_word_count: Count(trie_word_count),
+        descend_words,
+        any_unscreened,
+        descend_pool: descend_pool.into_boxed_slice(),
+        activations: activations.into_boxed_slice(),
+        emit_clause_bits: emit_clause_bits.into_boxed_slice(),
+        always_emit_bits: always_emit_bits.into_boxed_slice(),
+        always_file_descend: bufs.always.file_descend,
+        always_flags: bufs.always.flags,
+        always_trie_live: bufs.always.trie_live.into_boxed_slice(),
+        always_kind_flags: bufs.always.kind_flags.into_boxed_slice(),
+        always_kind_tok_counts: bufs.always.kind_tok_counts.into_boxed_slice(),
+        always_rule_has_emit: always_rule_has_emit.into_boxed_slice(),
+        delta_trie_words: bufs.delta_trie_words.into_boxed_slice(),
+        delta_kinds: delta_kinds.into_boxed_slice(),
+        exclude_deltas: exclude_deltas.into_boxed_slice(),
+        flat_lit_clauses: bufs.flat_lit_clauses.into_boxed_slice(),
+        flat_lit_groups: bufs.flat_lit_groups.0.into_boxed_slice(),
+        flat_lit_ids: bufs.flat_lit_ids.0.into_boxed_slice(),
+        flat_regex_clauses: bufs.flat_regex_clauses.into_boxed_slice(),
+        flat_regex_ids: bufs.flat_regex_ids.0.into_boxed_slice(),
+        node_screen_bits: node_screen_bits.into_boxed_slice(),
+        token_screen_bits: token_screen_bits.into_boxed_slice(),
+        semantic_screen_bits: semantic_screen_bits.into_boxed_slice(),
+        binding_root_bits: binding_root_bits.into_boxed_slice(),
+        ast_clause_bits: ast_clause_bits.into_boxed_slice(),
+    };
+    Ok(AdmitTables {
+        file_guard_groups,
+        base_admit,
+    })
 }

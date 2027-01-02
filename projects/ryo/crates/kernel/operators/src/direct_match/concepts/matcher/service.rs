@@ -1,16 +1,17 @@
 //! Zero-alloc flat register bytecode matcher session and entrypoints.
 
 use super::constants::POINT_NEW_SCRATCH;
-use super::interface::{MatcherServicePort, MatcherSessionServicePort};
+use super::interface::{
+    MatcherLexicalSessionServicePort, MatcherServicePort, MatcherSessionServicePort,
+};
 #[cfg(test)]
 use super::schema::{
     AncCount, MemoNodeIdx, PrefixHistory, PrefixLookup, PrefixRecord, SignificantOrdinalRange,
     TokenLocation,
 };
 use super::schema::{
-    AxisStep, BuildGen, ExpansionExp, MatchFlow, MstNext, OwnerIdx, OwnerInterval, PeekDescIdx,
-    PreorderPos, RegIdx, RootNode, RootTokenState, StopRegionId, StopScopeKey, SubLen, TreeDepth,
-    WorkSteps,
+    AxisStep, BuildGen, ExpansionExp, MatchFlow, OwnerIdx, OwnerInterval, PreorderPos, RegIdx,
+    RootNode, RootTokenState, StopRegionId, StopScopeKey, SubLen, TreeDepth, WorkSteps,
 };
 #[cfg(test)]
 use super::types::{
@@ -18,14 +19,14 @@ use super::types::{
     PrefixStack, TokenRanks,
 };
 use super::types::{
-    CachedDirectItem, DescBucketCursor, DescBucketRange, MatchScratch, MatcherState,
-    MatcherWorkerScratch, RootTokenCache, TokenRootAnchor, VmMatchTarget,
+    CachedDirectItem, MatchScratch, MatcherState, MatcherWorkerScratch, RootTokenCache,
+    TokenRootAnchor, VmMatchTarget,
 };
 use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
 #[cfg(test)]
 use crate::direct_match::concepts::program_ir::schema::AncCountQuery;
 use crate::direct_match::concepts::vm_ir::schema::{
-    AncScope, AxisExec, ClauseId, InlineKinds, KindFilter, KindSpec,
+    AncScope, AxisExec, ClauseId, InlineKinds, KindFilter, KindSpec, LexicalNoNode,
 };
 #[cfg(test)]
 use crate::direct_match::concepts::vm_ir::schema::{EdgeId, SourceBytes};
@@ -34,6 +35,7 @@ use crate::direct_match::schema::{CompiledClause, DirectProgram};
 use crate::direct_walk::schema::AncestorFrame;
 use instrumentation::{Instruments, PointName};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 #[cfg(test)]
 use ryo_language::walk::concepts::syntax_tree::schema::SyntaxToken;
@@ -65,6 +67,9 @@ mod dispatch_axes;
 mod keyed;
 mod keyed_extract;
 mod keyed_probe;
+mod lexical;
+mod lexical_axis;
+mod lexical_checks;
 mod local;
 mod local_join;
 mod session;
@@ -219,6 +224,13 @@ struct KeyedCandStep {
     valid_sidx: Count,
 }
 
+/// Internal lookup or cursor result paired with accounted `WorkSteps`.
+#[derive(Clone, Copy)]
+struct StepOut<T> {
+    value: T,
+    steps: WorkSteps,
+}
+
 /// Candidate descriptor bundled for `index_desc_candidate`.
 #[derive(Clone, Copy)]
 struct DescCandEntry<Node> {
@@ -268,25 +280,11 @@ enum OwnerLookup<Node> {
     Found(OwnerInterval<Node>),
 }
 
-/// Owner lookup outcome paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct OwnerLookupSteps<Node> {
-    found: OwnerLookup<Node>,
-    steps: WorkSteps,
-}
-
 /// Outcome of looking up an active shard entry inside an `EdgeShardList`.
 #[derive(Clone, Copy)]
 enum EntryFound {
     Absent,
     At(OwnerIdx),
-}
-
-/// Active shard entry lookup outcome paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct EntryFoundSteps {
-    found: EntryFound,
-    steps: WorkSteps,
 }
 
 /// Resolved covering shard hit coordinates for probing one owner node.
@@ -308,26 +306,12 @@ enum ShardLookup {
     Hit(ShardHit),
 }
 
-/// Shard lookup outcome paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct ShardLookupSteps {
-    lookup: ShardLookup,
-    steps: WorkSteps,
-}
-
 /// Covering shard entry match before resolving owner intervals.
 #[derive(Clone, Copy)]
 enum ShardMatch {
     Miss,
     Root(OwnerIdx),
     Ancestor(OwnerIdx),
-}
-
-/// Covering shard match paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct ShardMatchSteps {
-    matched: ShardMatch,
-    steps: WorkSteps,
 }
 
 /// Geometric upward shard escalation plan returned by `plan_escalation_jump`.
@@ -368,48 +352,6 @@ struct TrimmedAncestors<'a, Node> {
     saved_counts_pos: Count,
 }
 
-/// Longest common prefix length paired with accounted work steps for stop-path caching.
-#[derive(Clone, Copy)]
-struct PathLcaResult {
-    lca: Count,
-    steps: WorkSteps,
-}
-
-/// Narrowed descendant bucket range paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct DescRangeSteps {
-    range: DescBucketRange,
-    steps: WorkSteps,
-}
-
-/// Boolean probe outcome paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct FlagSteps {
-    found: Flag,
-    steps: WorkSteps,
-}
-
-/// Merge-Sort Tree selection outcome paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct MstNextSteps {
-    next: MstNext,
-    steps: WorkSteps,
-}
-
-/// Planned descendant bucket cursor paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct DescBucketCursorSteps {
-    cursor: DescBucketCursor,
-    steps: WorkSteps,
-}
-
-/// Popped descendant cursor candidate paired with accounted work steps.
-#[derive(Clone, Copy)]
-struct DescCursorPop {
-    popped: PeekDescIdx,
-    steps: WorkSteps,
-}
-
 /// Stateless concrete `MatcherServicePort` retaining only the instrumentation kit.
 pub(super) struct MatcherService<I> {
     /// Instrumentation kit borrowed into per-file matcher sessions.
@@ -424,19 +366,16 @@ where
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
     /// Allocate a standalone `MatcherState` for unit tests.
     #[cfg(test)]
     pub(super) fn new_state_for_test<Node: Copy>(&self) -> MatcherState<Node> {
         cache::new_state()
     }
-
     /// Allocate an empty `PrefixStack` for unit tests.
     #[cfg(test)]
     pub(super) const fn new_prefix_stack_for_test<Node>(&self) -> PrefixStack<Node> {
         sib_cache::new_prefix_stack()
     }
-
     /// Construct a cached direct-item token after `prefix` for unit tests.
     #[cfg(test)]
     pub(super) fn direct_item_token_after_for_test<Node>(
@@ -447,7 +386,6 @@ where
     ) -> CachedDirectItem<Node> {
         sib_cache::direct_item_token_after(prefix, token, idx)
     }
-
     /// Return the exclusive end of the last significant sibling in `prefix` for unit tests.
     #[cfg(test)]
     pub(super) fn direct_item_significant_end_for_test<Node>(
@@ -456,7 +394,6 @@ where
     ) -> Count {
         sib_cache::direct_item_significant_end(prefix)
     }
-
     /// Subtract one ancestor kind from `counts` for unit tests.
     #[cfg(test)]
     pub(super) fn anc_counts_sub_kind_for_test(
@@ -467,7 +404,6 @@ where
     ) -> Result<(), WalkError> {
         anc_counts::anc_counts_sub_kind(counts, queries, kind)
     }
-
     /// Restore `anc_query_counts` from `pos` for unit tests.
     #[cfg(test)]
     pub(super) fn restore_anc_counts_for_test<Node: Copy>(
@@ -477,13 +413,11 @@ where
     ) -> Result<(), WalkError> {
         state.restore_anc_counts(pos)
     }
-
     /// Evict per-file probe memos if any reached the ceiling for unit tests.
     #[cfg(test)]
     pub(super) fn maybe_evict_memos_for_test<Node: Copy>(&self, state: &mut MatcherState<Node>) {
         state.maybe_evict_memos();
     }
-
     /// Intern `node` into `state.memo_nodes` for unit tests.
     #[cfg(test)]
     pub(super) fn intern_memo_node_for_test<Node: Copy>(
@@ -493,7 +427,6 @@ where
     ) -> Result<MemoNodeIdx, WalkError> {
         state.intern_memo_node(node)
     }
-
     /// Rewind descendant build scratch stacks back to `marks` for unit tests.
     #[cfg(test)]
     pub(super) fn release_build_scratch_for_test<Node>(
@@ -503,7 +436,6 @@ where
     ) {
         cache.release_build_scratch(marks);
     }
-
     /// Unpin a descendant cache slot for unit tests.
     #[cfg(test)]
     pub(super) fn unpin_slot_for_test<Node>(
@@ -513,7 +445,6 @@ where
     ) -> Result<(), WalkError> {
         cache.unpin_slot(dslot)
     }
-
     /// Allocate a root structural descendant shard for unit tests.
     #[cfg(test)]
     pub(super) fn alloc_root_shard_for_test<Node: Copy + PartialEq>(
@@ -533,7 +464,6 @@ where
             ExpansionExp(0),
         )
     }
-
     /// Project token ranks for `owner` from `items` for unit tests.
     #[cfg(test)]
     pub(super) fn token_ranks_project_for_test<Node: Copy + Eq + Hash>(
@@ -544,7 +474,6 @@ where
     ) -> SignificantOrdinalRange {
         ranks.project(owner, items)
     }
-
     /// Read one projected token rank for unit tests.
     #[cfg(test)]
     pub(super) fn token_ranks_at_for_test<Node: Eq + Hash>(
@@ -555,7 +484,6 @@ where
     ) -> Result<TokenLocation, WalkError> {
         ranks.at(range, rank)
     }
-
     /// Borrow a `PrefixIndex` projection from `stack` for unit tests.
     #[cfg(test)]
     pub(super) fn prefix_stack_projection_for_test<'a, Node: Eq>(
@@ -568,7 +496,6 @@ where
     ) -> Result<PrefixIndex<'a>, WalkError> {
         stack.projection(depth, parent, improves, items)
     }
-
     /// Read initialized records of a `PrefixScan` for unit tests.
     #[cfg(test)]
     pub(super) fn prefix_scan_records_for_test<'a>(
@@ -578,7 +505,6 @@ where
     ) -> Result<&'a [PrefixRecord], WalkError> {
         scan.records(history)
     }
-
     /// Extend a `PrefixScan` with `key` at `end` for unit tests.
     #[cfg(test)]
     pub(super) fn prefix_scan_extend_for_test(
@@ -591,7 +517,6 @@ where
     ) -> Result<Flag, WalkError> {
         scan.extend(history, end, key, improves)
     }
-
     /// Compare `key` against a `PrefixScan` up to `end` for unit tests.
     #[cfg(test)]
     pub(super) fn prefix_scan_compare_for_test(
@@ -603,7 +528,6 @@ where
     ) -> Result<PrefixLookup<Ordering>, WalkError> {
         scan.compare(history, end, key)
     }
-
     /// Detach a `DirectItemsSlot` for unit tests.
     #[cfg(test)]
     pub(super) fn direct_items_detach_for_test<Node>(
@@ -613,7 +537,6 @@ where
     ) -> DirectItemsSlot<Node> {
         lists.detach(idx)
     }
-
     /// Restore a detached `DirectItemsSlot` for unit tests.
     #[cfg(test)]
     pub(super) fn direct_items_restore_for_test<Node>(
@@ -631,6 +554,11 @@ impl<I: Instruments> MatcherServicePort for MatcherService<I> {
 
     type Session<'a, T: SyntaxTreeServicePort + 'a>
         = MatcherSessionService<'a, Self, T>
+    where
+        Self: 'a;
+
+    type LexicalSession<'a, L: LexicalFileServicePort + 'a>
+        = MatcherLexicalSessionService<'a, Self, L>
     where
         Self: 'a;
 
@@ -769,6 +697,102 @@ where
         let instruments = self.instruments;
         instruments.measure_leaf(PointName::from(module_path!()), || {
             self.exec_token_root(target, cid, anchor, clause)
+        })
+    }
+}
+
+/// Per-file bound lexical matcher session borrowing one `LexicalFileServicePort` on a rejected file.
+pub(super) struct MatcherLexicalSessionService<'a, Owner, L>
+where
+    Owner: MatcherServicePort,
+    L: LexicalFileServicePort,
+{
+    /// Instrumentation kit for coarse leaf measurement at the session boundary.
+    instruments: &'a Owner::Kit,
+    /// Worker-local scratch storage reclaimed on drop so lifetime-free buffers persist across files.
+    scratch_home: &'a mut MatcherWorkerScratch,
+    /// Borrowed lexical file view for token enumeration and token fact queries.
+    lexical: &'a L,
+    /// Reusable per-file VM scratch buffers.
+    state: MatcherState<LexicalNoNode>,
+}
+
+impl<'a, Owner, L> MatcherLexicalSessionService<'a, Owner, L>
+where
+    Owner: MatcherServicePort,
+    L: LexicalFileServicePort,
+{
+    /// Construct a per-file lexical matcher session borrowing `instruments`, `scratch_home`, and `lexical`.
+    pub(super) fn new<K>(
+        instruments: &'a K,
+        scratch_home: &'a mut MatcherWorkerScratch,
+        lexical: &'a L,
+    ) -> Self
+    where
+        K: Instruments,
+        Owner: MatcherServicePort<Kit = K>,
+    {
+        let state = cache::take_lexical_state(scratch_home);
+        Self {
+            instruments,
+            scratch_home,
+            lexical,
+            state,
+        }
+    }
+}
+
+impl<Owner: MatcherServicePort, L: LexicalFileServicePort> Drop
+    for MatcherLexicalSessionService<'_, Owner, L>
+{
+    fn drop(&mut self) {
+        self.reclaim_lexical_scratch();
+    }
+}
+
+impl<'a, Owner: MatcherServicePort, L: LexicalFileServicePort>
+    From<(&'a Owner, &'a mut MatchScratch, &'a L)> for MatcherLexicalSessionService<'a, Owner, L>
+{
+    fn from((owner, scratch, lexical): (&'a Owner, &'a mut MatchScratch, &'a L)) -> Self {
+        Self::new(owner.matcher_kit(), &mut scratch.0, lexical)
+    }
+}
+
+impl<Owner, L> MatcherLexicalSessionServicePort for MatcherLexicalSessionService<'_, Owner, L>
+where
+    Owner: MatcherServicePort,
+    L: LexicalFileServicePort,
+{
+    #[inline]
+    fn reset_lexical_program(&mut self) {
+        self.state.reset_for_program();
+    }
+
+    #[inline]
+    fn match_lexical_root(
+        &mut self,
+        target: &mut VmMatchTarget<'_, '_, LexicalNoNode>,
+        cid: ClauseId,
+        facts: NodeFacts,
+        clause: &CompiledClause,
+    ) -> Result<(), WalkError> {
+        let instruments = self.instruments;
+        instruments.measure_leaf(PointName::from(module_path!()), || {
+            self.exec_lexical_root(target, cid, facts, clause)
+        })
+    }
+
+    #[inline]
+    fn match_lexical_token_root(
+        &mut self,
+        target: &mut VmMatchTarget<'_, '_, LexicalNoNode>,
+        cid: ClauseId,
+        anchor: TokenRootAnchor<LexicalNoNode>,
+        clause: &CompiledClause,
+    ) -> Result<(), WalkError> {
+        let instruments = self.instruments;
+        instruments.measure_leaf(PointName::from(module_path!()), || {
+            self.exec_lexical_token_root(target, cid, anchor, clause)
         })
     }
 }

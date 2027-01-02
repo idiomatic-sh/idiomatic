@@ -2,7 +2,7 @@
 
 use super::interface::CompilerServicePort;
 #[cfg(test)]
-use super::types::RequiredLiteralsPeak;
+use super::schema::RequiredLiteralsPeak;
 #[cfg(test)]
 use crate::direct_match::concepts::compiler_dag_ir::types::FieldNodeMask;
 #[cfg(test)]
@@ -57,6 +57,7 @@ mod gates;
 mod gates_fast_gate;
 mod gates_needles;
 mod gates_needles_facts;
+mod gates_owner;
 mod ir_builders;
 mod join_pushdown;
 mod pack;
@@ -68,15 +69,10 @@ mod pushdown;
 mod pushdown_facts;
 mod pushdown_facts_ci_words;
 mod regex_opt;
-mod regex_opt_ci_words;
 mod regex_opt_first_bytes;
-mod regex_opt_screen;
 mod scoped_guards;
 mod screening;
 mod screening_admit;
-mod screening_admit_deltas;
-mod screening_compact;
-mod screening_facts;
 mod screening_policy;
 mod search_build;
 mod shape;

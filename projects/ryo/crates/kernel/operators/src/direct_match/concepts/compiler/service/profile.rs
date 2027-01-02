@@ -9,7 +9,7 @@ use super::classify;
 use crate::direct_match::concepts::compiler_screening::types::PruneStats;
 use crate::direct_match::concepts::program_ir::schema::CompiledShape;
 use crate::direct_match::concepts::screen_ir::schema::{
-    ByteProfilePredicate, LiteralLane, LiteralScreen, RegexScreen, RegexScreenEntry,
+    LiteralLane, LiteralScreen, RegexScreen, RegexScreenEntry,
 };
 use crate::direct_match::concepts::vm_ir::schema::{ClauseId, OpSpellingFilter};
 use crate::direct_match::schema::{
@@ -339,26 +339,19 @@ pub(super) fn build_screen_summary(
             LiteralScreen::Automaton { chunks, lanes, .. } => {
                 let single_bytes = lanes
                     .iter()
-                    .filter(|lane| {
-                        matches!(
-                            lane,
-                            LiteralLane::ByteProfile(ByteProfilePredicate::Byte(_))
-                        )
-                    })
+                    .filter(|lane| matches!(lane, LiteralLane::Byte(_)))
                     .count();
                 (lanes.len(), chunks.len(), single_bytes, 0_usize)
             }
         };
     let (general_regex_chunks, general_regex_patterns, ci_regex_chunks) = match regex_screen {
         RegexScreen::Disabled => (0_usize, 0_usize, 0_usize),
-        RegexScreen::Patterns {
-            entries, ci_chunks, ..
-        } => {
+        RegexScreen::Patterns(entries) => {
             let general_pats = entries
                 .iter()
-                .filter(|entry| matches!(entry, RegexScreenEntry::General(_)))
+                .filter(|entry| matches!(entry, RegexScreenEntry::ByteRegex { .. }))
                 .count();
-            (0_usize, general_pats, ci_chunks.len())
+            (0_usize, general_pats, 0_usize)
         }
     };
     ScreenSummary {

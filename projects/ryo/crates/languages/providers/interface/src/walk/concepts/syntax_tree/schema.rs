@@ -140,9 +140,6 @@ pub enum NodeLookup<Node> {
 pub enum WalkDecision {
     /// Descend into direct child productions in grammar order using active interest.
     Descend,
-    /// Descend into direct child productions in grammar order using `structural_interest`
-    /// (for example when token-root spans do not overlap this subtree).
-    DescendStructuralOnly,
     /// Skip all descendants of this production.
     SkipSubtree,
 }

@@ -2,10 +2,11 @@
 
 use super::types::{MatchScratch, RootTokenCache, TokenRootAnchor, VmMatchTarget};
 use crate::direct_match::concepts::decision_dag::interface::DagResumeHit;
-use crate::direct_match::concepts::vm_ir::schema::ClauseId;
+use crate::direct_match::concepts::vm_ir::schema::{ClauseId, LexicalNoNode};
 use crate::direct_match::schema::{CompiledClause, DirectProgram};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::lexical_file::interface::LexicalFileServicePort;
 use ryo_language::walk::concepts::syntax_tree::interface::SyntaxTreeServicePort;
 use ryo_language::walk::concepts::syntax_tree::schema::NodeFacts;
 
@@ -58,6 +59,36 @@ pub trait MatcherSessionServicePort<Node> {
     ) -> Result<(), WalkError>;
 }
 
+/// Per-file bound lexical matcher session borrowing one `LexicalFileServicePort` on a rejected file.
+pub trait MatcherLexicalSessionServicePort {
+    /// Reset per-program caches when switching `DirectProgram` on the same rejected file.
+    fn reset_lexical_program(&mut self);
+
+    /// Match a file or line root span against `clause.vm` and append surviving hits to `target.hits`.
+    ///
+    /// # Errors
+    /// Propagates span or lexical-only invariant failures.
+    fn match_lexical_root(
+        &mut self,
+        target: &mut VmMatchTarget<'_, '_, LexicalNoNode>,
+        cid: ClauseId,
+        facts: NodeFacts,
+        clause: &CompiledClause,
+    ) -> Result<(), WalkError>;
+
+    /// Match a lexical token root against `clause.vm` and append surviving hits to `target.hits`.
+    ///
+    /// # Errors
+    /// Propagates span or lexical-only invariant failures.
+    fn match_lexical_token_root(
+        &mut self,
+        target: &mut VmMatchTarget<'_, '_, LexicalNoNode>,
+        cid: ClauseId,
+        anchor: TokenRootAnchor<LexicalNoNode>,
+        clause: &CompiledClause,
+    ) -> Result<(), WalkError>;
+}
+
 /// Bind a per-file structural matcher session over any live `SyntaxTreeServicePort`.
 pub trait MatcherServicePort: Send + Sync {
     /// Instrumentation kit retained by this matcher for per-session timing and measurement.
@@ -66,6 +97,12 @@ pub trait MatcherServicePort: Send + Sync {
     /// Per-file session handle borrowing `&'a Self`, `&'a mut MatchScratch`, and `&'a T`.
     type Session<'a, T: SyntaxTreeServicePort + 'a>: MatcherSessionServicePort<T::Node>
         + From<(&'a Self, &'a mut MatchScratch, &'a T)>
+    where
+        Self: 'a;
+
+    /// Per-file lexical session handle borrowing `&'a Self`, `&'a mut MatchScratch`, and `&'a L`.
+    type LexicalSession<'a, L: LexicalFileServicePort + 'a>: MatcherLexicalSessionServicePort
+        + From<(&'a Self, &'a mut MatchScratch, &'a L)>
     where
         Self: 'a;
 

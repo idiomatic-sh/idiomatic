@@ -530,11 +530,6 @@ where
         NodeInterest::Visit
     }
 
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        assert_valid_kind(kind);
-        NodeInterest::Visit
-    }
-
     fn enter(&mut self, node: Node, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         assert!(facts.span.end >= facts.span.start, "node span inverted");
         if self.out.metrics.enters.0 == 0_usize && node == self.expected_root {
@@ -637,11 +632,6 @@ where
     Node: Copy + Eq,
 {
     fn interest(&self, kind: KindBits) -> NodeInterest {
-        assert_valid_kind(kind);
-        NodeInterest::SkipSubtree
-    }
-
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
         assert_valid_kind(kind);
         NodeInterest::SkipSubtree
     }

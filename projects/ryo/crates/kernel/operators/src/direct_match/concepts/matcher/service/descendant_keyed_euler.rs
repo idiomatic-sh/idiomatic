@@ -6,7 +6,7 @@ use super::super::schema::{
     OwnerKey, RootNode, ShardCount, ShardEntry, ShardSlotIdx, SpanPos, TreeDepth, WorkSteps,
 };
 use super::super::types::{DescKeyCache, DescKeyIndex, EdgeShardList};
-use super::{AncAt, EntryFound, EntryFoundSteps, OwnerLookup, OwnerLookupSteps};
+use super::{AncAt, EntryFound, OwnerLookup, StepOut};
 use crate::direct_walk::schema::AncestorFrame;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
@@ -79,7 +79,7 @@ pub(super) fn lookup_owner_in_slot<Node>(
     owner_node: Node,
     owner_facts: NodeFacts,
     owner_depth: TreeDepth,
-) -> Result<OwnerLookupSteps<Node>, WalkError>
+) -> Result<StepOut<OwnerLookup<Node>>, WalkError>
 where
     Node: Copy + PartialEq,
 {
@@ -91,14 +91,14 @@ where
     };
     let mut steps = 1_u64;
     if idx_slot.owners.len() <= 1 {
-        return Ok(OwnerLookupSteps {
-            found: OwnerLookup::Absent,
+        return Ok(StepOut {
+            value: OwnerLookup::Absent,
             steps: WorkSteps(steps),
         });
     }
     let Some(&head) = idx_slot.owner_lookup.get(&key) else {
-        return Ok(OwnerLookupSteps {
-            found: OwnerLookup::Absent,
+        return Ok(StepOut {
+            value: OwnerLookup::Absent,
             steps: WorkSteps(steps),
         });
     };
@@ -114,15 +114,15 @@ where
             .copied()
             .ok_or(WalkError::Library)?;
         if entry.node == owner_node {
-            return Ok(OwnerLookupSteps {
-                found: OwnerLookup::Found(entry),
+            return Ok(StepOut {
+                value: OwnerLookup::Found(entry),
                 steps: WorkSteps(steps),
             });
         }
         cur = entry.next_same_key;
     }
-    Ok(OwnerLookupSteps {
-        found: OwnerLookup::Absent,
+    Ok(StepOut {
+        value: OwnerLookup::Absent,
         steps: WorkSteps(steps),
     })
 }
@@ -157,15 +157,15 @@ impl<Node> EdgeShardList<Node> {
         &self,
         key: OwnerKey,
         root_node: Node,
-    ) -> Result<EntryFoundSteps, WalkError>
+    ) -> Result<StepOut<EntryFound>, WalkError>
     where
         Node: Copy + PartialEq,
     {
         let mut steps = 1_u64;
         match self.first {
             FirstShardEntry::Empty => {
-                return Ok(EntryFoundSteps {
-                    found: EntryFound::Absent,
+                return Ok(StepOut {
+                    value: EntryFound::Absent,
                     steps: WorkSteps(steps),
                 });
             }
@@ -175,21 +175,21 @@ impl<Node> EdgeShardList<Node> {
             } => {
                 if entry.active == Flag::Raised && first_key == key && entry.root_node == root_node
                 {
-                    return Ok(EntryFoundSteps {
-                        found: EntryFound::At(OwnerIdx(0)),
+                    return Ok(StepOut {
+                        value: EntryFound::At(OwnerIdx(0)),
                         steps: WorkSteps(steps),
                     });
                 }
-                return Ok(EntryFoundSteps {
-                    found: EntryFound::Absent,
+                return Ok(StepOut {
+                    value: EntryFound::Absent,
                     steps: WorkSteps(steps),
                 });
             }
             FirstShardEntry::Spilled => {}
         }
         let Some(&head) = self.root_to_entry.get(&key) else {
-            return Ok(EntryFoundSteps {
-                found: EntryFound::Absent,
+            return Ok(StepOut {
+                value: EntryFound::Absent,
                 steps: WorkSteps(steps),
             });
         };
@@ -201,15 +201,15 @@ impl<Node> EdgeShardList<Node> {
             };
             let entry = self.entries.get(idx).copied().ok_or(WalkError::Library)?;
             if entry.active == Flag::Raised && entry.root_node == root_node {
-                return Ok(EntryFoundSteps {
-                    found: EntryFound::At(cur),
+                return Ok(StepOut {
+                    value: EntryFound::At(cur),
                     steps: WorkSteps(steps),
                 });
             }
             cur = entry.next_same_key;
         }
-        Ok(EntryFoundSteps {
-            found: EntryFound::Absent,
+        Ok(StepOut {
+            value: EntryFound::Absent,
             steps: WorkSteps(steps),
         })
     }

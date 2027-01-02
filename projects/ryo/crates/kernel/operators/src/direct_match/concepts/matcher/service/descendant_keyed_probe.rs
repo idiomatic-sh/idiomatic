@@ -7,7 +7,7 @@ use super::super::schema::{
     PeekDescIdx, PreorderPos, WorkSteps,
 };
 use super::super::types::{AxisEval, Cand, DescKeyedPlan, DescProbeCursor, DescProbeState};
-use super::{DescCursorPop, MatcherSessionService, anc_counts};
+use super::{MatcherSessionService, StepOut, anc_counts};
 use crate::direct_match::concepts::vm_ir::schema::{AncScope, DescAncDepth};
 use crate::direct_match::concepts::vm_ops::schema::DescAxisData;
 use crate::direct_walk::schema::AncestorFrame;
@@ -234,7 +234,10 @@ where
             if slot_stale {
                 return Err(WalkError::Library);
             }
-            let DescCursorPop { popped, steps } = cursor.pop_next_fwd(&self.state.desc_index)?;
+            let StepOut {
+                value: popped,
+                steps,
+            } = cursor.pop_next_fwd(&self.state.desc_index)?;
             self.state.desc_index.probe_work_steps = WorkSteps(
                 self.state
                     .desc_index
@@ -275,7 +278,10 @@ where
             if slot_stale {
                 return Err(WalkError::Library);
             }
-            let DescCursorPop { popped, steps } = cursor.pop_next_rev(&self.state.desc_index)?;
+            let StepOut {
+                value: popped,
+                steps,
+            } = cursor.pop_next_rev(&self.state.desc_index)?;
             self.state.desc_index.probe_work_steps = WorkSteps(
                 self.state
                     .desc_index

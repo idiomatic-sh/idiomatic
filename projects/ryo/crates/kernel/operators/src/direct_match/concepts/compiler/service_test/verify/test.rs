@@ -14,7 +14,7 @@ use crate::direct_match::concepts::vm_trie::schema::{
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{DirectProgram, DirectProgramBody};
 use instrumentation::Off;
-use ryo_language::{GrammarClosure, KindBits};
+use ryo_language::{Flag, GrammarClosure, KindBits};
 use ryo_plan::pattern_plan::types::{
     CaptureMode, EdgeKey, EdgePath, EmissionPolicy, LineSpatialFilter, MatchClause, MatchElement,
     MatchExtent, MatchPlan, Navigation, Seal, StructuralEdge, StructuralMatch, StructuralTest,
@@ -392,5 +392,189 @@ fn shared_pack_id_allocator_yields_disjoint_edge_ids_across_main_and_token_vms()
         all_ids.len(),
         "edge IDs collided across main and dedicated token VMs: {all_ids:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn token_root_owner_kinds_pruned_by_grammar_children_preserves_valid_leaves_and_open_world()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    // Kind 1: leaf owning only ident/name-token (12) — cannot own lpar (10) or rpar (11).
+    // Kind 2: compound expression owning lpar (10), rpar (11), ident (12), and child kind 1.
+    // Kind 3: undeclared open-world node (absent from grammar) — must remain permitted.
+    let grammar = [
+        GrammarClosure {
+            root: 1,
+            children: vec![12],
+            descendants: vec![12],
+        },
+        GrammarClosure {
+            root: 2,
+            children: vec![1, 10, 11, 12],
+            descendants: vec![1, 10, 11, 12],
+        },
+    ];
+    let make_token_parent_plan = |tok_kind: u16, req_child: Option<u16>| {
+        let mut parent_edges = Vec::new();
+        if let Some(child_kind) = req_child {
+            parent_edges.push(StructuralEdge {
+                navigation: Navigation::Child,
+                through: EdgePath::Direct,
+                seal: Seal::Exists,
+                key: EdgeKey::Unkeyed,
+                target: StructuralMatch {
+                    line_spatial: LineSpatialFilter::Any,
+                    element: MatchElement::Token,
+                    kinds: vec![KindBits(child_kind)],
+                    tests: Vec::new(),
+                    edges: Vec::new(),
+                    capture: CaptureMode::Local,
+                },
+            });
+        }
+        MatchPlan {
+            first: MatchClause {
+                root: StructuralMatch {
+                    line_spatial: LineSpatialFilter::Any,
+                    element: MatchElement::Token,
+                    kinds: vec![KindBits(tok_kind)],
+                    tests: Vec::new(),
+                    edges: vec![StructuralEdge {
+                        navigation: Navigation::Parent,
+                        through: EdgePath::Direct,
+                        seal: Seal::Exists,
+                        key: EdgeKey::Unkeyed,
+                        target: StructuralMatch {
+                            line_spatial: LineSpatialFilter::Any,
+                            element: MatchElement::Node,
+                            kinds: vec![KindBits(1), KindBits(2), KindBits(3)],
+                            tests: Vec::new(),
+                            edges: parent_edges,
+                            capture: CaptureMode::Local,
+                        },
+                    }],
+                    capture: CaptureMode::Project,
+                },
+                extent: MatchExtent::Single,
+                conditions: Vec::new(),
+                or_groups: Vec::new(),
+                suppression: EmissionPolicy::Unconditional,
+            },
+            alternatives: Vec::new(),
+        }
+    };
+
+    // Clause 0: lpar (10) with parent([1, 2, 3]) + child(rpar 11).
+    // Clause 1: leaf-owned ident (12) with parent([1, 2, 3]) — leaf kind 1 CAN own 12.
+    let prog = compiler.compile_with_capabilities(
+        &grammar,
+        test_caps(),
+        &[
+            make_token_parent_plan(10, Some(11)),
+            make_token_parent_plan(12, None),
+        ],
+    )?;
+    let TokenRootPresence::Token(lpar_meta) = &prog.body.clauses[0].token_root else {
+        panic!("clause 0 must compile as token root");
+    };
+    assert_eq!(lpar_meta.has_owner_kinds, Flag::Raised);
+    assert_eq!(
+        lpar_meta.owner_kinds[KindBits(1)],
+        Flag::Lowered,
+        "leaf kind 1 cannot own lpar/rpar and must be pruned from owner_kinds"
+    );
+    assert_eq!(
+        lpar_meta.owner_kinds[KindBits(2)],
+        Flag::Raised,
+        "compound kind 2 owns lpar/rpar and must remain in owner_kinds"
+    );
+    assert_eq!(
+        lpar_meta.owner_kinds[KindBits(3)],
+        Flag::Raised,
+        "undeclared open-world kind 3 must remain permitted in owner_kinds"
+    );
+
+    let TokenRootPresence::Token(ident_meta) = &prog.body.clauses[1].token_root else {
+        panic!("clause 1 must compile as token root");
+    };
+    assert_eq!(ident_meta.has_owner_kinds, Flag::Raised);
+    assert_eq!(
+        ident_meta.owner_kinds[KindBits(1)],
+        Flag::Raised,
+        "leaf kind 1 declares ident (12) as a direct child and must NOT be pruned"
+    );
+    Ok(())
+}
+
+#[test]
+fn token_root_owner_kinds_pruning_preserves_open_world_kinds_above_max_kind()
+-> Result<(), DirectCompileError> {
+    let compiler = factory::new(Off);
+    let grammar = vec![
+        GrammarClosure {
+            root: 1,
+            children: vec![12],
+            descendants: vec![12],
+        },
+        GrammarClosure {
+            root: 2,
+            children: vec![1, 10, 11],
+            descendants: vec![1, 10, 11, 12],
+        },
+    ];
+    // Bare token root with `parent()` (no parent kind filter -> `has_owner_kinds == Flag::Lowered`).
+    let plan = MatchPlan {
+        first: MatchClause {
+            root: StructuralMatch {
+                line_spatial: LineSpatialFilter::Any,
+                element: MatchElement::Token,
+                kinds: vec![KindBits(10)],
+                tests: Vec::new(),
+                edges: vec![StructuralEdge {
+                    navigation: Navigation::Parent,
+                    through: EdgePath::Direct,
+                    seal: Seal::Exists,
+                    key: EdgeKey::Unkeyed,
+                    target: StructuralMatch {
+                        line_spatial: LineSpatialFilter::Any,
+                        element: MatchElement::Node,
+                        kinds: Vec::new(),
+                        tests: Vec::new(),
+                        edges: Vec::new(),
+                        capture: CaptureMode::Local,
+                    },
+                }],
+                capture: CaptureMode::Project,
+            },
+            extent: MatchExtent::Single,
+            conditions: Vec::new(),
+            or_groups: Vec::new(),
+            suppression: EmissionPolicy::Unconditional,
+        },
+        alternatives: Vec::new(),
+    };
+
+    let prog = compiler.compile_with_capabilities(&grammar, test_caps(), &[plan])?;
+    let TokenRootPresence::Token(meta) = &prog.body.clauses[0].token_root else {
+        panic!("clause must compile as token root");
+    };
+    assert_eq!(meta.has_owner_kinds, Flag::Raised);
+    assert_eq!(
+        meta.owner_kinds[KindBits(1)],
+        Flag::Lowered,
+        "declared leaf kind 1 cannot own token 10"
+    );
+    assert_eq!(
+        meta.owner_kinds[KindBits(2)],
+        Flag::Raised,
+        "declared compound kind 2 owns token 10"
+    );
+    for raw in [13_u16, 200_u16, 500_u16, 1023_u16] {
+        assert_eq!(
+            meta.owner_kinds[KindBits(raw)],
+            Flag::Raised,
+            "undeclared open-world kind {raw} above max_kind must stay raised after pruning"
+        );
+    }
     Ok(())
 }

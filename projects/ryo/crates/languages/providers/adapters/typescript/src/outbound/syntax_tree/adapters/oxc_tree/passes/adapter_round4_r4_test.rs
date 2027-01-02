@@ -335,9 +335,6 @@ impl<N: Copy + Eq> PreorderVisitorServicePort<N> for CollectKindsVisitor<'_> {
     fn interest(&self, _: KindBits) -> NodeInterest {
         NodeInterest::Visit
     }
-    fn structural_interest(&self, _: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
     fn enter(&mut self, _: N, facts: NodeFacts) -> Result<WalkDecision, WalkError> {
         self.0.extend([u16::from(facts.kind)]);
         Ok(WalkDecision::Descend)
@@ -602,9 +599,6 @@ impl<T: SyntaxTreeServicePort> PreorderVisitorServicePort<T::Node> for DeferredA
         } else {
             NodeInterest::DescendOnly
         }
-    }
-    fn structural_interest(&self, kind: KindBits) -> NodeInterest {
-        self.interest(kind)
     }
     fn enter(&mut self, _: T::Node, _: NodeFacts) -> Result<WalkDecision, WalkError> {
         Ok(WalkDecision::Descend)

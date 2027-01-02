@@ -117,17 +117,6 @@ pub(crate) struct DagFieldEdge {
     pub(crate) order_guard: KeyOrderGuard,
 }
 
-/// Pre-strip screen-pruning hints preserved across `DagAtom` extraction for unscreened pack pruning.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ScreenPruneHints {
-    /// Raised when root/child fact tests retain a heavy fact screen.
-    pub(crate) keeps_heavy_fact_screen: Flag,
-    /// Raised when root has a tight source-text or identifier-name filter.
-    pub(crate) has_selective_root_filter: Flag,
-    /// Raised when root has an expensive semantic/descendant/ancestor/non-direct edge.
-    pub(crate) has_expensive_root_edge: Flag,
-}
-
 /// Paired field code and through-wrapped allowed child kinds.
 #[derive(Clone, Debug)]
 pub(crate) struct ThroughFieldEntry {
@@ -186,8 +175,6 @@ pub(crate) struct NodeClauseIr {
     pub(crate) nodes: Box<[ShapeIr]>,
     /// Raised iff whole-node captures can be materialized inline (`!uses_index && anc_count_queries.is_empty()`).
     pub(crate) can_capture_inline: Flag,
-    /// Precomputed screen-pruning hints captured before `DagAtom` extraction.
-    pub(crate) screen_hints: ScreenPruneHints,
     /// Saved root required needles for `CompiledClause::root_needles`.
     pub(crate) root_needles: Box<[RequiredNeedle]>,
     /// Capture slots read outside their binding edge.
@@ -208,8 +195,6 @@ pub(crate) enum ClauseIr {
     Node(Box<NodeClauseIr>),
     /// Non-DAG clause (`File`, `Line`, pure `Token`, or `BindingRootOnly`) never entering `DecisionDag`.
     NonDag {
-        /// Precomputed screen-pruning hints.
-        screen_hints: ScreenPruneHints,
         /// Capture slots read outside their binding edge.
         live_slots: BTreeSet<Count>,
         /// Trailing tuple-set checks appended after root VM emission.

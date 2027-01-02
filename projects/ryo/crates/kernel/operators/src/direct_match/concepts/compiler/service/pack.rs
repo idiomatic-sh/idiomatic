@@ -2,37 +2,34 @@
 
 use super::super::schema::{
     BindingRootMatch, CompiledDraftBatch, CompiledDraftOut, EmitTrieRoute, FinalizeInputs,
-    PackScreening, PackScreens, RegexPrep,
+    PackScreens, RegexPrep,
 };
 use super::super::types::{
     ClauseCompileEnv, DraftClause, FastGatePatcher, KindBuckets, PackCompiler, PackIdAllocator,
-    PackPruneMut, PackState, RegexScreenCompileBuf,
+    PackPruneMut, PackState,
 };
 use super::{
     clause, clause_semantic, dag_emit_vm, dag_ir, gates, gates_fast_gate, pack_finalize,
-    pack_prune, pack_slots, profile, regex_opt, scoped_guards, screening_compact, screening_policy,
-    trie, verify, vm,
+    pack_prune, pack_slots, profile, regex_opt, scoped_guards, screening, trie, verify, vm,
 };
 use crate::direct_match::concepts::binding_root::schema::FilterSortKey;
 use crate::direct_match::concepts::compiler_dag_ir::schema::{ClauseIr, DagLowerInputs};
 use crate::direct_match::concepts::compiler_screening::schema::NeedleCatalog;
 use crate::direct_match::concepts::compiler_screening::types::{
-    BindingRootSlice, CommentSpec, PruneOutcome,
+    BindingRootSlice, CommentSpec, ExpensiveRootEdges,
 };
-use crate::direct_match::concepts::compiler_shape::types::ByteBox;
 use crate::direct_match::concepts::compiler_trie::schema::{BuiltTries, TriePackInputs};
 use crate::direct_match::concepts::compiler_vm::schema::{
     EmittedPackIr, LeafOverrideEntry, LiveSlots, TupleCheckBatch, VmCompileConfig,
 };
 use crate::direct_match::concepts::program_ir::schema::{TokenRootPresence, TokenRootVm};
-use crate::direct_match::concepts::screen_ir::schema::{RegexScreenEntry, ScreenId};
 use crate::direct_match::concepts::vm_ir::schema::{ClauseFastGate, ClauseId, EdgeId};
 use crate::direct_match::concepts::vm_trie::schema::TrieNode;
 use crate::direct_match::errors::DirectCompileError;
 use crate::direct_match::schema::{
     CompiledClause, DirectProgram, DirectProgramBody, ProgramProfile, RuleOrdinal,
 };
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::walk::concepts::syntax_tree::schema::KindMask;
 use ryo_language::{Flag, GrammarClosure, KindBits};
 use ryo_plan::pattern_plan::types::{MatchElement, MatchExtent, MatchPlan};
@@ -189,24 +186,6 @@ fn compute_in_dag_flags(clause_count: Count, buckets: &KindBuckets) -> Vec<Flag>
     flags
 }
 
-/// Collects every needle identifier referenced by at least one non-lazy-recovered clause.
-fn compute_eager_needles(
-    clauses: &[CompiledClause],
-    lazy_recovered: &FxHashSet<Count>,
-) -> FxHashSet<ScreenId> {
-    let mut eager_needles: FxHashSet<ScreenId> = FxHashSet::with_hasher(FxBuildHasher);
-    for &id in clauses
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| !lazy_recovered.contains(&Count(*idx)))
-        .flat_map(|(_, clause)| clause.literal_groups.iter())
-        .flat_map(|group| group.iter())
-    {
-        eager_needles.extend([id]);
-    }
-    eager_needles
-}
-
 impl PackCompiler {
     /// Compiles all raw plan clauses into sorted `DraftClause`s and collects grammar node-kind metadata.
     fn compile_drafts(
@@ -311,26 +290,14 @@ impl PackCompiler {
         })
     }
 
-    /// Compiles regex screen specs and prunes redundant screens when the pack has unscreened clauses.
+    /// Prunes redundant screens when the pack has unscreened clauses, then compiles only live regex screens.
     fn prepare_regex_and_prune(
         &self,
         mut_state: &mut PackPruneMut<'_>,
-        clause_irs: &[ClauseIr],
-        buckets: &KindBuckets,
         built: &BuiltTries,
+        expensive_root_edges: ExpensiveRootEdges<'_>,
     ) -> Result<RegexPrep, DirectCompileError> {
-        let mut raw_ci_words: Vec<ByteBox> = Vec::new();
-        let mut screen_buf = RegexScreenCompileBuf {
-            ci_words: &mut raw_ci_words,
-            cache: mut_state.regex_cache,
-        };
-        let regex_entries: Vec<RegexScreenEntry> = self
-            .st
-            .regexes
-            .iter()
-            .map(|spec| regex_opt::compile_regex_screen_entry(spec, &mut screen_buf))
-            .collect::<Result<Vec<_>, _>>()?;
-        let pack_screening = if mut_state.drafts.iter().any(|draft| {
+        let has_unscreened = mut_state.drafts.iter().any(|draft| {
             let cl = &draft.clause;
             !matches!(
                 cl.extent,
@@ -342,32 +309,20 @@ impl PackCompiler {
                 && cl.regex_ids.is_empty()
                 && cl.file_guards.is_empty()
                 && cl.file_or_groups.is_empty()
-        }) {
-            PackScreening::HasUnscreened
-        } else {
-            PackScreening::AllScreened
-        };
-        let outcome = match pack_screening {
-            PackScreening::HasUnscreened => pack_prune::prune_screens_for_unscreened_pack(
+        });
+        let prune_stats = if has_unscreened {
+            pack_prune::prune_screens_for_unscreened_pack(
                 mut_state.drafts,
-                clause_irs,
-                &buckets.emit_by_kind,
                 built,
-                &self.st.needles.items,
-                self.st.capabilities.escape_introducers,
-                &regex_entries,
-            ),
-            PackScreening::AllScreened => PruneOutcome {
-                lazy_recovered: FxHashSet::with_hasher(FxBuildHasher),
-                stats: profile::empty_prune_stats(),
-            },
+                expensive_root_edges,
+            )
+        } else {
+            profile::empty_prune_stats()
         };
+        let regex_screen = pack_prune::compile_live_regex_screen(&self.st.regexes, mut_state)?;
         Ok(RegexPrep {
-            regex_entries,
-            raw_ci_words,
-            pack_screening,
-            lazy_recovered: outcome.lazy_recovered,
-            prune_stats: outcome.stats,
+            regex_screen,
+            prune_stats,
         })
     }
 
@@ -377,25 +332,9 @@ impl PackCompiler {
         prep: RegexPrep,
         clauses: &mut [CompiledClause],
     ) -> Result<PackScreens, DirectCompileError> {
-        let directory_gate = screening_policy::compute_dir_gate(clauses);
-        let eager_needles = compute_eager_needles(clauses, &prep.lazy_recovered);
-        let literal_screen = match prep.pack_screening {
-            PackScreening::AllScreened => screening_compact::compact_all_screened(
-                &self.st.needles.items,
-                &eager_needles,
-                &prep.lazy_recovered,
-                self.st.capabilities.escape_introducers,
-                clauses,
-            )?,
-            PackScreening::HasUnscreened => screening_compact::compact_unscreened(
-                &self.st.needles.items,
-                &eager_needles,
-                self.st.capabilities.escape_introducers,
-                clauses,
-            )?,
-        };
-        let regex_screen =
-            pack_prune::build_regex_screen(prep.regex_entries, prep.raw_ci_words, clauses)?;
+        let directory_gate = pack_prune::compute_dir_gate(clauses);
+        let literal_screen = screening::build_literal_screen(&self.st.needles.items, clauses)?;
+        let regex_screen = prep.regex_screen;
         let comment_grammar = pack_prune::compile_comment_grammar(self.st.comment_spec)?;
         let screen_summary = profile::build_screen_summary(
             clauses,
@@ -529,6 +468,7 @@ pub(super) fn compile_pack_with_exports(
         .map(gates_fast_gate::compute_fast_gate_unindexed)
         .collect::<Vec<_>>()
         .into_boxed_slice();
+    let expensive_root_edges = pack_prune::compute_expensive_root_edges(&drafts);
     let in_dag_flags = compute_in_dag_flags(Count(drafts.len()), &buckets);
     let clause_irs = dag_ir::lower_drafts_to_ir(
         &mut drafts,
@@ -562,9 +502,8 @@ pub(super) fn compile_pack_with_exports(
             drafts: &mut drafts,
             regex_cache: &mut id_alloc.regex_cache,
         },
-        &clause_irs,
-        &buckets,
         &built,
+        ExpensiveRootEdges(&expensive_root_edges),
     )?;
     let EmittedPackIr {
         mut clauses,

@@ -20,8 +20,5 @@ pub(crate) const MAX_SOURCE_EXACT_WORDS: usize = 64;
 /// Maximum exact syntax-fact allow-set cardinality eligible for `DagAtom::FactExact`.
 pub(crate) const MAX_FACT_EXACT_WORDS: usize = 64;
 
-/// Maximum source-text allow-set cardinality counted as a selective root filter.
-pub(crate) const SELECTIVE_SOURCE_MAX_WORDS: usize = 16;
-
 /// Retained scratch buffer capacity cap during iterative clause lowering.
 pub(crate) const LOWER_SCRATCH_RETAIN_CAP: usize = 64;

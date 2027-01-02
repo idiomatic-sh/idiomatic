@@ -622,15 +622,11 @@ fn two_level_teddy_literal_screen_matches_across_sub_chunks_and_overlaps()
         ),
         Flag::Raised
     );
-    let admitted = scr.active_view(&scr_scratch).admitted;
-    assert_eq!(admitted.len(), 20);
-    for (idx, &flag) in admitted.iter().enumerate() {
-        let expected = if idx == 1 || idx == 18 {
-            Flag::Raised
-        } else {
-            Flag::Lowered
-        };
-        assert_eq!(flag, expected, "unexpected admission for clause {idx}");
+    let admitted_bits = scr.active_view(&scr_scratch).admitted_bits;
+    for idx in 0..20_usize {
+        let is_set = (admitted_bits[idx >> 6].0 & (1_u64 << (idx & 63))) != 0;
+        let expected = idx == 1 || idx == 18;
+        assert_eq!(is_set, expected, "unexpected admission for clause {idx}");
     }
     Ok(())
 }
@@ -688,6 +684,6 @@ fn two_level_teddy_chunk_disjunction_matches_second_needle_after_first_probe()
         ),
         Flag::Raised
     );
-    assert_eq!(scr.active_view(&scr_scratch).admitted, &[Flag::Raised]);
+    assert_eq!(scr.active_view(&scr_scratch).admitted_bits[0].0 & 1, 1);
     Ok(())
 }
