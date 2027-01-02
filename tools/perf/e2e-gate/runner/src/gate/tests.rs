@@ -266,9 +266,12 @@ fn write_reports_emits_report_json_markdown_and_bmf() {
         pass: String::from("cold 10w"),
         files: 709,
         rules: 96,
+        source_bytes: 53_477_376,
         parity: String::from("164/164"),
         wall_s: 5.1,
         cpu_s: 20.4,
+        wall_mb_per_s: 10.0,
+        cpu_mb_per_s: 2.5,
         process_wall_s: 5.3,
         process_cpu_s: 20.6,
         rss_mb: 3800.0,
@@ -319,6 +322,8 @@ fn write_reports_emits_report_json_markdown_and_bmf() {
     );
     let md = fs::read_to_string(tmp.path().join("report.md")).expect("report.md");
     assert!(md.contains("164/164"));
+    assert!(md.contains("Wall MB/s"));
+    assert!(md.contains("CPU MB/s"));
     assert!(md.contains("Diagnostic Oracle Parity"));
     let bmf: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(tmp.path().join("bmf.json")).expect("bmf.json"))
@@ -326,6 +331,14 @@ fn write_reports_emits_report_json_markdown_and_bmf() {
     assert_eq!(
         bmf["typescript/cold-10w"]["wall_s"]["value"],
         serde_json::json!(5.1)
+    );
+    assert_eq!(
+        bmf["typescript/cold-10w"]["wall_mb_per_s"]["value"],
+        serde_json::json!(10.0)
+    );
+    assert_eq!(
+        bmf["typescript/cold-10w"]["cpu_mb_per_s"]["value"],
+        serde_json::json!(2.5)
     );
 }
 
@@ -432,12 +445,15 @@ fn child_summary_for_pass(stream: &str, warm: bool) -> serde_json::Value {
         "rules_loaded": 1,
         "files_listed": 1,
         "files_selected": 1,
+        "source_bytes": 1_048_576,
         "selected_paths_sha256": one,
         "live_paths_sha256": if warm { empty.clone() } else { one.clone() },
         "replayed_paths_sha256": if warm { one } else { empty },
         "rows_emitted": 2,
         "wall_ms": 1.0,
         "cpu_ms": 1.0,
+        "wall_mb_per_s": 1000.0,
+        "cpu_mb_per_s": 1000.0,
         "proc_wall_s": 0.001,
         "proc_cpu_s": 0.001,
         "peak_rss_mb": 1.0,
@@ -639,8 +655,11 @@ fn corpora_rejects_hand_maintained_wall_and_rss_ceilings_and_bmf_is_sole_perf_ra
             s["effective_workers"] = 1.into();
         }
         // Deliberately far above legacy wall/RSS ceilings; parity/determinism are clean.
+        s["source_bytes"] = (10 * 1_048_576_u64).into();
         s["wall_ms"] = 999_000.0.into();
         s["cpu_ms"] = 1_234_500.0.into();
+        s["wall_mb_per_s"] = 12.3456.into();
+        s["cpu_mb_per_s"] = 4.5678.into();
         s["proc_wall_s"] = 1_000.5.into();
         s["proc_cpu_s"] = 1_235.25.into();
         s["peak_rss_mb"] = 99_999.5.into();
@@ -659,6 +678,14 @@ fn corpora_rejects_hand_maintained_wall_and_rss_ceilings_and_bmf_is_sole_perf_ra
     for bench in ["polars/cold-10w", "polars/warm-10w", "polars/cold-1w"] {
         assert_eq!(bmf[bench]["wall_s"]["value"], serde_json::json!(999.0));
         assert_eq!(bmf[bench]["cpu_s"]["value"], serde_json::json!(1234.5));
+        assert_eq!(
+            bmf[bench]["wall_mb_per_s"]["value"],
+            serde_json::json!(12.346)
+        );
+        assert_eq!(
+            bmf[bench]["cpu_mb_per_s"]["value"],
+            serde_json::json!(4.568)
+        );
         assert_eq!(
             bmf[bench]["process_wall_s"]["value"],
             serde_json::json!(1000.5)

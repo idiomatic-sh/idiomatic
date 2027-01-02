@@ -35,7 +35,7 @@ pub mod verify;
 #[cfg(test)]
 mod verify_test;
 
-pub use allocations::run_allocations;
+pub use allocations::{AllocationOutcome, emit_allocation_sample, run_allocations};
 pub use arguments::{bench_args, list_conformance, selected_from_args};
 pub use artifacts::CorpusManifest;
 pub use audit::Counterexample;

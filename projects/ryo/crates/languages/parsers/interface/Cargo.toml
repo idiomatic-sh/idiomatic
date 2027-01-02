@@ -27,9 +27,9 @@ ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../to
 name = "contracts"
 path = "tests/contracts.rs"
 
-[[test]]
+[[bench]]
 name = "allocations"
-path = "tests/allocations.rs"
+path = "benches/allocations/main.rs"
 harness = false
 
 [[bench]]

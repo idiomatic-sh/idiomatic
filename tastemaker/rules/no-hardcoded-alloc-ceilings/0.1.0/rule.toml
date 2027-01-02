@@ -1,0 +1,241 @@
+description = "Allocation benchmarks and tests must not hardcode non-zero upper-bound ceilings (`<= N` or `< N`); exact `== 0` leak and zero-allocation invariants are allowed, while non-zero allocation budgets belong in Asymptote BMF ratchets."
+why = "Hardcoded non-zero allocation ceilings (`<= 32`, `< 8 MiB`, `const BUDGET: u64 = 64`) drift silently behind real memory regressions and duplicate budget maintenance across Rust tests. Exact `== 0` leak invariants (`after.curr_bytes == before.curr_bytes`, `total_blocks == 0`) belong in code, whereas non-zero heap counts (`max-bytes`, `total-blocks`, `total-bytes`) must be emitted as Bencher Metric Format (BMF) JSON and ratcheted monotonically by Asymptote."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let code-tokens = select * from tree-tokens where not glob_any(kind, "{whitespace,comment}");
+let idents = select * from code-tokens where kind = "ident";
+let all-lits = select * from code-tokens where glob_any(kind, "{int-number,float-number}");
+let zero-lits = select id from all-lits where matches(text, "^0+(?:_0*)*(?:[.]0+(?:_0*)*)?(?:[ui](?:8|16|32|64|128|size)|f(?:32|64))?$");
+let nonzero-lits = antijoin(left=all-lits, right=zero-lits, left-on=["id"], right-on=["id"]);
+
+let consts = select * from tree-nodes where kind = "const";
+let const-kids = select l."id" as "owner", l."file" as "file", r."child" as "child" from consts as l join "syntax-child" as r on l."id" = r."parent";
+let name-nodes = select * from tree-nodes where kind = "name";
+let const-nnode = select l."owner" as "owner", l."file" as "file", r."id" as "nnode" from const-kids as l join name-nodes as r on l."child" = r."id";
+let const-ntok = select l."owner" as "owner", l."file" as "file", r."child" as "child" from const-nnode as l join "syntax-child" as r on l."nnode" = r."parent";
+let const-named = select l."owner" as "id", l."file" as "file", r."text" as "name" from const-ntok as l join idents as r on l."child" = r."id";
+let const-with-lit = axis(from=const-named, relation="syntax-child", direction=descendant, domain=nonzero-lits);
+let numeric-const-ids = project(from=const-with-lit, columns=["id"]);
+let numeric-consts = select l."file" as "file", l."name" as "name" from const-named as l join numeric-const-ids as r on l."id" = r."id";
+
+let let-stmts = select * from tree-nodes where kind = "let-stmt";
+let let-kids = select l."id" as "owner", l."file" as "file", r."child" as "child" from let-stmts as l join "syntax-child" as r on l."id" = r."parent";
+let ident-pats = select * from tree-nodes where kind = "ident-pat";
+let let-ipats = select l."owner" as "owner", l."file" as "file", r."id" as "pat" from let-kids as l join ident-pats as r on l."child" = r."id";
+let let-ipat-kids = select l."owner" as "owner", l."file" as "file", r."child" as "child" from let-ipats as l join "syntax-child" as r on l."pat" = r."parent";
+let let-nnode = select l."owner" as "owner", l."file" as "file", r."id" as "nnode" from let-ipat-kids as l join name-nodes as r on l."child" = r."id";
+let let-ntok = select l."owner" as "owner", l."file" as "file", r."child" as "child" from let-nnode as l join "syntax-child" as r on l."nnode" = r."parent";
+let let-named = select l."owner" as "id", l."file" as "file", r."text" as "name" from let-ntok as l join idents as r on l."child" = r."id";
+let literals = select * from tree-nodes where kind = "literal";
+let bin-exprs = select * from tree-nodes where kind = "bin-expr";
+let let-direct-lit = select l."owner" as "id" from let-kids as l join literals as r on l."child" = r."id";
+let let-direct-bin = select l."owner" as "id" from let-kids as l join bin-exprs as r on l."child" = r."id";
+let let-rhs-num = union(left=let-direct-lit, right=let-direct-bin);
+let let-num-named = select l."id" as "id", l."file" as "file", l."name" as "name" from let-named as l join let-rhs-num as r on l."id" = r."id";
+let let-with-lit = axis(from=let-num-named, relation="syntax-child", direction=descendant, domain=nonzero-lits);
+let let-lit-ids = project(from=let-with-lit, columns=["id"]);
+let numeric-lets = select l."file" as "file", l."name" as "name" from let-num-named as l join let-lit-ids as r on l."id" = r."id";
+let numeric-names = union(left=numeric-consts, right=numeric-lets);
+
+let macro-calls = select * from tree-nodes where kind = "macro-call";
+let paths = select * from tree-nodes where kind = "path";
+let segments = select * from tree-nodes where kind = "path-segment";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let mc-kids = select l."id" as "mc", r."child" as "child" from macro-calls as l join "syntax-child" as r on l."id" = r."parent";
+let mc-paths = select l."mc" as "mc", r."id" as "path" from mc-kids as l join paths as r on l."child" = r."id";
+let mc-path-kids = select l."mc" as "mc", r."child" as "child" from mc-paths as l join "syntax-child" as r on l."path" = r."parent";
+let mc-segs = select l."mc" as "mc", r."id" as "seg" from mc-path-kids as l join segments as r on l."child" = r."id";
+let mc-seg-kids = select l."mc" as "mc", r."child" as "child" from mc-segs as l join "syntax-child" as r on l."seg" = r."parent";
+let mc-nrefs = select l."mc" as "mc", r."id" as "nref" from mc-seg-kids as l join name-refs as r on l."child" = r."id";
+let mc-nref-kids = select l."mc" as "mc", r."child" as "child" from mc-nrefs as l join "syntax-child" as r on l."nref" = r."parent";
+let mc-names = select l."mc" as "mc", r."text" as "name" from mc-nref-kids as l join idents as r on l."child" = r."id";
+let assert-macros = select l."mc" as "id" from mc-names as l where glob_any(l."name", "{assert,debug_assert}");
+
+let token-trees = select * from tree-nodes where kind = "token-tree";
+let assert-tts-rel = axis(from=assert-macros, relation="syntax-child", direction=descendant, domain=token-trees);
+let assert-tts = select r."id" as "id" from assert-tts-rel as l join token-trees as r on l."related" = r."id";
+let assert-tt-kids = select r."child" as "id" from assert-tts as l join "syntax-child" as r on l."id" = r."parent";
+let assert-tokens = select r."id" as "id", r."kind" as "kind", r."file" as "file", r."span" as "span", r."text" as "text" from assert-tt-kids as l join code-tokens as r on l."id" = r."id";
+
+let assert-nonzero-lits = select l."id" as "id", l."file" as "file", l."span" as "span" from assert-tokens as l join nonzero-lits as r on l."id" = r."id";
+let assert-num-idents = select l."id" as "id", l."file" as "file", l."span" as "span" from assert-tokens as l join numeric-names as r on l."file" = r."file" and l."text" = r."name";
+let assert-caps = union(left=assert-nonzero-lits, right=assert-num-idents);
+
+let ws-tokens = select id from tree-tokens where kind = "whitespace";
+let assert-lt = select id, file, span from assert-tokens where text = "<";
+let lt-prev = axis(from=assert-lt, relation="syntax-child", direction=previous-sibling, domain=code-tokens);
+let lt-after-shift = select l."id" as "id" from lt-prev as l join code-tokens as r on l."related" = r."id" where glob_any(r."text", "{<,:}");
+let lt-clean = antijoin(left=assert-lt, right=lt-after-shift, left-on=["id"], right-on=["id"]);
+let lt-n1-code = axis(from=lt-clean, relation="syntax-child", direction=next-sibling, domain=code-tokens);
+let lt-n1-ws-raw = axis(from=lt-clean, relation="syntax-child", direction=next-sibling, domain=ws-tokens);
+let lt-n1-ws = select r."id" as "id", l."file" as "file", l."span" as "span" from lt-n1-ws-raw as l join ws-tokens as r on l."related" = r."id";
+let lt-n2-code = axis(from=lt-n1-ws, relation="syntax-child", direction=next-sibling, domain=code-tokens);
+let lt-next-a = project(from=lt-n1-code, columns=["file", "span", "related"]);
+let lt-next-b = project(from=lt-n2-code, columns=["file", "span", "related"]);
+let lt-next = union(left=lt-next-a, right=lt-next-b);
+let lt-direct-cap = select l."file" as "file", l."span" as "span" from lt-next as l join assert-caps as r on l."related" = r."id";
+let lt-n1-tt = axis(from=lt-clean, relation="syntax-child", direction=next-sibling, domain=token-trees);
+let lt-n2-tt = axis(from=lt-n1-ws, relation="syntax-child", direction=next-sibling, domain=token-trees);
+let lt-tt-a = project(from=lt-n1-tt, columns=["file", "span", "related"]);
+let lt-tt-b = project(from=lt-n2-tt, columns=["file", "span", "related"]);
+let lt-tt-next = union(left=lt-tt-a, right=lt-tt-b);
+let lt-tt-roots = select l."related" as "id", l."file" as "file", l."span" as "span" from lt-tt-next as l;
+let lt-tt-hits = axis(from=lt-tt-roots, relation="syntax-child", direction=descendant, domain=assert-caps);
+let lt-tt-cap = project(from=lt-tt-hits, columns=["file", "span"]);
+let lt-cap = union(left=lt-direct-cap, right=lt-tt-cap);
+
+let le-eq = select r."id" as "id", l."file" as "file", l."span" as "span" from lt-n1-code as l join code-tokens as r on l."related" = r."id" where r."text" = "=";
+let le-n1-code = axis(from=le-eq, relation="syntax-child", direction=next-sibling, domain=code-tokens);
+let le-n1-ws-raw = axis(from=le-eq, relation="syntax-child", direction=next-sibling, domain=ws-tokens);
+let le-n1-ws = select r."id" as "id", l."file" as "file", l."span" as "span" from le-n1-ws-raw as l join ws-tokens as r on l."related" = r."id";
+let le-n2-code = axis(from=le-n1-ws, relation="syntax-child", direction=next-sibling, domain=code-tokens);
+let le-next-a = project(from=le-n1-code, columns=["file", "span", "related"]);
+let le-next-b = project(from=le-n2-code, columns=["file", "span", "related"]);
+let le-next = union(left=le-next-a, right=le-next-b);
+let le-direct-cap = select l."file" as "file", l."span" as "span" from le-next as l join assert-caps as r on l."related" = r."id";
+let le-n1-tt = axis(from=le-eq, relation="syntax-child", direction=next-sibling, domain=token-trees);
+let le-n2-tt = axis(from=le-n1-ws, relation="syntax-child", direction=next-sibling, domain=token-trees);
+let le-tt-a = project(from=le-n1-tt, columns=["file", "span", "related"]);
+let le-tt-b = project(from=le-n2-tt, columns=["file", "span", "related"]);
+let le-tt-next = union(left=le-tt-a, right=le-tt-b);
+let le-tt-roots = select l."related" as "id", l."file" as "file", l."span" as "span" from le-tt-next as l;
+let le-tt-hits = axis(from=le-tt-roots, relation="syntax-child", direction=descendant, domain=assert-caps);
+let le-tt-cap = project(from=le-tt-hits, columns=["file", "span"]);
+let le-cap = union(left=le-direct-cap, right=le-tt-cap);
+
+let cap-n1-code = axis(from=assert-caps, relation="syntax-child", direction=next-sibling, domain=code-tokens);
+let cap-n1-ws-raw = axis(from=assert-caps, relation="syntax-child", direction=next-sibling, domain=ws-tokens);
+let cap-n1-ws = select r."id" as "id", l."file" as "file", l."span" as "span" from cap-n1-ws-raw as l join ws-tokens as r on l."related" = r."id";
+let cap-n2-code = axis(from=cap-n1-ws, relation="syntax-child", direction=next-sibling, domain=code-tokens);
+let cap-next-a = project(from=cap-n1-code, columns=["file", "span", "related"]);
+let cap-next-b = project(from=cap-n2-code, columns=["file", "span", "related"]);
+let cap-next = union(left=cap-next-a, right=cap-next-b);
+let cap-gt = select r."id" as "id", l."file" as "file", l."span" as "span" from cap-next as l join code-tokens as r on l."related" = r."id" where r."text" = ">";
+let cap-gt-next = axis(from=cap-gt, relation="syntax-child", direction=next-sibling, domain=code-tokens);
+let cap-shr = select l."id" as "id" from cap-gt-next as l join code-tokens as r on l."related" = r."id" where r."text" = ">";
+let rev-cap-rows = antijoin(left=cap-gt, right=cap-shr, left-on=["id"], right-on=["id"]);
+let rev-cap = project(from=rev-cap-rows, columns=["file", "span"]);
+
+let macro-f1 = union(left=lt-cap, right=le-cap);
+let macro-findings = union(left=macro-f1, right=rev-cap);
+
+let be-kids = select l."id" as "id", l."file" as "file", l."span" as "span", r."child" as "child" from bin-exprs as l join "syntax-child" as r on l."id" = r."parent";
+let be-cmp = select l."id" as "id", l."file" as "file", l."span" as "span" from be-kids as l join code-tokens as r on l."child" = r."id" where glob_any(r."text", "{<,<=,>,>=}");
+let be-stat-tokens = select id from idents where glob_any(text, "{total_blocks,total_bytes,max_bytes,max_blocks,curr_bytes,curr_blocks}");
+let be-has-stat = axis(from=be-cmp, relation="syntax-child", direction=descendant, domain=be-stat-tokens);
+let be-stat-ids = project(from=be-has-stat, columns=["id"]);
+let be-with-stat = select l."id" as "id", l."file" as "file", l."span" as "span" from be-cmp as l join be-stat-ids as r on l."id" = r."id";
+let be-has-cap = axis(from=be-with-stat, relation="syntax-child", direction=descendant, domain=nonzero-lits);
+let be-cap-ids = project(from=be-has-cap, columns=["id"]);
+let ast-findings = select l."file" as "file", l."span" as "span" from be-with-stat as l join be-cap-ids as r on l."id" = r."id";
+
+let findings = union(left=macro-findings, right=ast-findings);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Hardcoded non-zero allocation ceiling in allocation benchmark or test"
+help = "Remove hardcoded non-zero `< N` / `<= N` allocation caps, keep only exact `== 0` leak/zero-alloc invariants, and emit `max-bytes`, `total-blocks`, and `total-bytes` as Asymptote BMF JSON (`output = \"bmf\"`)."
+
+[given]
+include = ['**/benches/allocations/**/*.rs', 'benches/allocations/**/*.rs', '**/benches/allocations.rs', 'benches/allocations.rs', '**/tests/allocations/**/*.rs', 'tests/allocations/**/*.rs', '**/tests/allocations.rs', 'tests/allocations.rs', '**/tests/suites/*/allocations.rs', 'tests/suites/*/allocations.rs']
+
+[[scenarios]]
+id = 'exact-zero-leak-and-zero-alloc-pass'
+scenario = 'Exact zero-leak assertions, zero-alloc invariants, and lower-bound checks pass.'
+given.files.'benches/allocations/main.rs' = '''
+use dhat::{HeapStats, Profiler};
+
+fn measure_execute(observed: usize) {
+    let profiler = Profiler::builder().testing().build();
+    let before = HeapStats::get();
+    let after = HeapStats::get();
+    drop(profiler);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    assert_eq!(after.total_blocks - before.total_blocks, 0_u64);
+    assert!(after.curr_bytes <= before.curr_bytes);
+    assert!(after.total_blocks <= 0);
+    assert!(after.total_blocks >= 0);
+    assert!(observed >= 1_usize);
+}
+'''
+
+[[scenarios]]
+id = 'hardcoded-le-block-cap-flagged'
+scenario = 'Asserting total_blocks <= 32 is flagged.'
+given.files.'benches/allocations/suites/compare.rs' = '''
+fn measure_compare(before: u64, after: u64) {
+    assert!(after - before <= 32, "budget exceeded");
+}
+'''
+then.findings = [
+  { path = 'benches/allocations/suites/compare.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'hardcoded-lt-mib-cap-flagged'
+scenario = 'Asserting total_allocated < 8 MiB is flagged.'
+given.files.'benches/allocations/main.rs' = '''
+fn measure_bomb(total_allocated: u64) {
+    assert!(total_allocated < 8_u64 * 1024_u64 * 1024_u64);
+}
+'''
+then.findings = [
+  { path = 'benches/allocations/main.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'reversed-cap-and-named-const-budget-flagged'
+scenario = 'Reversed comparisons (32 >= blocks) and named const/let budget caps are flagged.'
+given.files.'benches/allocations/main.rs' = '''
+const MAX_BLOCKS: u64 = 64;
+
+fn measure(blocks: u64) {
+    let cap = 128_u64;
+    assert!(32 >= blocks);
+    assert!(blocks <= MAX_BLOCKS);
+    assert!(blocks < cap);
+}
+'''
+then.findings = [
+  { path = 'benches/allocations/main.rs', line = 5 },
+  { path = 'benches/allocations/main.rs', line = 6 },
+  { path = 'benches/allocations/main.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'extracted-bool-bin-expr-cap-flagged'
+scenario = 'Moving `stats.total_blocks <= 32`, `if stats.total_blocks > 32`, or `32 >= stats.total_blocks` outside `assert!` is flagged.'
+given.files.'benches/allocations/main.rs' = '''
+fn measure(stats: dhat::HeapStats) {
+    let within_budget = stats.total_blocks <= 32;
+    assert!(within_budget);
+    if stats.total_blocks > 32 {
+        panic!("over budget");
+    }
+    let reversed = 32 >= stats.total_blocks;
+    assert!(reversed);
+}
+'''
+then.findings = [
+  { path = 'benches/allocations/main.rs', line = 2 },
+  { path = 'benches/allocations/main.rs', line = 4 },
+  { path = 'benches/allocations/main.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'parenthesized-rhs-and-single-file-bench-flagged'
+scenario = 'Parenthesized RHS expressions inside `assert!` (`blocks <= (8 * 1024)`) and single-file `benches/allocations.rs` targets are flagged.'
+given.files.'benches/allocations.rs' = '''
+fn measure(blocks: u64, bytes: u64) {
+    assert!(blocks <= (8 * 1024));
+    assert!(bytes < (4 * 1024 * 1024));
+}
+'''
+then.findings = [
+  { path = 'benches/allocations.rs', line = 2 },
+  { path = 'benches/allocations.rs', line = 3 },
+]

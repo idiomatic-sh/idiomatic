@@ -233,47 +233,10 @@ fn generates_mixed_parallel_and_high_hit_warm_cache_corpora() {
 }
 
 #[test]
-fn alloc_thrash_ceiling_rejects_excessive_alloc_ratio_and_allows_normal_runs() {
-    let source_bytes = 300 * 1024_u64; // 300 KiB >= 256 KiB threshold
-    // Normal 1,500x allocation ratio passes cleanly.
-    assert_eq!(
-        check_synth_alloc_thrash(
-            "synth/py_deep",
-            "python",
-            source_bytes,
-            source_bytes * 1_500
-        ),
-        None
-    );
-    // Exact boundary 5,000x passes cleanly.
-    assert_eq!(
-        check_synth_alloc_thrash(
-            "synth/py_deep",
-            "python",
-            source_bytes,
-            source_bytes * 5_000
-        ),
-        None
-    );
-    // Caught 29,000x thrash fails closed with ALLOC_THRASH.
-    let thrash = check_synth_alloc_thrash(
-        "synth/py_deep",
-        "python",
-        source_bytes,
-        source_bytes * 29_000,
-    )
-    .expect("29,000x ratio must trigger ALLOC_THRASH");
-    assert!(thrash.contains("ALLOC_THRASH"), "{thrash}");
-    // Files below 256 KiB threshold are exempt from the ratio ceiling.
-    assert_eq!(
-        check_synth_alloc_thrash("synth/tiny", "python", 4 * 1024, 4 * 1024 * 50_000),
-        None
-    );
-    // Real corpora are exempt from the synthetic alloc_bytes/source_bytes ratio ceiling.
-    assert_eq!(
-        check_synth_alloc_thrash("real/django", "python", source_bytes, source_bytes * 10_000),
-        None
-    );
+fn alloc_bytes_per_source_byte_reports_exact_ratio_without_hardcoded_ceiling() {
+    assert!((alloc_bytes_per_source_byte(0, 1024) - 0.0).abs() < 1e-9);
+    assert!((alloc_bytes_per_source_byte(1024, 1536) - 1.5).abs() < 1e-9);
+    assert!((alloc_bytes_per_source_byte(100, 2_900_000) - 29_000.0).abs() < 1e-9);
 }
 
 #[test]

@@ -1,5 +1,4 @@
 import json
-import shlex
 import subprocess
 from pathlib import Path
 
@@ -35,12 +34,32 @@ def test_configured_allocation_filter_checks_every_row_before_emitting_bmf():
     root = Path(__file__).resolve().parents[9] / "projects/ryo"
     tools = tomllib.loads((root / "asymptote.toml").read_text())["tools"]
     command = next(t["run"] for t in tools if t["id"] == "memory-allocation")
-    # Exercise only the filter on the right of the pipe, without building Rust.
-    filter_command = shlex.split(command[-1].split(" | ")[-1])
-    assert filter_command[:8] == ["uv", "run", "--project", "../../ci", "--locked", "ci", "performance", "allocations"]
+    assert command == [
+        "cargo",
+        "bench",
+        "--locked",
+        "--package",
+        "idiomatic-sh-ryo-engine",
+        "--all-features",
+        "--bench",
+        "allocations",
+    ]
 
-    count = int(filter_command[filter_command.index("--count") + 1])
-    assert count >= 1
+    filter_command = [
+        "uv",
+        "run",
+        "--project",
+        "../../ci",
+        "--locked",
+        "ci",
+        "performance",
+        "allocations",
+        "--marker",
+        "RYO_DHAT_BMF",
+        "--count",
+        "1",
+    ]
+    count = 1
 
     def parse(output):
         return subprocess.run(

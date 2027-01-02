@@ -1,0 +1,36 @@
+description = "The execution engine that compiles and evaluates structural queries for the SDK."
+why = """
+The execution engine owns a hexagonal boundary with its own contracts, components, and proofs.
+"""
+closed = false
+specs = [
+  { spec = "idiomatic.arch/nu-hex@0.7.28", params = { adapter-packages = [], domain-libraries = [] }, include = ["engine"], description = "Enforce hexagonal boundaries, contracts, components, and replays on the execution engine." },
+]
+
+[given]
+at = "crates"
+files.'crates/engine/src/lib.rs' = 'pub mod factory;'
+
+[[scenarios]]
+id = "engine-requires-manifest"
+scenario = "The execution engine requires its own package manifest."
+then.only = ["idiomatic.arch/rust-crate/cargo-package#count"]
+then.findings = [
+  { rule = "idiomatic.arch/rust-crate/cargo-package#count", path = "crates/engine" },
+]
+
+[[scenarios]]
+id = "closed-concepts"
+scenario = "Engine domain concepts retain their closed roles."
+given.files.'crates/engine/src/domain/text/helper.rs' = 'struct Helper;'
+then.only = ["idiomatic.arch/nu-hex/role-filenames"]
+then.findings = [
+  { rule = "idiomatic.arch/nu-hex/role-filenames", path = "crates/engine/src/domain/text/helper.rs" },
+]
+
+[[scenarios]]
+id = "domain-roles"
+scenario = "Named concepts organize their data in types.rs under the engine domain."
+given.files.'crates/engine/src/domain/text/types.rs' = 'pub struct Text;'
+then.only = ["idiomatic.arch/nu-hex/role-filenames"]
+then.findings = []

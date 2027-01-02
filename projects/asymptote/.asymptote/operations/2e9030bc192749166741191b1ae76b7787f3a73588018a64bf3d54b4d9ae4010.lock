@@ -1,0 +1,11 @@
+version = 1
+parents = ["0c9970b9eec2ad33346165faa1c21ca1b2a12e2924b1b62fc2fdb98b7d0733af"]
+
+[[perf]]
+reasons = ["move asymptote-core dhat allocations to benches/allocations with total-bytes BMF"]
+records = [
+  { tool = "memory-allocation", benchmark = "bmf_parse_and_judge", measure = "total-bytes", best = 348860.0 },
+  { tool = "memory-allocation", benchmark = "junit_xml_parse", measure = "total-bytes", best = 247836.0 },
+  { tool = "memory-allocation", benchmark = "lock_fold_and_reconcile", measure = "total-bytes", best = 3471523.0 },
+  { tool = "memory-allocation", benchmark = "sarif_parse_and_judge", measure = "total-bytes", best = 6796107.0 },
+]

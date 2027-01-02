@@ -47,6 +47,13 @@ groups = ["crate/relations", "crate-replay", "check", "pr"]
 target = "crates/kernel/relations/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-relations"]
 [[tools]]
+id = "relations/allocations"
+groups = ["crate/relations", "memory", "pr"]
+target = "crates/kernel/relations/**"
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-relations", "--all-features", "--bench", "allocations"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
+[[tools]]
 id = "operators/clippy"
 groups = ["crate/operators", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/kernel/operators/**"
@@ -66,6 +73,13 @@ id = "operators/replay"
 groups = ["crate/operators", "crate-replay", "check", "pr"]
 target = "crates/kernel/operators/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-operators"]
+[[tools]]
+id = "operators/allocations"
+groups = ["crate/operators", "memory", "pr"]
+target = "crates/kernel/operators/**"
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-operators", "--all-features", "--bench", "allocations"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
 [[tools]]
 id = "operator-baseline"
 groups = ["crate/operators", "check", "pr"]
@@ -92,6 +106,13 @@ groups = ["crate/plan", "crate-replay", "check", "pr"]
 target = "crates/kernel/plan/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-plan"]
 [[tools]]
+id = "plan/allocations"
+groups = ["crate/plan", "memory", "pr"]
+target = "crates/kernel/plan/**"
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-plan", "--all-features", "--bench", "allocations"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
+[[tools]]
 id = "language/clippy"
 groups = ["crate/language", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/languages/providers/interface/**"
@@ -112,6 +133,13 @@ groups = ["crate/language", "crate-replay", "check", "pr"]
 target = "crates/languages/providers/interface/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-language"]
 [[tools]]
+id = "language/allocations"
+groups = ["crate/language", "memory", "pr"]
+target = "crates/languages/providers/interface/**"
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-language", "--all-features", "--bench", "allocations"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
+[[tools]]
 id = "parser/clippy"
 groups = ["crate/parser", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/languages/parsers/interface/**"
@@ -131,6 +159,13 @@ id = "parser/replay"
 groups = ["crate/parser", "crate-replay", "check", "pr"]
 target = "crates/languages/parsers/interface/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-parser"]
+[[tools]]
+id = "parser/allocations"
+groups = ["crate/parser", "memory", "pr"]
+target = "crates/languages/parsers/interface/**"
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-parser", "--all-features", "--bench", "allocations"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
 [[tools]]
 id = "parser-elixir/clippy"
 groups = ["crate/parser-elixir", "crate-clippy", "pr", "pr-clippy"]
@@ -229,9 +264,9 @@ run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ry
 [[tools]]
 id = "memory-allocation"
 groups = ["crate/engine", "memory", "pr"]
-run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | uv run --project ../../ci --locked ci performance allocations --marker RYO_DHAT_BMF --count 1"]
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-engine", "--all-features", "--bench", "allocations"]
 output = "bmf"
-tolerance-percent = { total-blocks = 5, max-bytes = 5 }
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
 [[tools]]
 id = "sdk/clippy"
 groups = ["crate/sdk", "crate-clippy", "pr", "pr-clippy"]
@@ -273,6 +308,13 @@ groups = ["crate/bindings", "crate-replay", "check", "pr"]
 target = "crates/bindings/interface/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-bindings"]
 [[tools]]
+id = "bindings/allocations"
+groups = ["crate/bindings", "memory", "pr"]
+target = "crates/bindings/interface/**"
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-bindings", "--all-features", "--bench", "allocations"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
+[[tools]]
 id = "starlark/clippy"
 groups = ["crate/starlark", "crate-clippy", "pr", "pr-clippy"]
 target = "crates/bindings/adapters/starlark/binding/**"
@@ -292,6 +334,13 @@ id = "starlark/replay"
 groups = ["crate/starlark", "crate-replay", "check", "pr"]
 target = "crates/bindings/adapters/starlark/binding/**"
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "verify", "--package", "idiomatic-sh-ryo-binding-starlark-runtime"]
+[[tools]]
+id = "starlark/allocations"
+groups = ["crate/starlark", "memory", "pr"]
+target = "crates/bindings/adapters/starlark/binding/**"
+run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-ryo-binding-starlark-runtime", "--all-features", "--bench", "allocations"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5, total-bytes = 5 }
 [[tools]]
 id = "starlark-sdk/clippy"
 groups = ["crate/starlark-sdk", "crate-clippy", "pr", "pr-clippy"]
@@ -683,7 +732,8 @@ id = "bench"
 groups = ["benchmarks"]
 run = ["bash", "-c", "set -euo pipefail; cargo fetch --locked >&2; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo fetch --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml >&2; target_dir=\"${CARGO_TARGET_DIR:-../../target}\"; cargo build --release --offline --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc --target-dir \"$target_dir\" >&2; \"$target_dir/release/e2e-shootout\" gate --nightly --bmf --report-dir ../../target/benchmark/e2e-gate"]
 output = "bmf"
-tolerance-percent = { wall_s = 25, cpu_s = 25, process_wall_s = 25, process_cpu_s = 25, peak_rss_mb = 20 }
+higher-is-better = ["wall_mb_per_s", "cpu_mb_per_s"]
+tolerance-percent = { wall_s = 25, cpu_s = 25, process_wall_s = 25, process_cpu_s = 25, peak_rss_mb = 20, wall_mb_per_s = 25, cpu_mb_per_s = 25 }
 timeout-seconds = 3600
 [[tools]]
 id = "build"

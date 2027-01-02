@@ -28,10 +28,12 @@ pub fn format_bmf(rows: &[GateRow]) -> serde_json::Value {
         doc.insert(
             std::mem::take(&mut bench_name),
             serde_json::json!({
+                "cpu_mb_per_s": { "value": round_decimals(row.cpu_mb_per_s, 3) },
                 "cpu_s": { "value": round_decimals(row.cpu_s, 6) },
                 "peak_rss_mb": { "value": round_decimals(row.rss_mb, 3) },
                 "process_cpu_s": { "value": round_decimals(row.process_cpu_s, 6) },
                 "process_wall_s": { "value": round_decimals(row.process_wall_s, 6) },
+                "wall_mb_per_s": { "value": round_decimals(row.wall_mb_per_s, 3) },
                 "wall_s": { "value": round_decimals(row.wall_s, 6) },
             }),
         );
@@ -67,18 +69,18 @@ pub fn format_markdown_report(
     writeln!(out).unwrap_or(());
     writeln!(
         out,
-        "| Target | Pass | Files | Rules | Parity | Lint wall (s) | Lint CPU (s) | Peak RSS (MB) | Determinism | Status |"
+        "| Target | Pass | Files | Rules | Parity | Lint wall (s) | Lint CPU (s) | Wall MB/s | CPU MB/s | Peak RSS (MB) | Determinism | Status |"
     ).unwrap_or(());
     writeln!(
         out,
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |"
     )
     .unwrap_or(());
     for row in rows {
         let status = if row.ok { "PASS" } else { "FAIL" };
         writeln!(
             out,
-            "| `{}` | {} | {} | {} | {} | {:.3} | {:.3} | {:.1} | {} | {} |",
+            "| `{}` | {} | {} | {} | {} | {:.3} | {:.3} | {:.1} | {:.1} | {:.1} | {} | {} |",
             row.target,
             row.pass,
             row.files,
@@ -86,6 +88,8 @@ pub fn format_markdown_report(
             row.parity,
             row.wall_s,
             row.cpu_s,
+            row.wall_mb_per_s,
+            row.cpu_mb_per_s,
             row.rss_mb,
             row.det,
             status

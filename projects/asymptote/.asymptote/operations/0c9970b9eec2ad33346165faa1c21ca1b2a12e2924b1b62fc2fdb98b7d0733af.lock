@@ -1,0 +1,8 @@
+version = 1
+parents = ["08aa2d8de48ffcf86982a864a090f71b0f4e31ada26056a29ac4b049a6de875b"]
+
+removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/crate(crate-values)#outdated", path = "tastemaker.toml", level = "error", fingerprint = "b38a6c348fd3539f" },
+  { tool = "tastemaker", rule = "idiomatic.arch/crate(crate-core)#outdated", path = "tastemaker.toml", level = "error", fingerprint = "b38a6c348fd3539f" },
+  { tool = "tastemaker", rule = "idiomatic.arch/crate(cli-crate)#outdated", path = "tastemaker.toml", level = "error", fingerprint = "b38a6c348fd3539f" },
+]

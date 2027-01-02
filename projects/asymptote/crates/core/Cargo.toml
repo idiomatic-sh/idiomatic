@@ -46,6 +46,11 @@ idiomatic-sh-asymptote-core = { path = ".", features = ["fixtures"] }
 name = "bdd"
 harness = false
 
+[[bench]]
+name = "allocations"
+path = "benches/allocations/main.rs"
+harness = false
+
 [features]
 fixtures = []
 

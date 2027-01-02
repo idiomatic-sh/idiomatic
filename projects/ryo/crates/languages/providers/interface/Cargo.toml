@@ -32,9 +32,9 @@ idiomatic-sh-ryo-replay = { path = "../../../../../../tools/perf/runners/replay"
 name = "contracts"
 path = "tests/contracts.rs"
 
-[[test]]
+[[bench]]
 name = "allocations"
-path = "tests/allocations.rs"
+path = "benches/allocations/main.rs"
 harness = false
 
 [[bench]]

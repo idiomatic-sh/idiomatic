@@ -1,0 +1,59 @@
+description = "An executable case for a domain subject."
+why = "The subject owns the workload, public operation and independent expectation."
+content = '''
+//! Public {{ target }} for this subject.
+{% if scaffold | default(false) %}
+{% if target == "contracts" -%}
+#[test]
+fn public_contract() {
+    let actual = compile_error!("TM: invoke {{ concept }} through its public contract with a production request");
+    assert_eq!(actual, compile_error!("TM: supply the independent expected result"));
+}
+{% else -%}
+fn measure_{{ concept }}() {
+    let workload = compile_error!("TM: prepare a closure that runs the {{ concept }} production request");
+    let profiler = dhat::Profiler::builder().testing().build();
+    let before = dhat::HeapStats::get();
+    {
+        let _output = std::hint::black_box(workload());
+    }
+    let after = dhat::HeapStats::get();
+    drop(profiler);
+    assert_eq!(after.curr_bytes, before.curr_bytes);
+    ryo_replay::emit_allocation_sample(
+        "{{ concept }}",
+        after.max_bytes.saturating_sub(before.curr_bytes),
+        after.total_blocks.saturating_sub(before.total_blocks),
+        after.total_bytes.saturating_sub(before.total_bytes),
+    );
+}
+
+ryo_replay::allocation_cases! {
+    fn {{ concept }}_allocations() {
+        measure_{{ concept }}();
+    }
+}
+{% endif -%}
+{% endif -%}
+'''
+
+[params]
+target = { type = "string", description = "The Cargo target, contracts or allocations." }
+
+[given]
+file = "tests/example.rs"
+params = { target = "contracts" }
+
+[[scenarios]]
+id = "present"
+scenario = "A contract placement accepts product-owned details."
+given.files.'tests/example.rs' = '''
+//! Balance contract.
+#[test]
+fn balances() { assert_eq!(balance(), 3); }
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required file cannot disappear."
+then.findings = [{ rule = "#count", path = "." }]

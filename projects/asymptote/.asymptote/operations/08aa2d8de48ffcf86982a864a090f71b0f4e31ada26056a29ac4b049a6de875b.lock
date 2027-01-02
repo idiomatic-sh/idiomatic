@@ -1,0 +1,11 @@
+version = 1
+parents = ["5b1311ad3fbed23c76f229b11bd0cbd041722945fa3d6750f8e1c6e48ab5de3f"]
+
+[[perf]]
+reasons = ["seed deterministic dhat memory-allocation BMF baselines for asymptote"]
+records = [
+  { tool = "memory-allocation", benchmark = "bmf_parse_and_judge", measure = "total-blocks", best = 4748.0 },
+  { tool = "memory-allocation", benchmark = "junit_xml_parse", measure = "total-blocks", best = 3807.0 },
+  { tool = "memory-allocation", benchmark = "lock_fold_and_reconcile", measure = "total-blocks", best = 19079.0 },
+  { tool = "memory-allocation", benchmark = "sarif_parse_and_judge", measure = "total-blocks", best = 53543.0 },
+]

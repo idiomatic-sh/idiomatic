@@ -1,0 +1,73 @@
+description = "A domain service or integration subject requires both the public contract test and allocation benchmark suites."
+why = "Wiring checks see only existing suites. Deleting an entire branch must still leave an obligation at the owning service or the surviving subject."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let nested-services = capture(from=files, path="path", pattern="{*lead}src/{subject}/service.rs", captures=["lead","subject"]);
+let root-services = capture(from=files, path="path", pattern="src/{subject}/service.rs", captures=["subject"]);
+let top-services = extend(from=root-services, values={"lead": "/"});
+let services = union(left=nested-services, right=top-services);
+
+let nested-contracts = capture(from=files, path="path", pattern="{*lead}tests/suites/{subject}/contract.rs", captures=["lead","subject"]);
+let root-contracts = capture(from=files, path="path", pattern="tests/suites/{subject}/contract.rs", captures=["subject"]);
+let top-contracts = extend(from=root-contracts, values={"lead": "/"});
+let contracts-raw = union(left=nested-contracts, right=top-contracts);
+let contracts = extend(from=contracts-raw, values={"role": "contract"});
+
+let nested-allocs = capture(from=files, path="path", pattern="{*lead}benches/allocations/suites/{subject}.rs", captures=["lead","subject"]);
+let root-allocs = capture(from=files, path="path", pattern="benches/allocations/suites/{subject}.rs", captures=["subject"]);
+let top-allocs = extend(from=root-allocs, values={"lead": "/"});
+let allocs-raw = union(left=nested-allocs, right=top-allocs);
+let allocations = extend(from=allocs-raw, values={"role": "allocations"});
+
+let suites = union(left=contracts, right=allocations);
+let leaves = project(from=suites, columns=["path","lead","subject"]);
+let other = antijoin(left=leaves, right=services, left-on=["lead","subject"], right-on=["lead","subject"]);
+let later = select l.path as path from other as l join other as r on l.lead = r.lead and l.subject = r.subject where l.path > r.path;
+let anchors = antijoin(left=other, right=later, left-on=["path"], right-on=["path"]);
+let selected = union(left=services, right=anchors);
+let missing-contract = antijoin(left=selected, right=contracts, left-on=["lead","subject"], right-on=["lead","subject"]);
+let missing-allocation = antijoin(left=selected, right=allocations, left-on=["lead","subject"], right-on=["lead","subject"]);
+let contract-gaps = extend(from=missing-contract, values={"role": "tests/suites/{subject}/contract.rs"});
+let allocation-gaps = extend(from=missing-allocation, values={"role": "benches/allocations/suites/{subject}.rs"});
+let gaps = union(left=contract-gaps, right=allocation-gaps);
+emit gaps subject "path" key("subject","role");
+'''
+[diagnostic]
+primary = "path"
+message = "the {subject} subject needs its missing contract or allocation suite ({role})"
+help = "Run tm scaffold idiomatic.arch/domain-benchmarks --set concept={subject} from the crate directory and wire both Cargo targets."
+
+[given]
+include = ["**"]
+
+[[scenarios]]
+id = "declaration-only"
+scenario = "Declaring values creates no service workload."
+given.files.'src/card/types.rs' = 'pub struct Card;'
+
+[[scenarios]]
+id = "separate-crates"
+scenario = "The same subject in another crate cannot cover a new service."
+given.files.'north/src/post/service.rs' = 'struct Post;'
+given.files.'south/tests/suites/post/contract.rs' = '#[test] fn posts() {}'
+given.files.'south/benches/allocations/suites/post.rs' = 'fn bounded() {}'
+then.findings = [{ path = "north/src/post/service.rs" }, { path = "north/src/post/service.rs" }]
+
+[[scenarios]]
+id = "subject-alone"
+scenario = "An explicitly selected subject also needs the allocation benchmark proof."
+given.files.'tests/suites/mail/contracts_suite.rs' = 'mod contract;'
+given.files.'tests/suites/mail/contract.rs' = '#[test] fn sends() {}'
+then.findings = [{ path = "tests/suites/mail/contract.rs" }]
+
+[[scenarios]]
+id = "same-subject"
+scenario = "Both missing suites are reported in each package even when service names match."
+given.files.'north/src/post/service.rs' = 'struct PostService;'
+given.files.'south/src/post/service.rs' = 'struct PostService;'
+then.findings = [
+  { path = "north/src/post/service.rs" },
+  { path = "north/src/post/service.rs" },
+  { path = "south/src/post/service.rs" },
+  { path = "south/src/post/service.rs" },
+]
