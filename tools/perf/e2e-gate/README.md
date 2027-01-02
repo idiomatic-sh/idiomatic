@@ -1,8 +1,6 @@
 # Ryo E2E Parity, Performance & Peak RSS Gate
 
-[Current Ryo handoff](HANDOFF.md) · [Historical plan](PLAN.md) · [What is enforced on each change](ENFORCEMENT.md)
-
-Automated end-to-end regression gate verifying exact oracle finding parity, bounded unknowns, zero errors/unread, warm-cache determinism, wall-time budgets, and Peak RSS budgets against cached real-world repositories across Python, Rust, TypeScript, and 9-language relational Tastemaker packs.
+Automated end-to-end regression gate verifying exact oracle finding parity, bounded unknowns, zero errors/unread, warm-cache determinism, wall-time budgets, and Peak RSS budgets against cached real-world repositories across Python, Rust, TypeScript, and multi-language Tastemaker packs.
 
 ## Usage
 
@@ -24,8 +22,13 @@ cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --feat
 # Full-corpus 1-file edit mode (replays unchanged files from .ryocache while re-evaluating the edited file with stable cache fingerprint):
 cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --incremental --incremental-scope full --target polars
 
-# Emit Asymptote Bencher Metric Format (BMF) JSON to stdout:
+# Emit Asymptote Bencher Metric Format (BMF) JSON to stdout (PR ratchet workload and full gate):
+cargo run --profile dev-release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- bmf-ratchet
 cargo run --release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- gate --bmf
+
+# Synthetic torture, Engine-Edge N-vs-4N linearity, and pack-hygiene checks (PR gate):
+cargo run --profile dev-release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- torture --skip-real --with-edge-gate --enforce
+cargo run --profile dev-release --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --features jemalloc -- pack-hygiene --ratchet
 
 # Build manually with jemalloc (or set CARGO_TARGET_DIR):
 cargo build --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --release --features jemalloc
@@ -54,7 +57,7 @@ skips the cross-worker comparison.
 
 To capture an order baseline, run `e2e-shootout gate --full --report-dir <dir>`.
 After verifying the worker runs agree, copy the target's cold `sha256_unsorted`
-from `report.json` into its table in `budgets.toml`.
+from `report.json` into its table in `corpora.toml`.
 
 For a row-level oracle, pass `--dump-unsorted-jsonl <path>` to a direct
 `e2e-shootout` invocation alongside `--dump-jsonl <sorted-path>`. Set
@@ -109,11 +112,12 @@ The `bench` tool in `projects/ryo/asymptote.toml` invokes pure-Rust `e2e-shootou
 - **On clean GitHub-hosted runners** (no private `ryo-poc-evidence` checkout): executes the 4-pack synthetic torture suite (`torture-python`, `torture-rust`, `torture-typescript`, `torture-tastemaker`) plus pinned public real-world repositories shallow-checked into `$RYO_TARGETS_CACHE/nightly/` (cached across nightly runs in `.github/workflows/nightly.yml`): `microsoft/TypeScript` (live 96-rule `oxlint` diagnostic parity: 164/164 exact match), `astral-sh/ruff` (70-rule Rust Clippy), and `pola-rs/polars` (70-rule Rust Clippy), each with 1w + 10w cold/warm passes and SHA-256 determinism.
 - **Structured artifacts**: `--report-dir` always writes `report.json` (full row/oracle/SHA-256/RSS/wall/CPU telemetry), `report.md` (also appended to `$GITHUB_STEP_SUMMARY`), and `bmf.json` into `target/benchmark/e2e-gate/`, which `.github/workflows/nightly.yml` uploads as a workflow artifact even on failure.
 
-## Budgets
+## Budgets & Asymptote BMF ratchets
 
-All parity targets, wall-time ceilings (seconds), and Peak RSS ceilings (MB, `1 MB = 1024 KiB`) live in [`budgets.toml`](budgets.toml). Exits `0` on full pass and `1` on any parity, determinism, health, wall-time, or Peak RSS regression.
+- **PR allocation ratchet (`e2e-bmf-ratchet` in `projects/ryo/asymptote.toml`):** runs `e2e-shootout bmf-ratchet` (`output = "bmf"`) to ratchet deterministic multi-language allocation counts and bytes in `.asymptote/operations/*.lock`.
+- **Nightly / full gate (`gate`):** parity targets, corpus definitions, and SHA-256 publication pins live in [`corpora.toml`](corpora.toml), while wall-time, throughput, and Peak RSS baselines are ratcheted by Asymptote BMF (`--bmf` or `report-dir/bmf.json`). Exits `0` on full pass and `1` on any parity, determinism, or health regression.
 
-## Exclusive profiles and parser floors
+## Exclusive profiles
 
 Add `--profile-stages --profile-self-time profile.tsv` to a direct shootout.
 The JSON fields `pack_compile_ms`, `parse_ms`, `stream_ms`, `anchor_match_ms`,
@@ -151,26 +155,3 @@ describe the same work. Rule rows group the binding and its rule-owned
 points by zero-based binding ordinal. Operator rows show preparation and
 kernel work by point name. Compare these views separately. The CPU column
 measures the executing thread, and `rows_out` counts only reported rows.
-
-For a single-worker lower bound, run the native Rust, Python and TypeScript
-parsers over preloaded sources. Each phase parses afresh. The second adds
-a compact tree of kinds, byte ranges and parents. The third also screens
-by file-level kind presence. This benchmark omits semantic analysis and
-query execution. An untimed pass resolves native kinds to rule indices.
-Rust uses the production parser event stream so all parser data drops on
-the measuring thread. JavaScript enables JSX and Oxc discards parentheses.
-Python defaults to 3.10 and accepts the same `--py-target` as the shootout.
-
-```sh
-e2e-shootout floor --repo-root src --mode rust --files-list files.txt \
-  --screen-kinds kinds.json --verify-oracle findings.jsonl
-```
-
-Use `--mode rust`, `python`, `typescript` or `mixed` (the default). Omit
-`--files-list` to walk the root or a `--subdir`. The optional kind map
-associates rule IDs with alternative native syntax kinds. For example,
-`{"functions":["FN","StmtFunctionDef","Function"]}` admits a file for
-`functions` if any listed kind occurs. Without a map each native kind
-is its own rule ID. The oracle must contain at least one canonical JSONL
-finding. Blank lines are ignored. Every finding must have its file and rule admitted, including
-findings in files absent from the corpus. Any miss fails the command.

@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-sql
 
-Ryo's canonical SQL language provider over Apache DataFusion's `sqlparser` lends live syntax trees through `SyntaxTreeProviderServicePort` and `PolicyServicePort`, exposing pure ANSI/ISO SQL AST structure, exact lexical tokens, comments, literal/name facts, and lazy CTE/table lexical scoping.
+Ryo's canonical SQL language provider over Apache DataFusion's `sqlparser` lends live syntax trees through `SyntaxTreeProviderServicePort`, exposing pure ANSI/ISO SQL AST structure, exact lexical tokens, comments, literal/name facts, and lazy CTE/table lexical scoping.
 
 ## Usage example
 

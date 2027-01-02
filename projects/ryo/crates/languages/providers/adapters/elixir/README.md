@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-elixir
 
-Ryo's canonical zero-copy Elixir language provider backed by `tree-sitter-elixir`, lending live syntax trees through `SyntaxTreeProviderServicePort` and `PolicyServicePort`. Exposes pure Elixir syntax productions, lexical tokens, numeric/string/name/alias-resolved qualified facts, lexical scopes and O(1) semantic edges (`Declaration` and `Shadowed`), and raw `#` comments lazily on demand.
+Ryo's canonical zero-copy Elixir language provider backed by `ryo_parser_elixir`, lending live syntax trees through `SyntaxTreeProviderServicePort`. Exposes pure Elixir syntax productions, lexical tokens, numeric/string/name/alias-resolved qualified facts, lexical scopes and O(1) semantic edges (`Declaration` and `Shadowed`), and raw `#` comments lazily on demand.
 
 ## Usage example
 

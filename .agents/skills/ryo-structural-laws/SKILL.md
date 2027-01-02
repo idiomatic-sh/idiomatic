@@ -11,19 +11,19 @@ description: >-
 
 ## 1. Compiler Laws vs. Tastemaker Taste
 
-- **Bake hard RyoQL laws directly into `ryo-plan` / `pack_compile`**, not as
+- **Bake hard query-compiler laws directly into `ryo-plan` / `ryo-operators`**, not as
   external Tastemaker rules. Every external Ryo user must get these compile-time
   guarantees automatically:
-  1. **Lexical-only regex ban (`ElementClass::Node` ban):** `matches`,
-     `excludes`, and `capture` compile ONLY on lexical `Token`s, `between(a,b)`,
-     `File`, or leaf string properties — NEVER on compound AST `Node`s.
-  2. **Post-expansion Cartesian / whole-file scan ban:** After `@pattern`
-     expansion on the lowered `MatchPlan`, reject ANY `contains` inside a
+  1. **Lexical-only regex ban (compound AST node ban):** `matches`,
+     `excludes`, and `capture` compile ONLY on lexical tokens, `between(a,b)`,
+     file-level text, or leaf string properties — NEVER on compound AST nodes.
+  2. **Post-expansion Cartesian / whole-file scan ban:** After pattern
+     expansion on the lowered query plan, reject ANY `contains` inside a
      file-root `ancestor` and ANY multiple `contains` inside any `ancestor`.
-     Never check pre-expansion syntax only (easily bypassed by `ancestor @alias`).
+     Never check surface syntax only.
   3. **Typed, vocabulary-checked predicates:** CFG path queries and all node
-     kinds must be parsed as real RyoQL syntax and validated against
-     `KindVocabulary` in `ryo-plan` (never whitespace-split unchecked strings).
+     kinds must be built as typed `ryo-plan` selectors and validated against
+     `WalkVocabulary` (never whitespace-split unchecked strings).
   4. **Compile-time capability & directive validation:** Reject rules
      referencing contextual `SyntaxProperty` variants unsupported by the
      language provider, and reject directive regexes with action-less branches
@@ -59,10 +59,11 @@ description: >-
   `BindingState`, `BindingAccess`, `FlowEdge` so adapters cannot smuggle
   single-rule string verdicts (e.g. `"first-control"`) without touching
   `SyntaxProperty`.
-- **Exact-dialect `fact(file, source, property)`:** Pass `file: NameText<'_>`
-  into `SyntaxStreamServicePort::fact` symmetrically with `visit(file, ...)` so
+- **Exact-dialect `open_tree(file, source)` + pull-based `fact` / `fact_bytes`:**
+  Pass `file: NameText<'_>` into `SyntaxTreeSessionServicePort::open_tree` so
   multi-dialect adapters (TS/TSX/JS/JSX, Python `.py`/`.pyi`) parse once with
-  zero retry fallbacks.
+  zero retry fallbacks, and evaluate `SyntaxTreeServicePort::fact` /
+  `fact_bytes` lazily on the opened tree for candidate nodes only.
 - **Zero linter-specific ignores anywhere in Rust:** Never hardcode
   `eslint-disable`, `oxlint-disable`, `# noqa`, or `// tastemaker-ignore` in
   `ryo-engine` or any language provider. Providers expose raw parsed comments
@@ -93,8 +94,9 @@ queries or providers**:
    natively across Rust, TypeScript, Python, and Go?"*
    - **Yes** (e.g., `keyed` witness dedup, `suppress comments(...)`, O(1)
      `BindingTarget`, typed CFG path reachability, typed regex-AST facts) →
-     design **one** small, typed, vocabulary-checked construct in `ryo-ryoql` +
-     `ryo-plan` + `ryo-engine`.
+     design **one** small, typed, vocabulary-checked construct in `ryo-plan` +
+     `ryo-operators` + `ryo-engine` (and expose it through `ryo-binding-starlark`
+     when authored in `.star` packs).
    - **No** (a single-linter quirk) → express it in the rule pack, or stop and
      report it honestly. Never add a rule-shaped Rust escape hatch.
 2. **Turn every recurring audit finding into a compile-time `ryo-plan` law:**
@@ -117,11 +119,12 @@ queries or providers**:
 ## 5. Engine-first cross-language optimization
 
 - Put demand, ordering, reuse and pruning in the engine. Publish static
-  child-kind closures through `KindVocabulary`. Adapters supply native facts
-  and honor `VisitDecision`, including balanced descent and subtree skips.
+  grammar tables through `WalkVocabulary`. Adapters supply native facts
+  lazily via `SyntaxTreeServicePort::fact` / `fact_bytes` and honor
+  `NodeInterest` during preorder walks, including subtree skips.
   Never duplicate reachability tables or query policy in providers.
-- The engine sorts and deduplicates `FactRequest` by span and property once.
-  Consume contiguous groups directly. Do not sort again or build span maps.
+- Keep property lookup pull-based and deduplicated on candidate nodes only —
+  never eagerly compute or materialize full per-file property maps up front.
 - Name decisions and absence with closed domain enums. Production fields,
   type aliases and signatures must avoid bare `bool` and `Option`, except
   where a foreign trait fixes the signature.

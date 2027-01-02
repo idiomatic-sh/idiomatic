@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-markdown
 
-Ryo's canonical Markdown language provider over `pulldown-cmark` lends live syntax trees through `SyntaxTreeProviderServicePort` and `PolicyServicePort`, exposing pure CommonMark, GFM, and YAML front matter structure, lexical tokens, numeric/string/name/reference facts, and raw HTML comments lazily on demand.
+Ryo's canonical Markdown language provider over `pulldown-cmark` lends live syntax trees through `SyntaxTreeProviderServicePort`, exposing pure CommonMark, GFM, and YAML front matter structure, lexical tokens, numeric/string/name/reference facts, and raw HTML comments lazily on demand.
 
 ## Usage example
 
