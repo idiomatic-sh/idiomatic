@@ -1,0 +1,22 @@
+version = 1
+parents = ["f6a72b0257cc5da433073a40f10a1b242b38b91bcfc2a95f96ece3807f06a910"]
+
+[[perf]]
+reasons = ["move dhat allocations to benches/allocations and replace hardcoded ceilings with Asymptote BMF ratchets"]
+records = [
+  { tool = "operators/allocations", benchmark = "direct_match/200_hits", measure = "max-bytes", best = 28032.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/200_hits", measure = "total-blocks", best = 15.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/200_hits", measure = "total-bytes", best = 55056.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/keyed_sibling_duplicates", measure = "max-bytes", best = 56144.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/keyed_sibling_duplicates", measure = "total-blocks", best = 26.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/keyed_sibling_duplicates", measure = "total-bytes", best = 113240.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/multi_clause_regex_token_roots_200_hits", measure = "max-bytes", best = 28032.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/multi_clause_regex_token_roots_200_hits", measure = "total-blocks", best = 7.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/multi_clause_regex_token_roots_200_hits", measure = "total-bytes", best = 45320.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/steady_state", measure = "max-bytes", best = 1344.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/steady_state", measure = "total-blocks", best = 15.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/steady_state", measure = "total-bytes", best = 1856.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/token_roots_200_hits", measure = "max-bytes", best = 28032.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/token_roots_200_hits", measure = "total-blocks", best = 7.0 },
+  { tool = "operators/allocations", benchmark = "direct_match/token_roots_200_hits", measure = "total-bytes", best = 45320.0 },
+]
