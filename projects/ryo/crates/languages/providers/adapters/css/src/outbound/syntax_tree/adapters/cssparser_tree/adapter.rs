@@ -456,6 +456,7 @@ where
         let root_leave = match root_interest {
             NodeInterest::SkipSubtree => return Ok(()),
             NodeInterest::DescendOnly => FrameLeave::None,
+            NodeInterest::AncestorsOnly if root_rec.first_child == NodeLink::None => return Ok(()),
             NodeInterest::AncestorsOnly | NodeInterest::Visit => {
                 let decision = if root_interest == NodeInterest::AncestorsOnly {
                     self.visitor.enter_ancestor(root, root_bits)?

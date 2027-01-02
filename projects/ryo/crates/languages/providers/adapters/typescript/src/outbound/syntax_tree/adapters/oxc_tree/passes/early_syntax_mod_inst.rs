@@ -9,8 +9,6 @@ use oxc_ast::ast::{
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::connection::errors::WalkError;
 
-/// Soft capacity cap retained on `ModuleInstSolver::pending` after truncating an instantiated block.
-
 /// First pending pattern stored inline to avoid heap allocation for simple `BindingIdentifier`s.
 enum FirstPat<'a> {
     /// Inline slot already consumed.

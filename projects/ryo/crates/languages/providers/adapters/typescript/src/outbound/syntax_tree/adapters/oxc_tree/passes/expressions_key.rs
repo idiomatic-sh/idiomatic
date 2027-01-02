@@ -280,8 +280,6 @@ pub(in super::super) enum HashTask<'ast> {
     ScratchRange(HashScratchRange),
 }
 
-/// Upper bound on retained child-enumeration scratch capacity during `ExpressionKey` hashing.
-
 /// Bundled reusable child and traversal-stack buffers for zero-alloc `ExpressionKey` hashing.
 pub(in super::super) struct ExprKeyBuffers<'a, 'ast> {
     /// Reusable child-enumeration scratch buffer.

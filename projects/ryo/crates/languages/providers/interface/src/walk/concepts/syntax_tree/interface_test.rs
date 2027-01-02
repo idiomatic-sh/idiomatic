@@ -20,11 +20,9 @@ use crate::author::types::ByteSlice;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::lexical_file::interface::LexicalFileServicePort;
-use crate::walk::concepts::syntax_tree_provider::interface::SyntaxTreeProviderServicePort;
-#[cfg(test)]
-use crate::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
-#[cfg(not(test))]
-use crate::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort as _;
+use crate::walk::concepts::syntax_tree_provider::interface::{
+    SyntaxTreeProviderServicePort, SyntaxTreeSessionServicePort,
+};
 #[cfg(test)]
 use crate::walk::concepts::syntax_tree_provider::types::ProviderIdentity;
 use crate::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
@@ -273,7 +271,7 @@ where
                 storage: &mut storage,
             },
         ));
-        session.open_tree(file, source)?
+        SyntaxTreeSessionServicePort::open_tree(&mut session, file, source)?
     };
     Ok((status, consumer.children))
 }

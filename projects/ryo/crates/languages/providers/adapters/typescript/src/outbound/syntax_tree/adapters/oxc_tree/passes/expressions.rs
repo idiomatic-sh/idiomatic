@@ -85,8 +85,6 @@ fn classify_effect(kind: AstKind<'_>) -> EffectClass {
     }
 }
 
-/// Upper bound on retained `EffectTask` stack capacity across calls.
-
 /// Explicit stack frame for iterative memoized `expression_effect` evaluation.
 pub(in super::super) enum EffectTask<'ast> {
     /// Evaluate a native `AstKind`.

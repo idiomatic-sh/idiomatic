@@ -19,10 +19,6 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_language::ProviderCapabilities;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::flat_preorder::interface::SliceTreeServicePort;
-use ryo_language::walk::concepts::flat_preorder::types::{
-    PreorderNodeCount, PreorderNodeEntry, PreorderNodeIndex, PreorderSubtreeEnd,
-};
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{AnchorSpan, SemanticAnchorQuery};
 use ryo_language::walk::concepts::syntax_stream::schema::{FlowRegion, RawComment, SyntaxValue};
@@ -31,8 +27,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    KindMask, NodeFacts, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList, SemanticEdge,
-    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
+    KindMask, NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, ScopedDirectiveList,
+    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
+    TokenSelection, WalkDecision,
 };
 use ryo_language::walk::concepts::syntax_tree_provider::interface::SyntaxTreeSessionServicePort;
 use ryo_language::walk::concepts::syntax_tree_provider::types::TreeSessionContext;
@@ -255,44 +252,6 @@ impl<'a, T, V> From<(&'a T, &'a mut V)> for FlatPreorderWalkService<'a, T, V> {
     }
 }
 
-impl<I, F, S> SliceTreeServicePort for FlatTreeReader<'_, I, F, S>
-where
-    I: Instruments,
-    F: Fn(I, ByteSpan) -> S,
-    S: LexicalScopeServicePort,
-{
-    type Node = BashNode;
-
-    #[inline]
-    fn node_count(&self) -> PreorderNodeCount {
-        PreorderNodeCount(self.nodes.len())
-    }
-
-    #[inline]
-    fn flat_entry(&self, index: PreorderNodeIndex) -> PreorderNodeEntry {
-        let flat = if let Some(&entry) = self.nodes.get(index.0) {
-            entry
-        } else {
-            schemas::require_node(self.nodes, BashNode(0_u32))
-        };
-        PreorderNodeEntry {
-            kind: schemas::node_kind_bits(flat.kind),
-            is_leaf: schemas::is_leaf(flat.kind),
-            subtree_end: PreorderSubtreeEnd(schemas::u32_to_usize(flat.subtree_end.0)),
-        }
-    }
-
-    #[inline]
-    fn make_node(&self, index: PreorderNodeIndex) -> Result<Self::Node, WalkError> {
-        Ok(BashNode(schemas::checked_u32(index.0)?))
-    }
-
-    #[inline]
-    fn flat_node_facts(&self, node: Self::Node) -> NodeFacts {
-        self.node(node)
-    }
-}
-
 impl<I, F, S, V> PreorderWalkServicePort
     for FlatPreorderWalkService<'_, FlatTreeReader<'_, I, F, S>, V>
 where
@@ -302,7 +261,71 @@ where
     V: PreorderVisitorServicePort<BashNode>,
 {
     fn run(self) -> Result<(), WalkError> {
-        ryo_language::walk_flat_preorder!(self.tree, self.visitor)
+        let (nodes, source_len) = (self.tree.nodes, self.tree.source_len);
+        let (mut leaves, mut struct_depth, mut idx) =
+            (Vec::with_capacity(64_usize), 0_usize, 0_usize);
+        while idx < nodes.len() || !leaves.is_empty() {
+            if let Some(&(end, node, structural)) = leaves.last()
+                && end <= idx
+            {
+                let popped = leaves.pop();
+                debug_assert!(popped.is_some(), "leaves stack checked non-empty");
+                if structural == Flag::Raised {
+                    struct_depth = struct_depth.saturating_sub(1_usize);
+                }
+                self.visitor.leave(node);
+                continue;
+            }
+            let Some(&flat) = nodes.get(idx) else { break };
+            let kind = schemas::node_kind_bits(flat.kind);
+            let leaf = schemas::is_leaf(flat.kind);
+            let end = schemas::u32_to_usize(flat.subtree_end.0)
+                .clamp(idx.saturating_add(1_usize), nodes.len());
+            let interest = if struct_depth > 0_usize {
+                self.visitor.structural_interest(kind)
+            } else {
+                self.visitor.interest(kind)
+            };
+            idx = match interest {
+                NodeInterest::SkipSubtree => end,
+                NodeInterest::DescendOnly => {
+                    if leaf == Flag::Lowered {
+                        idx.saturating_add(1_usize)
+                    } else {
+                        end
+                    }
+                }
+                NodeInterest::AncestorsOnly if leaf == Flag::Raised => end,
+                NodeInterest::Visit if leaf == Flag::Raised => {
+                    let node = BashNode(schemas::checked_u32(idx)?);
+                    self.visitor
+                        .visit_leaf(node, schemas::node_facts(flat, source_len))?;
+                    end
+                }
+                NodeInterest::AncestorsOnly | NodeInterest::Visit => {
+                    let node = BashNode(schemas::checked_u32(idx)?);
+                    let dec = if interest == NodeInterest::AncestorsOnly {
+                        self.visitor.enter_ancestor(node, kind)?
+                    } else {
+                        self.visitor
+                            .enter(node, schemas::node_facts(flat, source_len))?
+                    };
+                    match dec {
+                        WalkDecision::Descend => {
+                            leaves.push((end, node, Flag::Lowered));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::DescendStructuralOnly => {
+                            struct_depth = struct_depth.saturating_add(1_usize);
+                            leaves.push((end, node, Flag::Raised));
+                            idx.saturating_add(1_usize)
+                        }
+                        WalkDecision::SkipSubtree => end,
+                    }
+                }
+            };
+        }
+        Ok(())
     }
 }
 

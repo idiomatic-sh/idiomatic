@@ -14,13 +14,6 @@ use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, WalkKinds, WalkVocabulary,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::walk::concepts::flat_preorder;
-use ryo_language::walk::concepts::flat_preorder::interface::{
-    FlatPreorderServicePort, SliceTreeServicePort,
-};
-use ryo_language::walk::concepts::flat_preorder::types::{
-    PreorderNodeCount, PreorderNodeEntry, PreorderNodeIndex, PreorderSubtreeEnd,
-};
 use ryo_language::walk::concepts::lexical_scope;
 use ryo_language::walk::concepts::lexical_scope::interface::LexicalScopeServicePort;
 use ryo_language::walk::concepts::lexical_scope::schema::{
@@ -35,9 +28,9 @@ use ryo_language::walk::concepts::syntax_tree::interface::{
 };
 use ryo_language::walk::concepts::syntax_tree::schema::{
     AbsentNodeMask, BindingNodeFilter, DiagnosticSpanList, FieldChild, FileSemanticSummary,
-    NodeFacts, NodeInterest, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList,
-    SemanticEdge, SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks,
-    TokenSelection, TokenSignificance, WalkDecision,
+    NodeFacts, NodeList, NodeLookup, NodeOperator, OperatorTag, ScopedDirectiveList, SemanticEdge,
+    SiblingEdges, SyntaxFactBytes, SyntaxToken, SyntaxTokenList, TokenKindMasks, TokenSelection,
+    TokenSignificance,
 };
 use ryo_language::walk::concepts::token_collector;
 use ryo_language::walk::concepts::token_collector::interface::TokenCollectorServicePort;
@@ -65,7 +58,6 @@ fn replay() -> Result<(), ReplayError> {
     let case_path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/lexical_scope/case.toml");
     replay_connection(&mut suite, &case_path)?;
-    replay_flat_preorder(&mut suite, &case_path)?;
     replay_lexical_scope(&mut suite, &case_path)?;
     replay_token_collector(&mut suite, &case_path)?;
     replay_decoded(&mut suite, &case_path)?;
@@ -79,15 +71,6 @@ fn replay_connection(suite: &mut Suite, case_path: &Path) -> Result<(), ReplayEr
     suite.run_with::<ConnectionReplay, _>(case_path, |kit| {
         ryo_language::factory::new(
             kit.at_point("ryo_language::connection::service::ConnectionService.validate_source"),
-        )
-    })
-}
-
-/// Exercise the shared flat preorder traversal service replay.
-fn replay_flat_preorder(suite: &mut Suite, case_path: &Path) -> Result<(), ReplayError> {
-    suite.run_with::<FlatPreorderReplay, _>(case_path, |kit| {
-        kit.at_point(
-            "ryo_language::walk::concepts::flat_preorder::service::FlatPreorderService.walk",
         )
     })
 }
@@ -445,27 +428,33 @@ fn verify_count(
     })
 }
 
-macro_rules! count_counterexample {
-    ($($replay:ty),+ $(,)?) => {
-        $(
-            impl Counterexample<$replay> for CountAnswer {
-                fn change(&mut self) -> Result<(), ReplayError> {
-                    self.0 = self.0.wrapping_add(1_usize);
-                    Ok(())
-                }
-            }
-        )+
-    };
+impl Counterexample<LexicalScopeReplay> for CountAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.0 = self.0.wrapping_add(1);
+        Ok(())
+    }
 }
 
-count_counterexample!(
-    LexicalScopeReplay,
-    DecodedReplay,
-    KindIndexReplay,
-    VocabularyReplay,
-    TokenCollectorReplay,
-    FlatPreorderReplay,
-);
+impl Counterexample<DecodedReplay> for CountAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.0 = self.0.wrapping_add(1);
+        Ok(())
+    }
+}
+
+impl Counterexample<KindIndexReplay> for CountAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.0 = self.0.wrapping_add(1);
+        Ok(())
+    }
+}
+
+impl Counterexample<VocabularyReplay> for CountAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.0 = self.0.wrapping_add(1);
+        Ok(())
+    }
+}
 
 /// Opaque node handle for [`ReplayTree`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -502,6 +491,7 @@ impl SyntaxTreeServicePort for ReplayTree {
     fn root(&self) -> Self::Node {
         ReplayNode(0_usize)
     }
+
     fn node(&self, node: Self::Node) -> NodeFacts {
         NodeFacts {
             kind: KindBits(if node.0 == 0_usize { 1_u16 } else { 2_u16 }),
@@ -510,16 +500,19 @@ impl SyntaxTreeServicePort for ReplayTree {
             span: self.tokens[node.0].span,
         }
     }
+
     fn node_kind(&self, node: Self::Node) -> KindBits {
         self.node(node).kind
     }
+
     fn fact_bytes(
         &self,
-        _: Self::Node,
-        _: SyntaxProperty,
+        _node: Self::Node,
+        _property: SyntaxProperty,
     ) -> Result<SyntaxFactBytes<'_>, WalkError> {
         Err(WalkError::Unsupported)
     }
+
     fn is_leaf(&self, node: Self::Node) -> Flag {
         if node.0 == 0_usize {
             Flag::Lowered
@@ -527,73 +520,109 @@ impl SyntaxTreeServicePort for ReplayTree {
             Flag::Raised
         }
     }
-    fn sibling_edges(&self, _: Self::Node) -> SiblingEdges {
+
+    fn sibling_edges(&self, _node: Self::Node) -> SiblingEdges {
         SiblingEdges::Both
     }
-    fn operator(&self, _: Self::Node) -> NodeOperator {
+
+    fn operator(&self, _node: Self::Node) -> NodeOperator {
         NodeOperator::Absent
     }
+
     fn children(&self, node: Self::Node, out: &mut NodeList<Self::Node>) {
         if node.0 == 0_usize {
             out.0.push(ReplayNode(1_usize));
         }
     }
-    fn field_children(&self, _: Self::Node, _: FieldCode, _: &mut NodeList<Self::Node>) {}
-    fn field_child(&self, _: Self::Node, _: FieldCode) -> FieldChild<Self::Node> {
+
+    fn field_children(
+        &self,
+        _node: Self::Node,
+        _field: FieldCode,
+        _out: &mut NodeList<Self::Node>,
+    ) {
+    }
+
+    fn field_child(&self, _node: Self::Node, _field: FieldCode) -> FieldChild<Self::Node> {
         FieldChild::Absent
     }
-    fn tokens(&self, node: Self::Node, _: TokenSelection, out: &mut SyntaxTokenList) {
+
+    fn tokens(&self, node: Self::Node, _selection: TokenSelection, out: &mut SyntaxTokenList) {
         out.0.push(self.tokens[node.0]);
     }
-    fn span_tokens(&self, _: Self::Node, _: ByteSpan, _: TokenSelection, _: &mut SyntaxTokenList) {}
-    fn file_tokens(&self, _: TokenSelection, _: &mut SyntaxTokenList) {}
-    fn fact(&self, _: Self::Node, _: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
+
+    fn span_tokens(
+        &self,
+        _node: Self::Node,
+        _span: ByteSpan,
+        _selection: TokenSelection,
+        _out: &mut SyntaxTokenList,
+    ) {
+    }
+
+    fn file_tokens(&self, _selection: TokenSelection, _out: &mut SyntaxTokenList) {}
+
+    fn fact(&self, _node: Self::Node, _property: SyntaxProperty) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
+
     fn token_fact(
         &self,
-        _: Self::Node,
-        _: SyntaxToken,
-        _: SyntaxProperty,
+        _owner: Self::Node,
+        _token: SyntaxToken,
+        _property: SyntaxProperty,
     ) -> Result<SyntaxValue, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_diagnostics(&self, _: &mut DiagnosticSpanList) {}
+
+    fn semantic_diagnostics(&self, _out: &mut DiagnosticSpanList) {}
+
     fn absent_node_mask(&self) -> AbsentNodeMask {
         AbsentNodeMask::Unsupported
     }
+
     fn token_kind_masks(&self) -> TokenKindMasks {
         TokenKindMasks::UNSUPPORTED
     }
-    fn has_token_kind(&self, _: KindBits) -> Flag {
+
+    fn has_token_kind(&self, _kind: KindBits) -> Flag {
         Flag::Raised
     }
+
     fn comments(&self) -> &[RawComment] {
         &[]
     }
+
     fn logical_line_end(&self, offset: Offset) -> Offset {
         offset
     }
-    fn scoped_directives(&self, _: &mut ScopedDirectiveList) {}
+
+    fn scoped_directives(&self, _out: &mut ScopedDirectiveList) {}
+
     fn semantic_summary(&self) -> FileSemanticSummary {
         FileSemanticSummary::Unsupported
     }
-    fn binding_nodes(&self, _: BindingNodeFilter, _: &mut NodeList<Self::Node>) {}
-    fn flow_region(&self, _: Self::Node) -> Result<FlowRegion, WalkError> {
+
+    fn binding_nodes(&self, _filter: BindingNodeFilter, _out: &mut NodeList<Self::Node>) {}
+
+    fn flow_region(&self, _entry: Self::Node) -> Result<FlowRegion, WalkError> {
         Err(WalkError::Unsupported)
     }
-    fn semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> NodeLookup<Self::Node> {
+
+    fn semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
+
     fn semantic_edge_with_ancestors(
         &self,
-        _: Self::Node,
-        _: SemanticEdge,
-        _: &mut NodeList<Self::Node>,
+        _node: Self::Node,
+        _edge: SemanticEdge,
+        _ancestors: &mut NodeList<Self::Node>,
     ) -> NodeLookup<Self::Node> {
         NodeLookup::Absent
     }
-    fn has_semantic_edge(&self, _: Self::Node, _: SemanticEdge) -> Flag {
+
+    fn has_semantic_edge(&self, _node: Self::Node, _edge: SemanticEdge) -> Flag {
         Flag::Lowered
     }
 }
@@ -609,22 +638,6 @@ struct TokenCollectorPrepared<I> {
     tree: ReplayTree,
 }
 
-/// Decode a single-call count answer from a replay capture.
-fn decode_single_count(capture: &Capture, op: OperationId) -> Result<CountAnswer, ReplayError> {
-    let expected_calls = capture.operation_count(op)?;
-    if expected_calls != 1_u64 {
-        return Err(ReplayError::new(format!(
-            "operation expected {expected_calls} calls, capture decoded 1"
-        )));
-    }
-    let expected = str::from_utf8(capture.file("answer.txt")?)
-        .map_err(|error| ReplayError::new(error.to_string()))?
-        .trim()
-        .parse::<usize>()
-        .map_err(|error| ReplayError::new(error.to_string()))?;
-    Ok(CountAnswer(expected))
-}
-
 impl<I: Instruments + 'static> ReplayCase<RecordingKit, I> for TokenCollectorReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.token_collector");
     type Prepared = TokenCollectorPrepared<I>;
@@ -635,8 +648,18 @@ impl<I: Instruments + 'static> ReplayCase<RecordingKit, I> for TokenCollectorRep
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let expected =
-            decode_single_count(capture, <Self as ReplayCase<RecordingKit, I>>::OPERATION)?;
+        let expected_calls =
+            capture.operation_count(<Self as ReplayCase<RecordingKit, I>>::OPERATION)?;
+        if expected_calls != 1_u64 {
+            return Err(ReplayError::new(format!(
+                "operation expected {expected_calls} calls, capture decoded 1"
+            )));
+        }
+        let expected = str::from_utf8(capture.file("answer.txt")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .trim()
+            .parse::<usize>()
+            .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
             prepared: TokenCollectorPrepared {
                 instruments: kit,
@@ -657,7 +680,7 @@ impl<I: Instruments + 'static> ReplayCase<RecordingKit, I> for TokenCollectorRep
                     ],
                 },
             },
-            expected,
+            expected: CountAnswer(expected),
         })
     }
 
@@ -676,109 +699,9 @@ impl<I: Instruments + 'static> ReplayCase<RecordingKit, I> for TokenCollectorRep
     }
 }
 
-/// Compact two-node slice tree replayed through `FlatPreorderServicePort`.
-struct ReplaySliceTree([PreorderNodeEntry; 2]);
-
-impl SliceTreeServicePort for ReplaySliceTree {
-    type Node = usize;
-    fn node_count(&self) -> PreorderNodeCount {
-        PreorderNodeCount(self.0.len())
-    }
-    fn flat_entry(&self, index: PreorderNodeIndex) -> PreorderNodeEntry {
-        self.0[index.0]
-    }
-    fn make_node(&self, index: PreorderNodeIndex) -> Result<Self::Node, WalkError> {
-        Ok(index.0)
-    }
-    fn flat_node_facts(&self, node: Self::Node) -> NodeFacts {
-        NodeFacts {
-            kind: self.0[node].kind,
-            field: FieldCode::NO_FIELD,
-            tag: OperatorTag::Absent,
-            span: span(0, 4),
-        }
-    }
-}
-
-/// Counting preorder visitor for `FlatPreorderReplay`.
-struct ReplayCountVisitor(usize);
-
-impl PreorderVisitorServicePort<usize> for ReplayCountVisitor {
-    fn interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-    fn structural_interest(&self, _kind: KindBits) -> NodeInterest {
-        NodeInterest::Visit
-    }
-    fn enter(&mut self, _node: usize, _facts: NodeFacts) -> Result<WalkDecision, WalkError> {
-        self.0 = self.0.saturating_add(1_usize);
-        Ok(WalkDecision::Descend)
-    }
-    fn enter_ancestor(&mut self, _node: usize, _kind: KindBits) -> Result<WalkDecision, WalkError> {
-        Ok(WalkDecision::Descend)
-    }
-    fn leave(&mut self, _node: usize) {}
-    fn visit_leaf(&mut self, _node: usize, _facts: NodeFacts) -> Result<(), WalkError> {
-        self.0 = self.0.saturating_add(1_usize);
+impl Counterexample<TokenCollectorReplay> for CountAnswer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.0 = self.0.wrapping_add(1);
         Ok(())
-    }
-}
-
-/// Replay `FlatPreorderServicePort::walk`.
-struct FlatPreorderReplay;
-
-/// Prepared state for one `FlatPreorderReplay` iteration.
-struct FlatPreorderPrepared<I> {
-    /// Measuring kit bound to the flat preorder service.
-    instruments: I,
-    /// Two-node sample flat tree.
-    tree: ReplaySliceTree,
-}
-
-impl<I: Instruments + 'static> ReplayCase<RecordingKit, I> for FlatPreorderReplay {
-    const OPERATION: OperationId = OperationId::new("language.walk.flat_preorder");
-    type Prepared = FlatPreorderPrepared<I>;
-    type Expected = CountAnswer;
-    type Output<'a> = Result<CountAnswer, ReplayError>;
-
-    fn prepare(
-        capture: &Capture,
-        kit: I,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let expected =
-            decode_single_count(capture, <Self as ReplayCase<RecordingKit, I>>::OPERATION)?;
-        Ok(Preparation {
-            prepared: FlatPreorderPrepared {
-                instruments: kit,
-                tree: ReplaySliceTree([
-                    PreorderNodeEntry {
-                        kind: KindBits(0_u16),
-                        is_leaf: Flag::Lowered,
-                        subtree_end: PreorderSubtreeEnd(2_usize),
-                    },
-                    PreorderNodeEntry {
-                        kind: KindBits(1_u16),
-                        is_leaf: Flag::Raised,
-                        subtree_end: PreorderSubtreeEnd(2_usize),
-                    },
-                ]),
-            },
-            expected,
-        })
-    }
-
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut visitor = ReplayCountVisitor(0_usize);
-        flat_preorder::factory::new(state.instruments.clone(), &state.tree, &mut visitor)
-            .walk()
-            .map_err(|error| ReplayError::new(error.to_string()))?;
-        Ok(CountAnswer(visitor.0))
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        checks.check("walk-count", verify_count(expected, actual));
     }
 }
